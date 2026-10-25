@@ -13,7 +13,6 @@
 | `domain/schema.ts`, `domain/backup.ts`           | Bounded schemas, references, import decisions and validation         |
 | `storage/repository.ts`, `storage/useKitchen.ts` | Atomic persistence, serialized writes and revision conflicts         |
 | `ui/`                                            | React controls, French explanations and presentation                 |
-| `pwa.ts`, `scripts/service-worker.mjs`           | Installation, asset caching and controlled updates                   |
 
 Domain functions do not access storage, React or services. The UI reports durable saves only after the transaction completes. No dependencies or runtime services were added for these features.
 
@@ -59,6 +58,12 @@ Full exports preserve all supported data including drafts and session inputs. In
 
 Merge preserves local pantry, sessions, preferences and active draft. Replacement restores the full snapshot after typed confirmation. The preview revision must still match; the repository rechecks atomically. No silent recipe overwrite occurs.
 
-## Offline lifecycle
+## Website hosting and lifecycle
 
-The build hashes production assets and generates an exhaustive, scope-specific precache. Offline readiness verifies every cached asset. Navigation falls back to cached HTML; bundled resources use the cache. Updates activate only after explicit user action and completed writes. Cache cleanup never deletes IndexedDB. All URLs are relative for static subdirectory hosting. Worker contract tests simulate network failure; real-device cold launch remains a separate acceptance check.
+Vite builds static HTML, hashed JavaScript and CSS, and an ordinary SVG favicon with base `/`. Navigation uses React view state without changing the pathname, so hosting needs no route fallback. `npm run build` runs the existing tests and typecheck before Vite. Cloudflare Workers Builds installs from the lockfile with `npm ci`, runs that build, and deploys only the static directory `./dist` configured in `wrangler.jsonc`.
+
+The Wrangler configuration has no `main`, custom Worker script or runtime bindings. Cloudflare serves static files only. Wrangler 4.152.0 is an exact development dependency pinned by the lockfile. Both local verification and the dashboard deploy command use `npm exec -- wrangler` to select that installed CLI; the application build itself performs no deployment. `.node-version` selects Node 22.22.0, above the existing 22.12 minimum. Generated `.wrangler/` state is ignored by Git and is separate from browser IndexedDB.
+
+The browser uses normal HTTP caching. Cookd has no service worker, manifest, installation flow or application-managed asset cache. Reloading loads the published website. No worker retirement code is needed because this project has not been deployed; no cache deletion or database migration is performed.
+
+IndexedDB persistence is independent of website assets and survives ordinary browser restarts. The database name, structural version, store and key are unchanged. Each device/browser profile/origin has its own kitchen. Clearing site data removes that kitchen. Changing from localhost to a hosted URL, or from `workers.dev` to a custom domain, requires export at the old origin and import at the new one to transfer the kitchen. There is no backend, account or cross-device synchronization.

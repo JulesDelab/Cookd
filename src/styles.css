@@ -235,14 +235,6 @@ label > textarea {
   height: 3px;
   background: var(--green);
 }
-.offline-status {
-  font-size: 11px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-.offline-status.ready {
-  color: #527047;
-}
 main {
   max-width: 1264px;
   margin: auto;
@@ -731,13 +723,6 @@ small {
   gap: 25px;
   align-items: start;
 }
-.status-pill {
-  background: #eaf0df;
-  color: #48683b !important;
-  padding: 10px 13px;
-  border-radius: 5px;
-  font-size: 12px !important;
-}
 .success {
   color: #52733e !important;
   font-size: 13px;
@@ -912,9 +897,6 @@ footer p {
   .paper {
     padding: 24px;
   }
-  .offline-status {
-    font-size: 10px;
-  }
   .topbar nav button {
     font-size: 12px;
   }
@@ -936,9 +918,6 @@ footer p {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     min-height: 58px;
     gap: 8px;
-  }
-  .topbar .offline-status {
-    margin-left: auto;
   }
   .topbar nav button {
     font-size: 13px;
@@ -1059,12 +1038,6 @@ footer p {
   }
   .topbar nav button {
     font-size: 12px;
-  }
-  .offline-status {
-    max-width: 175px;
-    white-space: normal;
-    text-align: right;
-    line-height: 1.7;
   }
   .library-heading {
     flex-direction: column;

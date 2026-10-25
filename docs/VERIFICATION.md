@@ -1,63 +1,56 @@
-# Current-version verification
+# Local Wrangler verification
 
-Date: **2026-10-20**. Windows, Node 22.22.0, npm and the connected in-app Chromium browser. No dependency installation, external service or deployment was required.
+Date: **2026-10-25** (America/Toronto). Windows, Node **22.22.0**, npm **11.7.0**, Wrangler **4.152.0**, and the connected in-app Chromium browser. Work stayed on **`no-pwa`**, preserving the existing local Cloudflare preparation changes. No branches were created, switched or deleted. No commit, push, Cloudflare authentication, live deployment, remote resource creation or remote settings change was performed.
 
-## Automated checks
+## Installation and commands
 
-| Check               | Result                                                   |
-| ------------------- | -------------------------------------------------------- |
-| `npm test`          | 50 domain/storage tests passed                           |
-| `npm run typecheck` | Passed; also included in the final build                 |
-| `npm run test:pwa`  | Production build and all 3 generated-worker tests passed |
-| Formatting          | Existing Prettier configuration applied                  |
+Installed the official npm package with:
 
-Final production cache: `bcb83baabac6e28b`, 9 precached assets. JS approximately 413 KB (122 KB gzip); CSS approximately 19 KB (4.8 KB gzip). No runtime network requests beyond app assets and update checks were added.
+```powershell
+npm install --save-dev --save-exact wrangler@4.152.0 --no-audit --no-fund
+```
 
-Coverage includes independent scaling methods, qualitative ingredients, invalid/removed/duplicate anchors, incomplete session drafts, recalculation after recipe edits, combined stock subtraction, explicit zero versus unknown/availability, package/piece rounding, tiny quantities, fractional boundaries and unchanged inventory. Captured package/household/piece definitions survive definition changes and imports. Net content does not supply missing usable content.
+`package.json` and `package-lock.json` consistently pin the development dependency and its dependency tree. A package-by-package comparison against the lockfile before installation found **no existing dependency version changes**. The application dependencies were not upgraded. The documented dashboard deploy command now uses the installed CLI through `npm exec -- wrangler deploy`.
 
-Instruction checks cover beginning/middle/end insertion, removal and conversion to text, incomplete fields, zero temperature, independent stage values, unmodified free text, source-preserving temperature conversion/rounding, copied IDs and remapped card references. No totals are inferred or times scaled.
+| Command/check                                                 | Result                                                                                  |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `npm exec -- wrangler --version`                              | Installed CLI reports 4.152.0                                                           |
+| `npm run build`                                               | Pass: all 50 existing tests, typecheck, then the production Vite build                  |
+| `npm exec -- wrangler deploy --dry-run`                       | Exit 0; no bindings; `--dry-run: exiting now.`; nothing published                       |
+| `npm exec -- wrangler dev --local --ip 127.0.0.1 --port 4217` | Served production assets locally; browser checks below passed; server stopped afterward |
+| Generated state                                               | `.wrangler/` is ignored and has no tracked files                                        |
+| Formatting and `git diff --check`                             | Pass                                                                                    |
 
-Persistence checks cover reopen, raw drafts/session inputs, full and individual backup round trips, bounded validation and references, conflicting definitions, cross-form mappings, duplicate mappings, stale previews, atomic commits and concurrent windows. Invalid stored payloads fail without reset or overwrite. Only current v3 backups are accepted; unsupported versions are rejection tests, not compatibility code.
+Wrangler’s Node child process was blocked by the sandbox with `spawn EPERM`, so CLI verification and the existing build pipeline ran with the required execution permission. Wrangler metrics were disabled with `WRANGLER_SEND_METRICS=false`; the dry-run and server used `CI=true` and no authentication flow. The dry-run’s “Total Upload” line is a size estimate, not a publication.
 
-## Browser checks
+`src/`, tests, public assets and source HTML are unchanged. The existing IndexedDB database remains **`cookd-kitchen-v3`**, structural version **1**, store **`kitchen`**, key **`current`**, with payload/backup format **v3**. No migration or data/cache deletion code was added. Existing tests cover recipes, ingredients, pantry, planning, shopping, import/export, draft recovery, atomic commits, invalid data, concurrent-window conflicts and repository reopen.
 
-Disposable test recipes were imported through the normal reviewed UI on **port 4178**, separate from the user's kitchen. No test data is bundled with the app.
+## Browser checks through Wrangler at `/`
 
-| Flow                    | Observed result                                                                                                                                                                    |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Fresh origin and import | Empty library; reviewed v3 import created two test recipes                                                                                                                         |
-| Ingredient scaling      | Saved 150 g / 2 portions remained unchanged; 300 g target showed ×2 and approximately 4 portions                                                                                   |
-| Independent sessions    | Another recipe retained portions scaling; inclusion was explicit                                                                                                                   |
-| Combined shopping       | 500 g requirement minus 350 g stock gave 150 g to obtain, one 500 g bag and 350 g predicted remainder                                                                              |
-| Invalid scaling         | Clearing the target suspended that session, showed a partial list and cleared the stale shopping check; the blank input survived reload                                            |
-| Inventory safety        | Planning/checking left the manually recorded 350 g unchanged                                                                                                                       |
-| Availability mode       | Mode change displayed the old information and required replacement confirmation; “Disponible” left the measured 500 g unconfirmed, with a conditional buying suggestion            |
-| Cooking composer        | Added blank fields, entered independent 30 min / 450 °F and 20 min / 350 °F stages; previews and saved text matched                                                                |
-| Custom text insertion   | Keyboard caret insertion split surrounding text, focused the new field and preserved the text; replacing a complete field produced ordinary text                                   |
-| Draft and update        | Raw duration text “en cours” survived navigation and controlled production update; it remained editable after recovery                                                             |
-| Temperature display     | 450 °F displayed as 232.2 °C conversion with a separate approximately 230 °C oven hint; exported source remained 450 °F                                                            |
-| Library connection      | Explicit selected stage appeared on the card; reordering changed its stage number; deleting it cleared the reference and saved no replacement; subsequent selection was explicit   |
-| Browser export          | Downloaded full v3 JSON validated with recipe reference amounts, original structured temperatures, converted ordinary text, card references, independent sessions and stock intact |
+Wrangler’s **local-only** static asset server ran at **http://127.0.0.1:4217/**. This dedicated port was checked as free before starting, giving a separate origin from the normal development/preview kitchens. Every check below used the Wrangler-served production website, not Vite preview. Only synthetic test data was created there.
 
-The two user-supplied exports were converted once into `artifacts/exports/`. All three output files validate against the current parser. A comparison with the originals verified exact preservation of recipe/row IDs, quantities, metadata and free-text preparation. No saved cooking sentences were automatically parsed. No assumptions were added for undefined household measures or for the tuna's supplied piece weight.
+| Flow                 | Observed result                                                                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Root and assets      | `/`, `/icon.svg`, `/assets/index-DXqaUOPl.js` and `/assets/index-BIWlt1Ym.css` returned HTTP 200 with expected content types                                                                                   |
+| Recipe save/reload   | Created a complete synthetic recipe with 2 portions, 200 g and a preparation step through the normal editor; it survived reload                                                                                |
+| Navigation           | Recipes, pantry, planning/groceries and settings rendered at the unchanged `/` pathname                                                                                                                        |
+| Planning and pantry  | Added the recipe to groceries and saved 80 g stock; shopping showed 200 g minus 80 g = 120 g to obtain                                                                                                         |
+| Tab close/reopen     | A new tab at the same root URL showed both the saved recipe and an unfinished editor                                                                                                                           |
+| Draft recovery       | Resumed the editor and confirmed its title and exact notes survived, then saved it as a draft                                                                                                                  |
+| Shopping persistence | Recipe selection, pantry stock and a checked shopping item survived reload; the same 120 g result remained                                                                                                     |
+| Export               | Downloaded full kitchen JSON and grocery text through the website; the current backup parser validated both recipes, recovered notes, pantry, plan and shopping check; grocery text contained the 120 g result |
+| Import               | Reviewed that JSON as a merge with new copies; two new records appeared alongside the original two and survived reload; pantry/planning still produced 120 g to obtain                                         |
+| PWA absence          | No manifest link or installation/readiness/update controls; `/sw.js` and `/manifest.webmanifest` returned 404; source and built assets contain no worker registration or PWA event code                        |
+| Console              | No warnings or errors were observed                                                                                                                                                                            |
 
-## Phone layout and accessibility
+Screenshot: [saved recipe and recoverable draft after reopening through Wrangler](../artifacts/cookd-wrangler-local.jpg). Validated test exports were copied to `artifacts/cookd-wrangler-backup.json` and `artifacts/cookd-wrangler-shopping.txt`. These local QA artifacts are ignored by Git.
 
-Requested viewports of 320 × 740, 390 × 844 and 430 × 860 were checked across the editor, recipe details, library, pantry and planning. The embedded browser reserved a 15 px scrollbar in the measured views (305/375/415 px document width); document scroll width matched visible width. No horizontal overflow was found. Sampled visible pantry buttons were at least 44 CSS px high.
+The temporary browser tab was closed, and only the Wrangler server started for this check was stopped through its own execution session. A subsequent port check confirmed no listener remained on 4217. Generated `.wrangler/` state was left ignored; no browser database or unrelated cache was deleted.
 
-Keyboard insertion focused the new field. Native form controls, per-stage/per-field labels, associated structured-field errors and labelled movement/removal controls were checked in the accessibility/DOM trees. Phone controls stack; the sticky save area remains separate from the fields. Physical mobile keyboards, text zoom and screen-reader announcements still require device checks.
+## Hosting and limitations
 
-Visual evidence uses disposable test recipes:
+Vite’s base remains `/`. `wrangler.jsonc` contains only `name`, `compatibility_date` and `assets.directory`, serving `./dist` as `cookd`. There is no custom Worker script, runtime binding, backend, account system, synchronization or browser service worker. The earlier removal of the deployment workflow is preserved. In-page navigation needs no SPA fallback.
 
-- [Cooking session and temperature conversion](../artifacts/cookd-v3-session-phone.jpg)
-- [Library card with explicitly selected instruction](../artifacts/cookd-v3-library-phone.jpg)
+The README documents private-repository access restricted to Cookd, production branch `no-pwa`, Node 22.22.0, `npm ci && npm run build`, the installed Wrangler deploy command, default URL and optional custom domain. Local kitchen data is not uploaded. Devices, browser profiles and website origins have separate kitchens. Clearing site data removes the kitchen; changing origins requires export at the old origin and import at the new one.
 
-## Offline result and limits
-
-The production worker reported its full cache ready. Controlled update activation retained recipes, sessions, stock and an unfinished structured draft. With the QA preview stopped and a direct HTTP check confirming it was unavailable, the running app changed the ingredient target to 450 g, saved it and recalculated the shopping list to 650 g required / 350 g stock / 300 g to obtain. After restoring the server, reloading confirmed the 450 g target and the same shopping result persisted. Temporary QA tabs and the port-4178 server were closed, and the viewport override was reset.
-
-**Direct offline reload and a new-tab opening both produced a blank page in the connected embedded browser.** No console error was captured. The same limitation had been observed before these changes. The generated worker's network-failure tests pass, but that does not establish successful cold reopening in a real browser. This acceptance check remains unresolved; the cause has not been established. Do not describe cold offline launch as verified.
-
-Google Chrome and physical Android/iPhone browsers were not connected. Installation, standalone cold launch, airplane-mode reopening, text zoom, screen-reader operation, quota/eviction and power-loss behaviour require further device verification. No unsupported browser-control workaround was used.
-
-No cloud sync, accounts, automatic stock consumption, purchase transactions, nutrition, expiry reminders, AI content, substitutions, native adapter/build or language switch was added. Required services and recurring spending remain zero.
+**This is local verification, not a live Cloudflare deployment.** The installed Wrangler dry-run and local runtime passed. Hosted Cloudflare Builds, production routing/TLS, account permissions, custom domains and dashboard settings were intentionally not exercised. No remote previews or tunnels were used. A full browser-process restart, physical mobile browsers, storage eviction and power-loss behaviour were not simulated. Tab close/reopen, page reload and the existing repository persistence tests passed.

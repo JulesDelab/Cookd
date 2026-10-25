@@ -1,30 +1,86 @@
 # Cookd
 
-A personal recipe book that starts empty. Add your own recipes, keep a local kitchen, and turn selected recipes into one shopping list. Required accounts, backend services and recurring costs: **none**. Nothing has been deployed.
+A personal recipe book that starts empty. Add your own recipes, keep a local kitchen, and turn selected recipes into one shopping list. This beta is a regular browser website with **no backend, accounts or cross-device synchronization**. Nothing has been pushed or deployed as part of this preparation.
 
 L’interface est en français canadien (`fr-CA`). Entrez vos recettes et vos ingrédients dans vos propres mots : Cookd ne les traduit pas. Aucun service de traduction ni sélecteur de langue n’est utilisé. L’application utilise uniquement le format de données et de sauvegarde actuel, version 3.
 
-## Run locally
+## Development
 
-Use Node.js **22.12 or newer** and npm. On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
+Use Node.js **22.12 or newer** and npm. `.node-version` selects **22.22.0**, the version verified locally and specified for Cloudflare Builds. Install the exact dependencies from the committed `package-lock.json` with `npm ci`. On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-Open the loopback address printed by Vite (normally http://127.0.0.1:5173). This local development server serves files; it is not an application backend. Development mode does not install the offline worker.
+Open **http://127.0.0.1:5173/**. Vite serves the website files; it is not an application backend.
 
 ```powershell
 npm test
 npm run typecheck
-npm run test:pwa
+npm run build
 npm run preview
 ```
 
-`test:pwa` builds the production app and tests the generated worker. `npm run build` also produces a standalone production build in `dist/`. Preview runs at http://127.0.0.1:4173. Use this production preview to prepare offline files. Do not open `index.html` as a file: PWA installation and service workers require a secure web origin (localhost is allowed for development).
+`npm run build` runs all existing tests, then typecheck, then Vite. A failing check stops the build before deployment. The production output is `dist/`. Preview it at **http://127.0.0.1:4173/**. Use an HTTP server rather than opening `index.html` as a file. Preview is for local verification, not production hosting. `npm run format` formats source, tests, configuration and documentation.
 
-`npm run format` formats source, tests and documentation. Icons are already bundled; their optional Windows generator is `scripts/make-icons.ps1`.
+Vite’s base is `/`: JavaScript, CSS and the ordinary SVG favicon load at the domain root. Navigation switches views inside the page without changing the pathname, so recipe, pantry, planning and settings views need no route rewrites or SPA fallback.
+
+### Local Cloudflare verification
+
+Wrangler **4.152.0** is an exact development dependency installed by `npm ci`; the lockfile pins its dependency tree. Use the project’s installed CLI:
+
+```powershell
+npm exec -- wrangler --version
+npm run build
+npm exec -- wrangler deploy --dry-run
+npm exec -- wrangler dev --local --ip 127.0.0.1 --port 4217
+```
+
+Use a free dedicated test port, then open **http://127.0.0.1:4217/**. `--dry-run` checks the deployment configuration without publishing. `dev --local` serves the production assets locally, without a remote preview or tunnel. Neither command requires a Cloudflare login for this static-only configuration. Stop only that terminal’s test server with Ctrl+C when finished. The verification run disables Wrangler metrics with the process environment variable `WRANGLER_SEND_METRICS=false`.
+
+`.wrangler/` is ignored by Git. Wrangler’s generated local state is separate from the kitchen in browser IndexedDB; do not clear browser site data to reset a test. A different test port gives a separate kitchen. See the [verification record](docs/VERIFICATION.md) for the checked flows and remaining live-deployment limitations.
+
+## Cloudflare Workers Static Assets setup
+
+Cloudflare hosts only the static files in `dist/`. `wrangler.jsonc` contains the name `cookd`, a compatibility date and the asset directory. There is no custom Worker script, runtime binding, backend or Cloudflare Vite plugin. Nothing has been committed, pushed, deployed or authenticated during this preparation.
+
+When you are ready to publish:
+
+1. Commit and push these prepared files to the existing **`no-pwa`** branch yourself. Keep **JulesDelab/Cookd private**; the integration does not require making the repository public.
+2. In Cloudflare, open **Workers & Pages → Create application → GitHub** (the import/connect-repository flow). Use Workers with Static Assets. Connect the existing **JulesDelab/Cookd** repository.
+3. In the GitHub authorization screen for **Cloudflare Workers and Pages**, choose **Only select repositories**, and select **Cookd** only. If that GitHub App is already installed, use **GitHub → Settings → Applications → Installed GitHub Apps → Cloudflare Workers and Pages → Configure → Repository access** to check its scope. Do not choose access to all repositories.
+4. Enter the following settings. The Worker name must match `wrangler.jsonc`. Build settings can be revised under the Worker’s **Settings → Build/Builds**; environment variables below belong in **Build variables and secrets**, not runtime bindings.
+
+| Setting                                  | Value                                              |
+| ---------------------------------------- | -------------------------------------------------- |
+| Worker/project name                      | `cookd`                                            |
+| Repository                               | `JulesDelab/Cookd` (private)                       |
+| Production/Git branch                    | `no-pwa`                                           |
+| Root directory                           | Leave blank (repository root)                      |
+| Build variable `NODE_VERSION`            | `22.22.0`                                          |
+| Build variable `SKIP_DEPENDENCY_INSTALL` | `1`                                                |
+| Dependency installation                  | `npm ci`, explicitly included in the build command |
+| Build command                            | `npm ci && npm run build`                          |
+| Deploy command                           | `npm exec -- wrangler deploy`                      |
+| Static asset directory                   | `./dist` (read from `wrangler.jsonc`)              |
+| Non-production/preview branch builds     | Disabled for this setup                            |
+
+Workers Builds uses a deploy command and the Wrangler asset directory; there is no separate Pages-style build-output-directory field to fill in. Skipping automatic dependency installation makes the explicit `npm ci` the only dependency-install step. It installs Wrangler from the committed development dependencies and lockfile, so the deploy command uses the same CLI version verified locally. Keep development dependencies enabled during the build; do not set `NODE_ENV=production` or `NPM_CONFIG_OMIT=dev` for this build step. Application dependency versions are unchanged.
+
+5. After entering the settings, choose **Save and Deploy** when you want to publish. This creates/deploys a remote resource and has not been done for you. Later pushes to `no-pwa` trigger the configured build and deploy. No GitHub Actions deployment workflow is needed.
+
+The dashboard connection supplies deployment authorization; do not put Cloudflare credentials in the repository or in `VITE_*` variables. Keeping the repository private does not make the published static website private. Kitchen contents stay in each visitor’s browser and are never included in `dist/`.
+
+### Website URL and optional custom domain
+
+The default production address is **`https://cookd.<your-account-subdomain>.workers.dev/`**. Cloudflare shows the actual account subdomain after setup; it cannot be determined from this repository. Keep the `workers.dev` route enabled for this address.
+
+For a custom hostname later, use **cookd → Settings → Domains & Routes → Add → Custom Domain**, enter a hostname in a zone you own that is active on Cloudflare, and follow the dashboard prompts. Cloudflare provisions the DNS record and certificate. No domain is configured in the local files. The same `/` base works on either hostname.
+
+**Export your kitchen before switching hostnames, and import that JSON at the new address.** Localhost, `workers.dev`, a custom domain and any other previous origin each have separate browser storage. A redirect or a new deployment cannot transfer IndexedDB across origins.
+
+Official references: [static asset configuration](https://developers.cloudflare.com/workers/static-assets/binding/), [Workers Builds setup](https://developers.cloudflare.com/workers/ci-cd/builds/), [build/deploy settings](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/), [Node and dependency-install settings](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/), [GitHub repository access](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/), [default URL](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) and [custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
 
 ## What works
 
@@ -33,13 +89,12 @@ npm run preview
 - Explicit recipe/draft saves, field validation, continuously saved unfinished editor, recovery after navigation and protection while changes are pending.
 - Shared ingredients with editable names, aliases, distinct forms, explicit piece weights and one preferred purchase format. Usable contents and optional net contents are separate. Existing quantities retain their captured conversion definitions.
 - Full kitchen and individual recipe JSON backups, validated before an atomic merge or deliberate replacement.
-- Manifest, bundled icons and assets, an offline-ready signal, browser-specific installation help and a user-controlled update flow.
 - Independent cooking sessions scaled by portions or one ingredient, without changing saved recipes or cooking times/temperatures. Explicit inclusion in a combined shopping list, optional stock subtraction once, purchase rounding, checkboxes and text export.
 - Measured pantry totals (including zero or unknown) or availability-only tracking. Availability alone never proves measured coverage.
 - Explicit selection of one preparation step on each library card, and temperature display conversion that preserves entered values and distinguishes oven rounding.
 - Saved-recipe suggestions for a pantry ingredient, with available quantities, shortages and a plain-language ranking reason.
 
-No samples are inserted. Test fixtures are confined to `tests/` and are never imported by the app. Only v3 data is supported: there are no older-schema readers or migrations. The app uses its own `cookd-kitchen-v3` database and never opens or erases earlier databases. Unsupported backup versions fail validation without changing the kitchen.
+No samples are inserted. Test fixtures are confined to `tests/` and are never imported by the website. Only v3 data is supported: there are no older-schema readers or migrations. Cookd retains the existing `cookd-kitchen-v3` IndexedDB database and never opens or erases earlier databases. Unsupported backup versions fail validation without changing the kitchen.
 
 ## Everyday use
 
@@ -52,18 +107,18 @@ No samples are inserted. Test fixtures are confined to `tests/` and are never im
 
 Unknown amounts stay unknown. Cups, tablespoons and teaspoons have no assumed size. Grams/kilograms and millilitres/litres combine; mass, volume and count remain separate unless an ingredient has an explicit applicable definition.
 
-## Data and sharing
+## Browser storage and backups
 
-Recipes live in IndexedDB in this browser, on this origin. No login, analytics, cloud sync, scraped recipes, AI service, external fonts or runtime recipe APIs are used. The browser only requests local app files and checks for updated app files.
+Saved recipes, pantry, planning, preferences and recovered drafts live in **IndexedDB in this browser**. They survive ordinary tab closure and browser restarts; they do not depend on website asset caching. Wait for saving to finish before closing. **Clearing the site’s data removes saved recipes and the rest of that kitchen.** Private browsing and browser storage eviction can also lose data, so export backups to a location you control.
 
-Browser data can be lost through clearing site data, private browsing or storage eviction. Export backups to a location you control. Different hostnames, ports, browsers and devices have separate kitchens. Sending the app does not send your recipes; sending a recipe JSON does.
+Each device and browser profile has its own kitchen. There is no backend, login, automatic off-device backup or cross-device synchronization. Different origins (scheme, hostname or port) also have separate storage: the local development kitchen is not automatically transferred to Cloudflare. Before changing origins, export your kitchen and import that JSON on the new website if you want to transfer it. Sharing the website link never shares your recipes; sharing a recipe JSON does.
 
-For a phone-installable link later, serve the complete `dist/` directory on an **HTTPS static host**. Hosting can use a free tier; no host or account is required now. A ZIP is a build-transfer artifact, not equivalent to phone installation.
+The browser downloads static website files from the host. Cookd does not upload kitchen data, use analytics, call runtime recipe APIs or load external fonts. Reload the page to load a newly published website version. There is no guaranteed offline reopening.
 
-Read [installation and sharing](docs/SHARING.md), [architecture and data model](docs/ARCHITECTURE.md), [service decisions](docs/STACK-AND-SERVICES.md) and the [verification record and limitations](docs/VERIFICATION.md).
+Read [sharing and backups](docs/SHARING.md), [architecture and data model](docs/ARCHITECTURE.md), [service decisions](docs/STACK-AND-SERVICES.md) and the [verification record and limitations](docs/VERIFICATION.md).
 
 ## Boundaries
 
 This version has one recoverable active editor, plus saved drafts and unfinished session inputs. Merge imports add recipes/ingredients while keeping the current pantry, sessions, preferences and active editor; full replacement restores the entire backup after a typed confirmation. Captured package and household conversions travel with quantities. There is no silent overwrite.
 
-Native phone installation and cold offline relaunch still need device verification; direct offline reloads were blank in the available embedded browser, so that acceptance check remains open. See the exact local browser results in the verification record. Cloud sync, native/Capacitor builds, automatic pantry transactions, expiry reminders, substitutions, advanced optimization and nutrition tracking remain outside this version.
+Cloud sync, native builds, automatic pantry transactions, expiry reminders, substitutions, advanced optimization and nutrition tracking remain outside this beta.

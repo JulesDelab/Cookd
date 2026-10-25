@@ -16,19 +16,14 @@ import {
   type Backup,
 } from "../domain/backup";
 import { download, ErrorText } from "./common";
-import { installationHelp, type usePwa } from "../pwa";
 const definition = (i: Ingredient) =>
   `${label(i)}${i.aliases.length ? ` · autres noms : ${i.aliases.join(", ")}` : ""}${i.pieceWeightG ? ` · une unité = ${displayNumber(i.pieceWeightG)} g` : ""}${i.purchasePackage ? ` · ${i.purchasePackage.label} : ${i.purchasePackage.usableContent ? `${displayNumber(i.purchasePackage.usableContent.amount)} ${unitLabel(i.purchasePackage.usableContent.unit)} utilisables (${i.purchasePackage.basis === "drained" ? "égouttés" : i.purchasePackage.basis === "net" ? "contenu net" : "contenu utilisable"})` : "contenu utilisable inconnu"}` : ""}`;
 export function Settings({
   kitchen,
   update,
-  pwa,
-  flush,
 }: {
   kitchen: Kitchen;
   update: (f: (k: Kitchen) => Kitchen | void) => Promise<void>;
-  pwa: ReturnType<typeof usePwa>;
-  flush: () => Promise<void>;
 }) {
   const [backup, setBackup] = useState<Backup | null>(null),
     [previewRevision, setPreviewRevision] = useState(kitchen.revision),
@@ -143,16 +138,18 @@ export function Settings({
         <div>
           <span className="eyebrow">SUR VOTRE APPAREIL. ENTRE VOS MAINS.</span>
           <h1>Ma cuisine</h1>
-          <p>Vos sauvegardes, vos mesures et l’utilisation hors ligne.</p>
+          <p>Vos sauvegardes et vos mesures, sur cet appareil.</p>
         </div>
       </div>
       <div className="settings-grid">
         <section className="paper form-stack">
           <h2>Gardez une copie</h2>
           <p>
-            Les données du navigateur peuvent être effacées par votre appareil.
-            Exportez une sauvegarde régulièrement, surtout avant de changer de
-            navigateur ou de téléphone.
+            Vos recettes restent enregistrées après la fermeture du navigateur.
+            Effacer les données du site supprime votre cuisine. Chaque appareil
+            et navigateur a sa propre cuisine, sans synchronisation. Exportez
+            une sauvegarde régulièrement, surtout avant de changer de navigateur
+            ou de téléphone.
           </p>
           <button
             className="primary"
@@ -324,35 +321,6 @@ export function Settings({
           )}
         </section>
         <div className="form-stack">
-          <section className="paper form-stack">
-            <h2>Chez vous, même hors ligne</h2>
-            <p className="status-pill">
-              {pwa.ready ? "● Prêt à utiliser hors ligne" : pwa.message}
-            </p>
-            <p>{installationHelp()}</p>
-            {pwa.installable && (
-              <button className="primary" onClick={() => void pwa.install()}>
-                Installer l’application
-              </button>
-            )}
-            <p className="small muted">
-              Pour installer Cookd sur un téléphone, il faut un lien vers
-              l’application hébergée en HTTPS. Un fichier ZIP ne permet pas de
-              l’installer sur un téléphone. Cookd ne transmet aucune donnée.
-            </p>
-            {pwa.waiting ? (
-              <button className="primary" onClick={() => void pwa.apply(flush)}>
-                Enregistrer et mettre à jour
-              </button>
-            ) : (
-              <button className="secondary" onClick={() => void pwa.check()}>
-                Vérifier les mises à jour
-              </button>
-            )}
-            <p role="status" className="small">
-              {pwa.message}
-            </p>
-          </section>
           <section className="paper form-stack">
             <h2>Vos tasses et cuillères</h2>
             <p>
