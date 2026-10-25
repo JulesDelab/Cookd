@@ -2,7 +2,7 @@
 
 ## Open Cookd
 
-Cookd is a regular website. Open its published link in a browser. GitHub Pages setup and the `/Cookd/` deployment path are documented in the [README](../README.md#github-pages-setup).
+Cookd is a regular website hosted at the domain root using Cloudflare Workers Static Assets. Open its published link in a browser. Setup is documented in the [README](../README.md#cloudflare-workers-static-assets-setup).
 
 For a local production preview:
 
@@ -12,13 +12,13 @@ npm run build
 npm run preview
 ```
 
-Open **http://127.0.0.1:4173/Cookd/**. Development uses **http://127.0.0.1:5173/Cookd/**. These ports have separate kitchens. A downloaded ZIP is a build-transfer artifact: serve `dist/` over HTTP rather than double-clicking HTML.
+Open **http://127.0.0.1:4173/**. Development uses **http://127.0.0.1:5173/**. These ports have separate kitchens. A downloaded ZIP is a build-transfer artifact: serve `dist/` over HTTP rather than double-clicking HTML.
 
 ## Saved data
 
 The beta has no backend, accounts or cross-device synchronization. All kitchen data is stored in this browser’s IndexedDB and survives ordinary browser restarts. Wait for pending saves to finish before closing the page. Website updates and normal HTTP asset caching do not reset the database.
 
-**Clearing site data removes saved recipes, pantry, planning and drafts.** Private browsing or storage eviction can also lose data. Export a backup regularly. Different devices, browser profiles and origins have separate kitchens. Publishing a link does not transfer a local kitchen; export and import a backup to move it.
+**Clearing site data removes saved recipes, pantry, planning and drafts.** Private browsing or storage eviction can also lose data. Export a backup regularly. Different devices, browser profiles and origins have separate kitchens. Publishing a link does not transfer a local kitchen. Before moving from localhost or another host to `https://cookd.<your-account-subdomain>.workers.dev/`, export your kitchen; import that JSON on the new address. Repeat this when switching to a custom domain. Redirects cannot copy IndexedDB between origins.
 
 Opening or reloading the website needs access to its hosted files. There is no guaranteed offline reopening. Reload to receive a newly published version, after saving any current edits.
 

@@ -6,14 +6,14 @@ L’interface est en français canadien (`fr-CA`). Entrez vos recettes et vos in
 
 ## Development
 
-Use Node.js **22.12 or newer** and npm. The deployment workflow uses Node 22. Install the exact dependencies from the committed `package-lock.json` with `npm ci`. On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
+Use Node.js **22.12 or newer** and npm. `.node-version` selects **22.22.0**, the version verified locally and specified for Cloudflare Builds. Install the exact dependencies from the committed `package-lock.json` with `npm ci`. On Windows PowerShell, use `npm.cmd` if script execution policy blocks `npm`.
 
 ```powershell
 npm ci
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173/Cookd/**. Vite serves the website files; it is not an application backend. The `/Cookd/` base matches the case-sensitive repository name in `origin`: `https://github.com/JulesDelab/Cookd.git`.
+Open **http://127.0.0.1:5173/**. Vite serves the website files; it is not an application backend.
 
 ```powershell
 npm test
@@ -22,23 +22,65 @@ npm run build
 npm run preview
 ```
 
-The production build is in `dist/`. Preview it at **http://127.0.0.1:4173/Cookd/**. Use an HTTP server rather than opening `index.html` as a file. Preview is for local verification, not production hosting. `npm run format` formats source, tests, configuration, workflow and documentation.
+`npm run build` runs all existing tests, then typecheck, then Vite. A failing check stops the build before deployment. The production output is `dist/`. Preview it at **http://127.0.0.1:4173/**. Use an HTTP server rather than opening `index.html` as a file. Preview is for local verification, not production hosting. `npm run format` formats source, tests, configuration and documentation.
 
-Navigation switches views inside the page without changing the pathname, so recipe, pantry, planning and settings views all work at `/Cookd/` without server rewrites or a custom 404 page. Vite prefixes JavaScript, CSS and the ordinary SVG favicon with `/Cookd/`. If the repository name or hosting location changes, update `base` in `vite.config.ts` before rebuilding.
+Vite’s base is `/`: JavaScript, CSS and the ordinary SVG favicon load at the domain root. Navigation switches views inside the page without changing the pathname, so recipe, pantry, planning and settings views need no route rewrites or SPA fallback.
 
-## GitHub Pages setup
+### Local Cloudflare verification
 
-The prepared website URL is **https://julesdelab.github.io/Cookd/**. It will become available only after you publish it. This workflow deliberately publishes from the existing **`no-pwa`** branch.
+Wrangler **4.152.0** is an exact development dependency installed by `npm ci`; the lockfile pins its dependency tree. Use the project’s installed CLI:
 
-1. In **JulesDelab/Cookd → Settings → Actions → General**, ensure GitHub Actions is enabled and your action policy permits the official `actions/*` actions used by `.github/workflows/deploy.yml`. No personal access token or repository secret is required; the workflow declares its own token permissions.
-2. In **Settings → Pages → Build and deployment → Source**, select **GitHub Actions**. Do not choose branch/folder publishing or generate a second workflow.
-3. In **Settings → Environments → github-pages**, if deployment branches are restricted, allow **`no-pwa`**. GitHub can create this environment on the first deployment; if branch protection blocks that deployment, update this setting and rerun it. Leave any required reviewers in place and approve the run when ready.
-4. When ready to publish, commit the prepared changes and push **`no-pwa`**. This has not been done for you. The **Deploy Cookd to GitHub Pages** workflow installs locked dependencies with `npm ci`, runs the existing tests and typecheck, builds the website, then uploads only `dist/` and deploys it to the `github-pages` environment.
-5. Check the run in **Actions**. After both jobs pass, open the deployment URL above. Enable **Enforce HTTPS** in Pages settings if it is available and not already enabled. No custom domain is needed.
+```powershell
+npm exec -- wrangler --version
+npm run build
+npm exec -- wrangler deploy --dry-run
+npm exec -- wrangler dev --local --ip 127.0.0.1 --port 4217
+```
 
-Later pushes to `no-pwa` publish updates automatically after checks pass. If GitHub offers **Run workflow**, select `no-pwa`; GitHub only shows manual dispatch once the workflow also exists on the repository’s default branch. The initial push trigger does not require changing the default branch. To publish from another branch later, update both the workflow’s push filter and build-job branch condition, plus any environment branch restriction.
+Use a free dedicated test port, then open **http://127.0.0.1:4217/**. `--dry-run` checks the deployment configuration without publishing. `dev --local` serves the production assets locally, without a remote preview or tunnel. Neither command requires a Cloudflare login for this static-only configuration. Stop only that terminal’s test server with Ctrl+C when finished. The verification run disables Wrangler metrics with the process environment variable `WRANGLER_SEND_METRICS=false`.
 
-The workflow follows [GitHub’s custom Pages workflow guidance](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages) and [Vite’s project Pages guidance](https://vite.dev/guide/static-deploy.html#github-pages). GitHub Pages availability depends on the repository’s visibility and GitHub plan; check the repository’s Pages settings before publishing.
+`.wrangler/` is ignored by Git. Wrangler’s generated local state is separate from the kitchen in browser IndexedDB; do not clear browser site data to reset a test. A different test port gives a separate kitchen. See the [verification record](docs/VERIFICATION.md) for the checked flows and remaining live-deployment limitations.
+
+## Cloudflare Workers Static Assets setup
+
+Cloudflare hosts only the static files in `dist/`. `wrangler.jsonc` contains the name `cookd`, a compatibility date and the asset directory. There is no custom Worker script, runtime binding, backend or Cloudflare Vite plugin. Nothing has been committed, pushed, deployed or authenticated during this preparation.
+
+When you are ready to publish:
+
+1. Commit and push these prepared files to the existing **`no-pwa`** branch yourself. Keep **JulesDelab/Cookd private**; the integration does not require making the repository public.
+2. In Cloudflare, open **Workers & Pages → Create application → GitHub** (the import/connect-repository flow). Use Workers with Static Assets. Connect the existing **JulesDelab/Cookd** repository.
+3. In the GitHub authorization screen for **Cloudflare Workers and Pages**, choose **Only select repositories**, and select **Cookd** only. If that GitHub App is already installed, use **GitHub → Settings → Applications → Installed GitHub Apps → Cloudflare Workers and Pages → Configure → Repository access** to check its scope. Do not choose access to all repositories.
+4. Enter the following settings. The Worker name must match `wrangler.jsonc`. Build settings can be revised under the Worker’s **Settings → Build/Builds**; environment variables below belong in **Build variables and secrets**, not runtime bindings.
+
+| Setting                                  | Value                                              |
+| ---------------------------------------- | -------------------------------------------------- |
+| Worker/project name                      | `cookd`                                            |
+| Repository                               | `JulesDelab/Cookd` (private)                       |
+| Production/Git branch                    | `no-pwa`                                           |
+| Root directory                           | Leave blank (repository root)                      |
+| Build variable `NODE_VERSION`            | `22.22.0`                                          |
+| Build variable `SKIP_DEPENDENCY_INSTALL` | `1`                                                |
+| Dependency installation                  | `npm ci`, explicitly included in the build command |
+| Build command                            | `npm ci && npm run build`                          |
+| Deploy command                           | `npm exec -- wrangler deploy`                      |
+| Static asset directory                   | `./dist` (read from `wrangler.jsonc`)              |
+| Non-production/preview branch builds     | Disabled for this setup                            |
+
+Workers Builds uses a deploy command and the Wrangler asset directory; there is no separate Pages-style build-output-directory field to fill in. Skipping automatic dependency installation makes the explicit `npm ci` the only dependency-install step. It installs Wrangler from the committed development dependencies and lockfile, so the deploy command uses the same CLI version verified locally. Keep development dependencies enabled during the build; do not set `NODE_ENV=production` or `NPM_CONFIG_OMIT=dev` for this build step. Application dependency versions are unchanged.
+
+5. After entering the settings, choose **Save and Deploy** when you want to publish. This creates/deploys a remote resource and has not been done for you. Later pushes to `no-pwa` trigger the configured build and deploy. No GitHub Actions deployment workflow is needed.
+
+The dashboard connection supplies deployment authorization; do not put Cloudflare credentials in the repository or in `VITE_*` variables. Keeping the repository private does not make the published static website private. Kitchen contents stay in each visitor’s browser and are never included in `dist/`.
+
+### Website URL and optional custom domain
+
+The default production address is **`https://cookd.<your-account-subdomain>.workers.dev/`**. Cloudflare shows the actual account subdomain after setup; it cannot be determined from this repository. Keep the `workers.dev` route enabled for this address.
+
+For a custom hostname later, use **cookd → Settings → Domains & Routes → Add → Custom Domain**, enter a hostname in a zone you own that is active on Cloudflare, and follow the dashboard prompts. Cloudflare provisions the DNS record and certificate. No domain is configured in the local files. The same `/` base works on either hostname.
+
+**Export your kitchen before switching hostnames, and import that JSON at the new address.** Localhost, `workers.dev`, a custom domain and any other previous origin each have separate browser storage. A redirect or a new deployment cannot transfer IndexedDB across origins.
+
+Official references: [static asset configuration](https://developers.cloudflare.com/workers/static-assets/binding/), [Workers Builds setup](https://developers.cloudflare.com/workers/ci-cd/builds/), [build/deploy settings](https://developers.cloudflare.com/workers/ci-cd/builds/configuration/), [Node and dependency-install settings](https://developers.cloudflare.com/workers/ci-cd/builds/build-image/), [GitHub repository access](https://developers.cloudflare.com/workers/ci-cd/builds/git-integration/github-integration/), [default URL](https://developers.cloudflare.com/workers/configuration/routing/workers-dev/) and [custom domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/).
 
 ## What works
 
@@ -69,7 +111,7 @@ Unknown amounts stay unknown. Cups, tablespoons and teaspoons have no assumed si
 
 Saved recipes, pantry, planning, preferences and recovered drafts live in **IndexedDB in this browser**. They survive ordinary tab closure and browser restarts; they do not depend on website asset caching. Wait for saving to finish before closing. **Clearing the site’s data removes saved recipes and the rest of that kitchen.** Private browsing and browser storage eviction can also lose data, so export backups to a location you control.
 
-Each device and browser profile has its own kitchen. There is no backend, login, automatic off-device backup or cross-device synchronization. Different origins (scheme, hostname or port) also have separate storage: the local development kitchen is not automatically transferred to GitHub Pages. Export locally, then import the JSON on the published website if you want to transfer it. Sharing the website link never shares your recipes; sharing a recipe JSON does.
+Each device and browser profile has its own kitchen. There is no backend, login, automatic off-device backup or cross-device synchronization. Different origins (scheme, hostname or port) also have separate storage: the local development kitchen is not automatically transferred to Cloudflare. Before changing origins, export your kitchen and import that JSON on the new website if you want to transfer it. Sharing the website link never shares your recipes; sharing a recipe JSON does.
 
 The browser downloads static website files from the host. Cookd does not upload kitchen data, use analytics, call runtime recipe APIs or load external fonts. Reload the page to load a newly published website version. There is no guaranteed offline reopening.
 
