@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useKitchen } from "./storage/useKitchen";
-import { usePwa } from "./pwa";
 import { type RecipeForm, newForm } from "./domain/model";
 import { Library } from "./ui/Library";
 import { RecipeEditor } from "./ui/RecipeEditor";
@@ -8,8 +7,7 @@ import { Pantry } from "./ui/Pantry";
 import { Plan } from "./ui/Plan";
 import { Settings } from "./ui/Settings";
 export default function App() {
-  const { kitchen, error, pending, update, flush } = useKitchen(),
-    pwa = usePwa();
+  const { kitchen, error, pending, update, flush } = useKitchen();
   const [view, setView] = useState("recipes"),
     [editor, setEditor] = useState<RecipeForm | null>(null),
     [notice, setNotice] = useState(""),
@@ -103,17 +101,6 @@ export default function App() {
             ))}
           </nav>
         )}
-        <span
-          className={`offline-status ${pwa.ready ? "ready" : ""}`}
-          role="status"
-        >
-          {pwa.ready
-            ? "● Prêt hors ligne"
-            : pwa.message.startsWith("Préparation")
-              ? "○ Préparation hors ligne"
-              : "○ Hors ligne non prêt"}
-          {!pwa.online ? " · hors ligne" : ""}
-        </span>
       </header>
       <main id="main">
         {error && (
@@ -127,21 +114,6 @@ export default function App() {
             {notice}
             <button className="text-button" onClick={() => setNotice("")}>
               Fermer
-            </button>
-          </div>
-        )}
-        {pwa.waiting && (
-          <div className="draft-banner">
-            <p>
-              Une mise à jour de Cookd est prête. Vos données enregistrées
-              restent sur cet appareil.
-            </p>
-            <button
-              className="secondary"
-              disabled={!!pending || !!error}
-              onClick={() => void pwa.apply(flush)}
-            >
-              Enregistrer et mettre à jour
             </button>
           </div>
         )}
@@ -191,7 +163,7 @@ export default function App() {
             }}
           />
         ) : (
-          <Settings kitchen={kitchen} update={update} pwa={pwa} flush={flush} />
+          <Settings kitchen={kitchen} update={update} />
         )}
         <footer>
           <span className="wordmark">

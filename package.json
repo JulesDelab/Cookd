@@ -6,10 +6,9 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
-    "format": "prettier --write src tests scripts/*.mjs *.json *.ts index.html public/*.webmanifest README.md docs/*.md",
+    "format": "prettier --write src tests *.json *.ts index.html README.md docs/*.md .github/workflows/*.yml",
     "test": "tsx --test tests/domain.test.ts tests/storage.test.ts tests/evolution.test.ts",
-    "test:pwa": "npm run build && tsx --test tests/service-worker.test.ts",
-    "build": "tsc --noEmit && vite build && node scripts/service-worker.mjs",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
   },
   "dependencies": {

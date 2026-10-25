@@ -2,40 +2,30 @@
 
 ## Required stack
 
-| Area                     | Choice                                        | Reason                                                      |
-| ------------------------ | --------------------------------------------- | ----------------------------------------------------------- |
-| UI                       | React + TypeScript                            | Component-based forms with explicit data types              |
-| Tooling                  | Vite                                          | Reproducible development and static production builds       |
-| Persistence              | IndexedDB through idb                         | Structured local storage, transactions, database versioning |
-| Validation               | Zod                                           | One bounded import/storage validation boundary              |
-| PWA                      | Small generated service worker + web manifest | All production assets cached; explicit update activation    |
-| Matching and calculation | Pure TypeScript                               | Deterministic, testable and independent of UI/storage       |
-| Tests                    | Node test runner + tsx + fake-indexeddb       | No hosted test service                                      |
-| Assets                   | Bundled icons, CSS and system fonts           | No CDN, external fonts or asset service                     |
-| Formatting               | Prettier, development only                    | Readable and consistent source                              |
+| Area                     | Choice                                  | Reason                                                      |
+| ------------------------ | --------------------------------------- | ----------------------------------------------------------- |
+| UI                       | React + TypeScript                      | Component-based forms with explicit data types              |
+| Tooling                  | Vite                                    | Reproducible development and static production builds       |
+| Persistence              | IndexedDB through idb                   | Structured local storage, transactions, database versioning |
+| Validation               | Zod                                     | One bounded import/storage validation boundary              |
+| Hosting                  | GitHub Pages, project path `/Cookd/`    | Static website built and deployed by GitHub Actions         |
+| Matching and calculation | Pure TypeScript                         | Deterministic, testable and independent of UI/storage       |
+| Tests                    | Node test runner + tsx + fake-indexeddb | No hosted test service                                      |
+| Assets                   | Bundled favicon, CSS and system fonts   | No external fonts or runtime asset service                  |
+| Formatting               | Prettier, development only              | Readable and consistent source                              |
 
-Install exact resolved versions using the committed package-lock.json. Node 22.12+ is required. Vite and test tools are development dependencies. React, React DOM, idb and Zod are bundled at build time; no package registry is contacted by the running app.
+Use Node.js 22.12 or newer; the workflow uses Node 22. Install exact resolved versions using `npm ci` and the committed `package-lock.json`. React, React DOM, idb and Zod are bundled at build time; no package registry is contacted by the running website.
 
-## Services and cost
+## Services
 
-| Service                              | Required now?                                   | Cost now        |
-| ------------------------------------ | ----------------------------------------------- | --------------- |
-| Backend/database server              | No                                              | $0              |
-| Authentication/accounts              | No                                              | $0              |
-| Recipe scraping/API/AI               | No                                              | $0              |
-| Analytics/monitoring                 | No                                              | $0              |
-| Cloud storage/sync                   | No                                              | $0              |
-| CDN/fonts/images                     | No                                              | $0              |
-| Phone app store/native build service | No                                              | $0              |
-| Static HTTPS hosting                 | Only for a future shared/installable phone link | None configured |
-| Domain name                          | Optional later                                  | None purchased  |
+The beta uses browser storage with no backend, accounts, cloud database or cross-device synchronization. There is no recipe scraping/API/AI service, analytics, automatic off-device backup or native build service. GitHub Pages serves only public website files; local recipes are not uploaded. No deployment has been performed during this preparation.
 
-The local Vite server serves app files during development/preview; it stores no kitchen data. No remote service is required for normal use after offline preparation.
+The development/preview server serves files and stores no kitchen data. The website needs its hosted files to open; it has no application-managed offline cache. Normal HTTP caching is allowed. Saved kitchens survive ordinary browser restarts, but clearing site data removes them. See the [README](../README.md) for GitHub settings, data boundaries and backup instructions.
 
 ## Future boundaries
 
-A `KitchenRepository` interface isolates persistence. A future Capacitor adapter can implement it using native SQLite without rewriting recipe, ingredient or shopping logic. Native transaction/revision semantics must match the current repository. No native scaffolding or plugins are included.
+A `KitchenRepository` interface isolates persistence. A future native adapter could implement it using SQLite without rewriting recipe, ingredient or shopping logic. Native transaction/revision semantics would need to match the current repository. No native scaffolding or plugins are included.
 
 Stable ingredient IDs, explicit units, portions and a versioned schema support later nutrition work. Unknown nutrition must remain absent/null, never be inferred as zero. This release has no nutrient fields or health integrations.
 
-Cloud sharing/sync would require an explicit conflict/security model and is not hidden behind a temporary local abstraction. Keep full-kitchen export available even if sync is added later.
+Cloud sharing/sync would require an explicit conflict/security model. Keep full-kitchen export available if sync is added later.
