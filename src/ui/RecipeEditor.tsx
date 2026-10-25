@@ -21,6 +21,8 @@ import { captureConversion, combineQuantities } from "../domain/units";
 import { cookingStep } from "../domain/instructions";
 import { InstructionEditor } from "./Instructions";
 import { QuantityDetails } from "./QuantityDetails";
+import { appendPreparationSteps } from "../domain/pastedPreparation";
+import { PastedPreparation } from "./PastedPreparation";
 type Update = (fn: (k: Kitchen) => Kitchen | void) => Promise<void>;
 export function RecipeEditor({
   initial,
@@ -41,11 +43,14 @@ export function RecipeEditor({
     [errors, setErrors] = useState<Record<string, string>>({}),
     [saveError, setSaveError] = useState(""),
     [saving, setSaving] = useState(false),
+    [pasting, setPasting] = useState(false),
+    [pasteNotice, setPasteNotice] = useState(""),
     [editorNotice, setEditorNotice] = useState(""),
     [draftStatus, setDraftStatus] = useState(
       "Brouillon récupéré sur cet appareil",
     );
   const latest = useRef(form),
+    pasteButton = useRef<HTMLButtonElement>(null),
     dirty = useRef(false),
     serial = useRef(0);
   function change(next: RecipeForm) {
@@ -466,6 +471,20 @@ export function RecipeEditor({
             <span className="step-badge">02</span>
           </div>
           <ErrorText>{errors.steps}</ErrorText>
+          <div className="actions">
+            <button
+              ref={pasteButton}
+              type="button"
+              className="secondary"
+              disabled={saving}
+              onClick={() => setPasting(true)}
+            >
+              Coller des étapes
+            </button>
+          </div>
+          <p role="status" className="small muted">
+            {pasteNotice}
+          </p>
           {form.steps.map((s, n) => (
             <div className="entry-row" key={s.id}>
               <div
@@ -640,6 +659,25 @@ export function RecipeEditor({
           )}
         </div>
       </form>
+      {pasting && (
+        <PastedPreparation
+          onClose={() => {
+            setPasting(false);
+            requestAnimationFrame(() => pasteButton.current?.focus());
+          }}
+          onApply={(preview) => {
+            const result = appendPreparationSteps(latest.current, preview);
+            change(result.form);
+            setPasteNotice(
+              `${result.count} ${result.count === 1 ? "étape ajoutée" : "étapes ajoutées"}. Vérifiez les instructions avant d’enregistrer la recette.`,
+            );
+            setPasting(false);
+            requestAnimationFrame(() =>
+              document.getElementById(`step-${result.firstStepId}`)?.focus(),
+            );
+          }}
+        />
+      )}
     </section>
   );
 }

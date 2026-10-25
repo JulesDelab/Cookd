@@ -86,6 +86,7 @@ Official references: [static asset configuration](https://developers.cloudflare.
 
 - Create, view, search, edit, duplicate, favourite and delete your own recipes.
 - One quantity per shared ingredient in a complete recipe. Ordered free-text or structured preparation steps, with labelled duration/temperature fields, insertion at the text cursor and a sentence preview.
+- Paste preparation text or Markdown, review one sentence per line, and append editable steps. Recognizable headings are removed; quantities, times and temperatures stay in the text. Processing remains in the browser.
 - Explicit recipe/draft saves, field validation, continuously saved unfinished editor, recovery after navigation and protection while changes are pending.
 - Shared ingredients with editable names, aliases, distinct forms, explicit piece weights and one preferred purchase format. Usable contents and optional net contents are separate. Existing quantities retain their captured conversion definitions.
 - Full kitchen and individual recipe JSON backups, validated before an atomic merge or deliberate replacement.
@@ -99,7 +100,7 @@ No samples are inserted. Test fixtures are confined to `tests/` and are never im
 ## Everyday use
 
 1. Select **Ajouter votre première recette**. Give it a title and portions.
-2. Choose or create each ingredient, enter an amount/unit or select **Au goût**, and write preparation steps.
+2. Choose or create each ingredient, enter an amount/unit or select **Au goût**, and write preparation steps. Under **Préparation**, **Coller des étapes** accepts pasted instructions: preview them, adjust the line breaks, then select **Ajouter les étapes** (with the displayed count). Each nonempty line becomes a step; “puis” clauses stay in the same sentence. Use **Source ou auteur** to keep the source. Input is limited to 20,000 characters and recipes to 500 steps; excessive text is rejected rather than truncated.
 3. Select **Enregistrer la recette** when complete, or **Garder en brouillon** to finish later. Only ready recipes appear in planning.
 4. Use **Garde-manger → Gérer les noms d’ingrédients** for aliases, distinct raw/cooked/dried forms, piece weights and purchase formats. Define household measures in **Ma cuisine**. Choose quantity or availability tracking in the pantry.
 5. In recipe details or **Repas et épicerie**, use **Adapter les quantités**, then **Par portions** or **Par ingrédient**. Add the session to groceries explicitly. Checking items never changes stock.

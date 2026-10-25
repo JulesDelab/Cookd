@@ -45,6 +45,196 @@ import {
   importChoices,
 } from "../src/domain/backup";
 import { fixture, selected, stock } from "./fixtures";
+import {
+  parsePreparationText,
+  appendPreparationSteps,
+} from "../src/domain/pastedPreparation";
+
+const crepePreparation = `## Préparation
+
+### Préparation de la pâte
+
+Dans un saladier, mélangez la farine, le sel et le sucre en poudre. Creusez ensuite un puits pour y casser les œufs. Mélangez en effectuant des cercles du centre vers l’extérieur. Versez ensuite le lait petit à petit, puis ajoutez le sucre vanillé. Laissez reposer 30 min.`;
+
+test("pasted crêpe preparation becomes five sentences without splitting puis", () => {
+  assert.deepEqual(parsePreparationText(crepePreparation), [
+    "Dans un saladier, mélangez la farine, le sel et le sucre en poudre.",
+    "Creusez ensuite un puits pour y casser les œufs.",
+    "Mélangez en effectuant des cercles du centre vers l’extérieur.",
+    "Versez ensuite le lait petit à petit, puis ajoutez le sucre vanillé.",
+    "Laissez reposer 30 min.",
+  ]);
+});
+
+test("pasted Markdown sections and list items preserve their instruction boundaries", () => {
+  assert.deepEqual(
+    parsePreparationText(
+      `## Préparation\r\n\r\n- **1 :**\r\n  ### Pâte\r\n  Mélangez **la farine**\r\n  et le lait. Laissez reposer.\r\n- **2 :**\r\n  ### Cuisson\r\n  Cuisez *doucement*\r\n- **3 :**\r\n  ### Service\r\n  Servez __chaud__`,
+    ),
+    [
+      "Mélangez la farine et le lait.",
+      "Laissez reposer.",
+      "Cuisez doucement",
+      "Servez chaud",
+    ],
+  );
+  assert.deepEqual(
+    parsePreparationText(
+      "Instructions :\n1. Mélangez\n2) Versez\n• Cuisez\n+ Servez",
+    ),
+    ["Mélangez", "Versez", "Cuisez", "Servez"],
+  );
+});
+
+test("pasted quantities, abbreviations, heat and qualified durations stay in context", () => {
+  assert.deepEqual(
+    parsePreparationText(
+      "Ajoutez 1.5 c. à soupe de sucre et 1,5 g de sel. Mélangez. Cuisez à 180\u00a0°C pendant 3\u202fmin de chaque côté. Chauffez à feu vif.",
+    ),
+    [
+      "Ajoutez 1.5 c. à soupe de sucre et 1,5 g de sel.",
+      "Mélangez.",
+      "Cuisez à 180 °C pendant 3 min de chaque côté.",
+      "Chauffez à feu vif.",
+    ],
+  );
+});
+
+test("Markdown cleanup preserves literal arithmetic and underscores in words", () => {
+  assert.deepEqual(
+    parsePreparationText(
+      "* * *\n_ _ _\n- - -\n\nMultipliez 2 * 3 * 4. Gardez beurre_doux et pâte_à_crêpes. Servez _chaud_.",
+    ),
+    [
+      "Multipliez 2 * 3 * 4.",
+      "Gardez beurre_doux et pâte_à_crêpes.",
+      "Servez chaud.",
+    ],
+  );
+});
+
+test("only recognizable pasted headings are discarded and HTML stays literal", () => {
+  assert.deepEqual(
+    parsePreparationText(
+      "Préparation\nÉtapes :\nInstructions\nTitre Markdown\n---\n\nPréparation de la sauce\n\nMélangez sans attendre\n\n<script>alert(1)</script>",
+    ),
+    [
+      "Préparation de la sauce",
+      "Mélangez sans attendre",
+      "<script>alert(1)</script>",
+    ],
+  );
+  for (const input of [
+    "",
+    " \n\t",
+    "## Préparation\n### Pâte\n**\n---\n1 :\n- **2 :**",
+  ])
+    assert.throws(() => parsePreparationText(input), /Aucune étape/);
+});
+
+test("pasted content is rejected at limits rather than truncated", () => {
+  assert.equal(parsePreparationText("a".repeat(20000))[0].length, 20000);
+  assert.throws(() => parsePreparationText("a".repeat(20001)), /20 000/);
+  assert.equal(
+    parsePreparationText(
+      Array.from({ length: 500 }, () => "- Mélangez").join("\n"),
+    ).length,
+    500,
+  );
+  assert.throws(
+    () =>
+      parsePreparationText(
+        Array.from({ length: 501 }, () => "- Mélangez").join("\n"),
+      ),
+    /500/,
+  );
+  assert.throws(
+    () => appendPreparationSteps(newForm(), "a".repeat(20001)),
+    /20 000/,
+  );
+});
+
+test("missing sentence segmentation gives a recoverable error", () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter")!;
+  Object.defineProperty(Intl, "Segmenter", { ...descriptor, value: undefined });
+  try {
+    assert.throws(
+      () => parsePreparationText("Mélangez. Cuisez."),
+      /Votre texte est conservé/,
+    );
+  } finally {
+    Object.defineProperty(Intl, "Segmenter", descriptor);
+  }
+});
+
+test("edited preview lines replace a blank starter without being segmented again", () => {
+  const form = newForm();
+  form.cardInstructionStepId = form.steps[0].id;
+  const before = structuredClone(form);
+  const result = appendPreparationSteps(
+    form,
+    "Mélangez. Attendez.\r\n\r\nCuisez.",
+  );
+  assert.deepEqual(form, before);
+  assert.deepEqual(
+    result.form.steps.map((s) => (s.kind === "text" ? s.text : "")),
+    ["Mélangez. Attendez.", "Cuisez."],
+  );
+  assert.equal(result.count, 2);
+  assert.equal(result.firstStepId, result.form.steps[0].id);
+  assert.equal(result.form.cardInstructionStepId, result.firstStepId);
+  assert.ok(result.form.steps.every((s) => s.id !== form.steps[0].id));
+  assert.equal(new Set(result.form.steps.map((s) => s.id)).size, 2);
+});
+
+test("appending reviewed preparation preserves existing instructions and recipe fields", () => {
+  const form = recipeToForm(fixture().recipes[0]);
+  form.steps = [
+    cookingStep(),
+    { id: "existing-text", kind: "text", text: "Servir." },
+  ];
+  form.cardInstructionStepId = form.steps[0].id;
+  const before = structuredClone(form);
+  const result = appendPreparationSteps(form, "Laisser refroidir.");
+  assert.deepEqual(form, before);
+  assert.deepEqual(result.form.steps.slice(0, 2), before.steps);
+  assert.equal(result.form.cardInstructionStepId, before.cardInstructionStepId);
+  assert.deepEqual({ ...result.form, steps: before.steps }, before);
+});
+
+test("invalid previews and excessive combined step counts leave the recipe unchanged", () => {
+  const form = newForm();
+  form.steps = Array.from({ length: 499 }, (_, n) => ({
+    id: String(n),
+    kind: "text",
+    text: "Cuire.",
+  }));
+  const before = structuredClone(form);
+  assert.throws(() => appendPreparationSteps(form, " \n\r\n"), /Aucune étape/);
+  assert.throws(() => appendPreparationSteps(form, "Remuer.\nServir."), /500/);
+  assert.deepEqual(form, before);
+  assert.equal(appendPreparationSteps(form, "Servir.").form.steps.length, 500);
+});
+
+test("pasted preparation survives recipe and draft backup round trips in the current format", () => {
+  const kitchen = fixture();
+  const result = appendPreparationSteps(
+    recipeToForm(kitchen.recipes[0]),
+    parsePreparationText(crepePreparation).join("\n"),
+  );
+  kitchen.draft = { form: result.form, updatedAt: new Date().toISOString() };
+  assert.deepEqual(
+    parseBackup(JSON.stringify(fullBackup(kitchen))).data.draft?.form,
+    result.form,
+  );
+  const recipe = formToRecipe(result.form, "ready");
+  kitchen.recipes[0] = recipe;
+  assert.deepEqual(
+    parseBackup(JSON.stringify(recipeBackup(kitchen, recipe))).data.recipes[0],
+    recipe,
+  );
+});
+
 const tuna: Ingredient = {
   id: "tuna",
   name: "Thon égoutté",
