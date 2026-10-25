@@ -6,9 +6,9 @@ import {
   type Availability,
   type ConversionSnapshot,
   type PantryItem,
+  type RoundingPreferences,
   label,
   parseNumber,
-  displayNumber as num,
   unitLabel,
   availabilityLabel,
 } from "../domain/model";
@@ -16,11 +16,14 @@ import { captureConversion } from "../domain/units";
 import { leftovers } from "../domain/shopping";
 import { Ingredients } from "./Ingredients";
 import { UnitSelect, ErrorText } from "./common";
-import { QuantityDetails, quantityText } from "./QuantityDetails";
-function stockText(p: PantryItem): string {
+import { QuantityDetails } from "./QuantityDetails";
+import { decimalText, quantityText, roundingFor } from "../domain/display";
+function stockText(p: PantryItem, rounding: RoundingPreferences): string {
   return p.mode === "availability"
     ? availabilityLabel[p.availability]
-    : p.quantities.map(quantityText).join(" + ");
+    : p.quantities
+        .map((quantity) => quantityText(quantity, rounding))
+        .join(" + ");
 }
 export function Pantry({
   kitchen,
@@ -44,6 +47,7 @@ export function Pantry({
     [busy, setBusy] = useState(false),
     [focus, setFocus] = useState("");
   const existing = kitchen.pantry.find((p) => p.ingredientId === selected);
+  const rounding = roundingFor(kitchen.preferences);
   const replacing =
     !!existing &&
     (existing.mode !== mode ||
@@ -231,7 +235,7 @@ export function Pantry({
               )}
               {existing && (
                 <p className="small">
-                  Actuellement enregistré : {stockText(existing)}.
+                  Actuellement enregistré : {stockText(existing, rounding)}.
                 </p>
               )}
               {replacing && (
@@ -279,7 +283,7 @@ export function Pantry({
               <div className="stock-row" key={p.ingredientId}>
                 <div>
                   <h3>{label(i)}</h3>
-                  <p>{stockText(p)}</p>
+                  <p>{stockText(p, rounding)}</p>
                   {p.mode === "measured" &&
                     p.quantities.map((q, n) => (
                       <QuantityDetails
@@ -374,7 +378,7 @@ export function Pantry({
                 <span className="eyebrow">MÊME INGRÉDIENT</span>
                 <h2>{s.recipe.title}</h2>
                 <p>
-                  Pour {num(s.recipe.portions!)} portions.{" "}
+                  Pour {decimalText(s.recipe.portions!)} portions.{" "}
                   {s.usable
                     ? "Utilise une quantité connue de cet ingrédient."
                     : "La quantité disponible est à vérifier."}
@@ -386,9 +390,24 @@ export function Pantry({
                       {s.available.map((r) => (
                         <li key={r.key}>
                           {label(r.ingredient)} :{" "}
-                          {num(Math.min(r.required, r.available))}{" "}
-                          {unitLabel(r.unit)} sur {num(r.required)}{" "}
-                          {unitLabel(r.unit)}.
+                          {quantityText(
+                            {
+                              amount: Math.min(r.required, r.available),
+                              unit: r.unit,
+                              conversionSnapshot: null,
+                            },
+                            rounding,
+                          )}{" "}
+                          sur{" "}
+                          {quantityText(
+                            {
+                              amount: r.required,
+                              unit: r.unit,
+                              conversionSnapshot: null,
+                            },
+                            rounding,
+                          )}
+                          .
                         </li>
                       ))}
                     </ul>
@@ -402,8 +421,15 @@ export function Pantry({
                     <ul>
                       {s.additional.map((r) => (
                         <li key={r.key}>
-                          {label(r.ingredient)} : {num(r.shortage)}{" "}
-                          {unitLabel(r.unit)}{" "}
+                          {label(r.ingredient)} :{" "}
+                          {quantityText(
+                            {
+                              amount: r.shortage,
+                              unit: r.unit,
+                              conversionSnapshot: null,
+                            },
+                            rounding,
+                          )}{" "}
                           {r.stockKnown
                             ? "manquants"
                             : "non couverts par un stock connu — à vérifier"}

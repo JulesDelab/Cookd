@@ -16,6 +16,7 @@ import {
   type Backup,
 } from "../domain/backup";
 import { download, ErrorText } from "./common";
+import { DisplaySettings } from "./DisplaySettings";
 const definition = (i: Ingredient) =>
   `${label(i)}${i.aliases.length ? ` · autres noms : ${i.aliases.join(", ")}` : ""}${i.pieceWeightG ? ` · une unité = ${displayNumber(i.pieceWeightG)} g` : ""}${i.purchasePackage ? ` · ${i.purchasePackage.label} : ${i.purchasePackage.usableContent ? `${displayNumber(i.purchasePackage.usableContent.amount)} ${unitLabel(i.purchasePackage.usableContent.unit)} utilisables (${i.purchasePackage.basis === "drained" ? "égouttés" : i.purchasePackage.basis === "net" ? "contenu net" : "contenu utilisable"})` : "contenu utilisable inconnu"}` : ""}`;
 export function Settings({
@@ -138,7 +139,9 @@ export function Settings({
         <div>
           <span className="eyebrow">SUR VOTRE APPAREIL. ENTRE VOS MAINS.</span>
           <h1>Ma cuisine</h1>
-          <p>Vos sauvegardes et vos mesures, sur cet appareil.</p>
+          <p>
+            Vos sauvegardes, votre affichage et vos mesures, sur cet appareil.
+          </p>
         </div>
       </div>
       <div className="settings-grid">
@@ -321,6 +324,7 @@ export function Settings({
           )}
         </section>
         <div className="form-stack">
+          <DisplaySettings kitchen={kitchen} update={update} />
           <section className="paper form-stack">
             <h2>Vos tasses et cuillères</h2>
             <p>

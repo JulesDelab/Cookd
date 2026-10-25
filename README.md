@@ -87,12 +87,14 @@ Official references: [static asset configuration](https://developers.cloudflare.
 - Create, view, search, edit, duplicate, favourite and delete your own recipes.
 - One quantity per shared ingredient in a complete recipe. Ordered free-text or structured preparation steps, with labelled duration/temperature fields, insertion at the text cursor and a sentence preview.
 - Paste preparation text or Markdown, review one sentence per line, and append editable steps. Recognizable headings are removed; quantities, times and temperatures stay in the text. Processing remains in the browser.
+- **Ma cuisine → Affichage** controls independent nearest-multiple rounding for metric quantities and structured temperatures (both default to 5), plus Celsius/Fahrenheit display (Celsius by default). Counts, portions, multipliers, cups, spoons and fractional packages show at most one decimal; very small positive values show `<0,1`. These display rules leave source values and calculations unchanged.
 - Explicit recipe/draft saves, field validation, continuously saved unfinished editor, recovery after navigation and protection while changes are pending.
 - Shared ingredients with editable names, aliases, distinct forms, explicit piece weights and one preferred purchase format. Usable contents and optional net contents are separate. Existing quantities retain their captured conversion definitions.
 - Full kitchen and individual recipe JSON backups, validated before an atomic merge or deliberate replacement.
 - Independent cooking sessions scaled by portions or one ingredient, without changing saved recipes or cooking times/temperatures. Explicit inclusion in a combined shopping list, optional stock subtraction once, purchase rounding, checkboxes and text export.
 - Measured pantry totals (including zero or unknown) or availability-only tracking. Availability alone never proves measured coverage.
 - Explicit selection of one preparation step on each library card, and temperature display conversion that preserves entered values and distinguishes oven rounding.
+- Explicit selection of one preparation step on each library card, using the kitchen's temperature unit and rounding preference while preserving entered values.
 - Saved-recipe suggestions for a pantry ingredient, with available quantities, shortages and a plain-language ranking reason.
 
 No samples are inserted. Test fixtures are confined to `tests/` and are never imported by the website. Only v3 data is supported: there are no older-schema readers or migrations. Cookd retains the existing `cookd-kitchen-v3` IndexedDB database and never opens or erases earlier databases. Unsupported backup versions fail validation without changing the kitchen.

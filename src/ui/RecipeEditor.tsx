@@ -496,6 +496,7 @@ export function RecipeEditor({
                 }}
               >
                 <InstructionEditor
+                  temperatureUnit={kitchen.preferences.temperatureDisplay}
                   step={s}
                   index={n}
                   error={errors[`step-${n}`]}
@@ -552,7 +553,7 @@ export function RecipeEditor({
             className="add-row"
             disabled={form.steps.length >= 500}
             onClick={() => {
-              const next = cookingStep();
+              const next = cookingStep(kitchen.preferences.temperatureDisplay);
               patch("steps", [...form.steps, next]);
               if (next.kind === "structured") {
                 const field = next.parts.find((p) => p.type === "duration");

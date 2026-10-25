@@ -3,7 +3,8 @@ import {
   type Step,
   type InstructionPart,
   type TemperatureDisplay,
-  displayNumber,
+  type TemperatureUnit,
+  type RoundingPreferences,
   stepComplete,
   parseAmount,
   parseTemperature,
@@ -13,38 +14,22 @@ import {
   removePart,
   numericStep,
   stepText,
-  convertTemperature,
-  ovenSetting,
 } from "../domain/instructions";
 import { ErrorText, move } from "./common";
 export function InstructionView({
   step,
-  display = "entered",
+  display,
+  rounding,
 }: {
   step: Step;
   display?: TemperatureDisplay;
+  rounding?: RoundingPreferences;
 }) {
   return (
     <div className="instruction-view">
       <p className="preserve">
-        {stepText(step, display) || "Étape à rédiger."}
+        {stepText(step, display, rounding) || "Étape à rédiger."}
       </p>
-      {step.kind === "structured" &&
-        display !== "entered" &&
-        step.parts.map((p) =>
-          p.type === "temperature" && p.value !== null && p.unit !== display ? (
-            <small className="conversion-hint" key={p.id}>
-              Température saisie : {displayNumber(p.value)} °{p.unit} · ≈{" "}
-              {displayNumber(
-                ovenSetting(
-                  convertTemperature(p.value, p.unit, display),
-                  display,
-                ),
-              )}{" "}
-              °{display} — réglage arrondi.
-            </small>
-          ) : null,
-        )}
     </div>
   );
 }
@@ -52,10 +37,12 @@ export function CardInstruction({
   steps,
   selected,
   display,
+  rounding,
 }: {
   steps: Step[];
   selected: string | null;
   display: TemperatureDisplay;
+  rounding: RoundingPreferences;
 }) {
   const index = steps.findIndex((s) => s.id === selected);
   if (index < 0) return null;
@@ -64,7 +51,7 @@ export function CardInstruction({
       <small>Repère de cuisson · Étape {index + 1}</small>
       <span className="card-instruction-text">
         {stepComplete(steps[index])
-          ? stepText(steps[index], display)
+          ? stepText(steps[index], display, rounding)
           : "Instruction à compléter"}
       </span>
     </span>
@@ -75,18 +62,20 @@ export function InstructionEditor({
   index,
   onChange,
   error,
+  temperatureUnit = "C",
 }: {
   step: Step<string>;
   index: number;
   onChange: (s: Step<string>) => void;
   error?: string;
+  temperatureUnit?: TemperatureUnit;
 }) {
   const caret = useRef<{ partId: string; offset: number } | undefined>(
     undefined,
   );
   const prefix = `Étape ${index + 1}`;
   function insert(type: "duration" | "temperature") {
-    const next = insertField(step, type, caret.current);
+    const next = insertField(step, type, caret.current, temperatureUnit);
     onChange(next);
     const previous = new Set(
       step.kind === "structured" ? step.parts.map((p) => p.id) : [],

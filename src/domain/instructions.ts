@@ -3,29 +3,21 @@ import {
   type InstructionPart,
   type TemperatureUnit,
   type TemperatureDisplay,
+  type RoundingPreferences,
   id,
   displayNumber,
   parseTemperature,
   parseAmount,
 } from "./model";
-export function convertTemperature(
-  value: number,
-  from: TemperatureUnit,
-  to: TemperatureUnit,
-) {
-  return from === to
-    ? value
-    : to === "C"
-      ? ((value - 32) * 5) / 9
-      : (value * 9) / 5 + 32;
-}
-export function ovenSetting(value: number, unit: TemperatureUnit) {
-  const increment = unit === "C" ? 10 : 25;
-  return Math.round(value / increment) * increment;
-}
+import { temperatureText } from "./display";
+export { convertTemperature } from "./display";
 export function partText(
   p: InstructionPart,
-  display: TemperatureDisplay = "entered",
+  display?: TemperatureDisplay,
+  rounding: RoundingPreferences = {
+    quantityIncrement: 5,
+    temperatureIncrement: 5,
+  },
 ): string {
   if (p.type === "text") return p.text;
   if (p.value === null)
@@ -33,19 +25,18 @@ export function partText(
       ? "[durée à préciser]"
       : "[température à préciser]";
   if (p.type === "duration") return `${displayNumber(p.value)} ${p.unit}`;
-  const unit = display === "entered" ? p.unit : display;
-  const converted = convertTemperature(p.value, p.unit, unit);
-  return unit === p.unit
-    ? `${displayNumber(p.value)} °${unit}`
-    : `${converted.toLocaleString("fr-CA", { maximumFractionDigits: 1 })} °${unit} (conversion)`;
+  return display
+    ? temperatureText(p.value, p.unit, display, rounding)
+    : `${displayNumber(p.value)} °${p.unit}`;
 }
 export function stepText(
   s: Step,
-  display: TemperatureDisplay = "entered",
+  display?: TemperatureDisplay,
+  rounding?: RoundingPreferences,
 ): string {
   return s.kind === "text"
     ? s.text
-    : s.parts.map((p) => partText(p, display)).join("");
+    : s.parts.map((p) => partText(p, display, rounding)).join("");
 }
 export function numericStep(s: Step<string>): Step {
   return s.kind === "text"
@@ -65,7 +56,7 @@ export function numericStep(s: Step<string>): Step {
         ),
       };
 }
-export function cookingStep(): Step<string> {
+export function cookingStep(unit: TemperatureUnit = "C"): Step<string> {
   return {
     id: id(),
     kind: "structured",
@@ -73,7 +64,7 @@ export function cookingStep(): Step<string> {
       { id: id(), type: "text", text: "Cuire pendant " },
       { id: id(), type: "duration", value: "", unit: "min" },
       { id: id(), type: "text", text: " à " },
-      { id: id(), type: "temperature", value: "", unit: "C" },
+      { id: id(), type: "temperature", value: "", unit },
       { id: id(), type: "text", text: "." },
     ],
   };
@@ -82,6 +73,7 @@ export function insertField(
   s: Step<string>,
   type: "duration" | "temperature",
   at?: { partId: string; offset: number },
+  unit: TemperatureUnit = "C",
 ): Step<string> {
   const parts: InstructionPart<string>[] =
     s.kind === "text"
@@ -90,7 +82,7 @@ export function insertField(
   const field: InstructionPart<string> =
     type === "duration"
       ? { id: id(), type, value: "", unit: "min" }
-      : { id: id(), type, value: "", unit: "C" };
+      : { id: id(), type, value: "", unit };
   const n = at
     ? parts.findIndex((p) => p.id === at.partId && p.type === "text")
     : -1;

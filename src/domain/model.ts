@@ -45,7 +45,13 @@ export interface Line extends Quantity {
   kind: "amount" | "taste";
 }
 export type TemperatureUnit = "C" | "F";
-export type TemperatureDisplay = "entered" | TemperatureUnit;
+export type TemperatureDisplay = TemperatureUnit;
+export const quantityIncrements = [1, 5, 10, 25, 50] as const;
+export const temperatureIncrements = [1, 5, 10, 25] as const;
+export interface RoundingPreferences {
+  quantityIncrement: (typeof quantityIncrements)[number];
+  temperatureIncrement: (typeof temperatureIncrements)[number];
+}
 export type DurationUnit = "s" | "min" | "h";
 export type InstructionPart<T = number | null> =
   | { id: string; type: "text"; text: string }
@@ -120,6 +126,7 @@ export interface Kitchen {
     subtractPantry: boolean;
     measures: { cup: number | null; tbsp: number | null; tsp: number | null };
     temperatureDisplay: TemperatureDisplay;
+    rounding?: RoundingPreferences;
   };
 }
 export const id = () => crypto.randomUUID();
@@ -135,7 +142,8 @@ export const emptyKitchen = (): Kitchen => ({
   preferences: {
     subtractPantry: true,
     measures: { cup: null, tbsp: null, tsp: null },
-    temperatureDisplay: "entered",
+    temperatureDisplay: "C",
+    rounding: { quantityIncrement: 5, temperatureIncrement: 5 },
   },
 });
 export const newLine = (): FormLine => ({

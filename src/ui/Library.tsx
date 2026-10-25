@@ -4,10 +4,7 @@ import {
   type Recipe,
   type RecipeForm,
   copyRecipe,
-  type TemperatureDisplay,
   label,
-  displayNumber,
-  unitLabel,
   recipeToForm,
 } from "../domain/model";
 import { normalizeName, names } from "../domain/ingredients";
@@ -15,6 +12,7 @@ import { recipeBackup } from "../domain/backup";
 import { Modal, download } from "./common";
 import { SessionControls } from "./SessionControls";
 import { InstructionView, CardInstruction } from "./Instructions";
+import { decimalText, quantityText, roundingFor } from "../domain/display";
 export function Library({
   kitchen,
   onEdit,
@@ -35,7 +33,8 @@ export function Library({
     [selected, setSelected] = useState<string | null>(initialRecipe),
     [deleting, setDeleting] = useState<Recipe | null>(null);
   const detail = kitchen.recipes.find((r) => r.id === selected),
-    q = normalizeName(query);
+    q = normalizeName(query),
+    rounding = roundingFor(kitchen.preferences);
   const recipes = kitchen.recipes
     .filter(
       (r) =>
@@ -88,7 +87,7 @@ export function Library({
             <h1>{detail.title || "Brouillon sans nom"}</h1>
             <p>
               {detail.portions
-                ? `${displayNumber(detail.portions)} portions`
+                ? `${decimalText(detail.portions)} portions`
                 : "Portions non précisées"}
               {detail.tags.length ? ` · ${detail.tags.join(" · ")}` : ""}
             </p>
@@ -148,9 +147,7 @@ export function Library({
                     <strong>
                       {l.kind === "taste"
                         ? "Au goût"
-                        : l.amount === null
-                          ? "Quantité non précisée"
-                          : `${displayNumber(l.amount)} ${unitLabel(l.unit, l.amount)}`}
+                        : quantityText(l, rounding)}
                     </strong>
                   </li>
                 ))}
@@ -161,26 +158,6 @@ export function Library({
           </section>
           <section className="paper">
             <h2>Préparation</h2>
-            <label className="temperature-display">
-              Afficher les températures
-              <select
-                value={kitchen.preferences.temperatureDisplay}
-                onChange={(e) => {
-                  const display = e.target.value as TemperatureDisplay;
-                  void update((k) => {
-                    k.preferences.temperatureDisplay = display;
-                  }).catch(() => {});
-                }}
-              >
-                <option value="entered">Dans l’unité saisie</option>
-                <option value="C">En °C</option>
-                <option value="F">En °F</option>
-              </select>
-              <span className="small muted">
-                La conversion d’affichage conserve toujours la valeur et l’unité
-                saisies.
-              </span>
-            </label>
             {detail.steps.length ? (
               <ol className="steps-list">
                 {detail.steps.map((s) => (
@@ -188,6 +165,7 @@ export function Library({
                     <InstructionView
                       step={s}
                       display={kitchen.preferences.temperatureDisplay}
+                      rounding={rounding}
                     />
                   </li>
                 ))}
@@ -377,7 +355,7 @@ export function Library({
                 <p>{r.description || "Une recette de votre cuisine."}</p>
                 <small>
                   {r.portions
-                    ? `${displayNumber(r.portions)} portions`
+                    ? `${decimalText(r.portions)} portions`
                     : "Portions non précisées"}{" "}
                   · {r.ingredients.length} ingrédient
                   {r.ingredients.length > 1 ? "s" : ""}
@@ -386,6 +364,7 @@ export function Library({
                   steps={r.steps}
                   selected={r.cardInstructionStepId}
                   display={kitchen.preferences.temperatureDisplay}
+                  rounding={rounding}
                 />
                 {r.tags.length > 0 && (
                   <div className="tags">{r.tags.slice(0, 3).join(" · ")}</div>

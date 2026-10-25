@@ -1,15 +1,18 @@
 import {
   type Kitchen,
+  type BaseUnit,
   label,
   displayNumber as num,
   unitLabel,
   availabilityLabel,
 } from "../domain/model";
 import { shopping } from "../domain/shopping";
-import { newSession, resolveSession } from "../domain/sessions";
+import { newSession } from "../domain/sessions";
 import { issueText } from "../messages";
 import { download } from "./common";
 import { SessionControls } from "./SessionControls";
+import { quantityText, roundingFor } from "../domain/display";
+import { shoppingText } from "../domain/shoppingText";
 export function Plan({
   kitchen,
   update,
@@ -22,33 +25,9 @@ export function Plan({
   const ready = kitchen.recipes.filter((r) => r.status === "ready"),
     list = shopping(kitchen),
     included = kitchen.selection.filter((s) => s.includedInShopping);
-  const textList = () =>
-    [
-      "COOKD — LISTE D’ÉPICERIE",
-      list.issues.length
-        ? "LISTE PARTIELLE — consultez les éléments à vérifier."
-        : "Besoins pour les recettes choisies.",
-      "Cocher un article ne modifie pas le garde-manger.",
-      kitchen.preferences.subtractPantry
-        ? "Les provisions mesurées ont été soustraites une seule fois."
-        : "Les provisions ne sont pas soustraites.",
-      "",
-      ...included.map((s) => {
-        const r = kitchen.recipes.find((r) => r.id === s.recipeId),
-          result = resolveSession(r, s);
-        return `${r?.title} — ${(s.inputDraft?.method || s.scaling.method) === "ingredient" ? "par ingrédient" : "par portions"} — ${"error" in result ? "session à compléter" : `${num(result.portions)} portions`}`;
-      }),
-      "",
-      ...list.rows.map(
-        (r) =>
-          `${kitchen.checked.includes(r.key) ? "[x]" : "[ ]"} ${label(r.ingredient)} : ${Number.isFinite(r.shortage) ? num(r.shortage) : "quantité inconnue"} ${unitLabel(r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts par un stock connu — stock à vérifier"} (besoin : ${num(r.required)}, provisions comptées : ${num(r.available)})${r.purchaseCount !== undefined ? ` · ${num(r.purchaseCount)} × ${r.purchaseLabel}; reste prévu : ${num(r.remaining!)} ${unitLabel(r.unit)}${r.stockKnown ? "" : "; suggestion si aucun autre stock utilisable"}` : ""}`,
-      ),
-      ...list.taste.map((i) => {
-        const p = kitchen.pantry.find((p) => p.ingredientId === i.id);
-        return `Au goût : ${label(i)} — ${p?.mode === "availability" ? availabilityLabel[p.availability] : "à vérifier"}`;
-      }),
-      ...list.issues.map((i) => `À vérifier : ${issueText(kitchen, i)}`),
-    ].join("\n");
+  const rounding = roundingFor(kitchen.preferences);
+  const amount = (value: number, unit: BaseUnit) =>
+    quantityText({ amount: value, unit, conversionSnapshot: null }, rounding);
   return (
     <>
       <div className="page-heading">
@@ -173,9 +152,9 @@ export function Plan({
                       <span>
                         <strong>{label(r.ingredient)}</strong>
                         <small>
-                          Besoin : {num(r.required)} {unitLabel(r.unit)} ·{" "}
+                          Besoin : {amount(r.required, r.unit)} ·{" "}
                           {kitchen.preferences.subtractPantry
-                            ? `provisions mesurées comptées : ${num(r.available)} ${unitLabel(r.unit)}`
+                            ? `provisions mesurées comptées : ${amount(r.available, r.unit)}`
                             : "provisions non soustraites"}
                         </small>
                       </span>
@@ -185,7 +164,7 @@ export function Plan({
                         ? "À vérifier"
                         : r.shortage === 0
                           ? "Quantité couverte"
-                          : `${num(r.shortage)} ${unitLabel(r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts"}`}
+                          : `${amount(r.shortage, r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts"}`}
                     </strong>
                     {!r.stockKnown && (
                       <p className="purchase-note">
@@ -199,8 +178,8 @@ export function Plan({
                     {r.purchaseCount !== undefined && r.shortage > 0 && (
                       <p className="purchase-note">
                         Suggestion : {num(r.purchaseCount)} × {r.purchaseLabel}{" "}
-                        · reste prévu après les repas : {num(r.remaining!)}{" "}
-                        {unitLabel(r.unit)}.
+                        · reste prévu après les repas :{" "}
+                        {amount(r.remaining!, r.unit)}.
                         {!r.stockKnown &&
                           " Si aucun autre stock utilisable n’est disponible."}
                       </p>
@@ -237,7 +216,7 @@ export function Plan({
                   onClick={() =>
                     download(
                       "cookd-shopping-list.txt",
-                      textList(),
+                      shoppingText(kitchen),
                       "text/plain",
                     )
                   }

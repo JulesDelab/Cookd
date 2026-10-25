@@ -13,6 +13,47 @@ import { emptyKitchen, newForm } from "../src/domain/model";
 import { fixture } from "./fixtures";
 import { cookingStep } from "../src/domain/instructions";
 import { newSession, scalingToForm } from "../src/domain/sessions";
+import { roundingFor } from "../src/domain/display";
+
+test("legacy stored kitchens retain their data and persist display preferences without a reset", async () => {
+  const name = crypto.randomUUID();
+  let repo = new IndexedDBRepository(name);
+  await repo.load();
+  const legacy = fixture() as any;
+  delete legacy.preferences.rounding;
+  legacy.preferences.temperatureDisplay = "entered";
+  legacy.draft = { form: newForm(), updatedAt: new Date().toISOString() };
+  legacy.checked = ["cheddar-id:g"];
+  const db = await openDB(name);
+  await db.put("kitchen", legacy, "current");
+  db.close();
+  repo.close();
+  repo = new IndexedDBRepository(name);
+  const loaded = await repo.load();
+  assert.deepEqual(loaded.recipes, legacy.recipes);
+  assert.deepEqual(loaded.draft, legacy.draft);
+  assert.equal(loaded.preferences.temperatureDisplay, "C");
+  assert.deepEqual(roundingFor(loaded.preferences), {
+    quantityIncrement: 5,
+    temperatureIncrement: 5,
+  });
+  const next = structuredClone(loaded);
+  next.preferences.rounding = {
+    quantityIncrement: 25,
+    temperatureIncrement: 10,
+  };
+  next.preferences.temperatureDisplay = "F";
+  await repo.commit(next, loaded.revision);
+  repo.close();
+  repo = new IndexedDBRepository(name);
+  const saved = await repo.load();
+  assert.deepEqual(saved.preferences, next.preferences);
+  assert.deepEqual(
+    { ...saved, preferences: loaded.preferences, revision: loaded.revision },
+    loaded,
+  );
+  repo.close();
+});
 test("IndexedDB starts empty and persists recipes, aliases, draft and preferences after reopening", async () => {
   const name = crypto.randomUUID();
   let repo = new IndexedDBRepository(name);

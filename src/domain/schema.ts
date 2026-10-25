@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { units } from "./model";
+import { units, quantityIncrements, temperatureIncrements } from "./model";
 const text = z.string().max(20000),
   short = z.string().max(250),
   identifier = z.string().min(1).max(100);
@@ -264,7 +264,16 @@ export const kitchenSchema = z
             tsp: positive.nullable(),
           })
           .strict(),
-        temperatureDisplay: z.enum(["entered", "C", "F"]),
+        temperatureDisplay: z
+          .enum(["entered", "C", "F"])
+          .transform((value) => (value === "entered" ? "C" : value)),
+        rounding: z
+          .object({
+            quantityIncrement: z.literal(quantityIncrements),
+            temperatureIncrement: z.literal(temperatureIncrements),
+          })
+          .strict()
+          .optional(),
       })
       .strict(),
   })

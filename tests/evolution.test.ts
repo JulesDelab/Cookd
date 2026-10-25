@@ -34,7 +34,6 @@ import {
   removePart,
   stepText,
   convertTemperature,
-  ovenSetting,
 } from "../src/domain/instructions";
 import {
   fullBackup,
@@ -523,12 +522,11 @@ test("structured instructions round-trip with original source values, IDs, raw d
     "Cuire pendant 30 min à 450 °F",
   );
 });
-test("display conversion and oven rounding do not mutate source temperature", () => {
+test("display conversion and nearest-five rounding do not mutate source temperature", () => {
   const s = stage(),
     before = structuredClone(s);
   assert.ok(Math.abs(convertTemperature(450, "F", "C") - 232.222222222) < 1e-8);
-  assert.equal(ovenSetting(convertTemperature(450, "F", "C"), "C"), 230);
-  assert.match(stepText(s, "C"), /232,2 °C \(conversion\)/);
+  assert.match(stepText(s, "C"), /230 °C/);
   for (let n = 0; n < 20; n++) {
     stepText(s, "C");
     stepText(s, "F");

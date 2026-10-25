@@ -4,7 +4,6 @@ import {
   type Recipe,
   type ScalingForm,
   label,
-  displayNumber as num,
   parseNumber,
 } from "../domain/model";
 import {
@@ -16,7 +15,12 @@ import {
 import { captureConversion, convertQuantity } from "../domain/units";
 import { calculationMessage, errorMessage } from "../messages";
 import { ErrorText, UnitSelect } from "./common";
-import { QuantityDetails, quantityText } from "./QuantityDetails";
+import { QuantityDetails } from "./QuantityDetails";
+import {
+  decimalText as num,
+  quantityText,
+  roundingFor,
+} from "../domain/display";
 export function SessionControls({
   recipe,
   kitchen,
@@ -31,6 +35,7 @@ export function SessionControls({
   const saved =
     kitchen.selection.find((s) => s.recipeId === recipe.id) ||
     newSession(recipe);
+  const rounding = roundingFor(kitchen.preferences);
   const [form, setForm] = useState<ScalingForm>(
       () => saved.inputDraft || scalingToForm(saved.scaling),
     ),
@@ -188,7 +193,7 @@ export function SessionControls({
         ) : (
           <p className="session-result">
             {form.method === "ingredient"
-              ? `Selon ${kitchen.ingredients.find((i) => i.id === form.ingredientId)?.name} : ${quantityText({ amount: parseNumber(form.amount), unit: form.unit, conversionSnapshot: form.conversionSnapshot })} · environ `
+              ? `Selon ${kitchen.ingredients.find((i) => i.id === form.ingredientId)?.name} : ${quantityText({ amount: parseNumber(form.amount), unit: form.unit, conversionSnapshot: form.conversionSnapshot }, rounding)} · environ `
               : "Pour "}
             {num(result.portions)} portions · ×{num(result.factor)}
           </p>
@@ -243,7 +248,9 @@ export function SessionControls({
                         ?.name || "Ingrédient non choisi"}
                     </span>
                     <strong>
-                      {l.kind === "taste" ? "Au goût" : quantityText(quantity)}
+                      {l.kind === "taste"
+                        ? "Au goût"
+                        : quantityText(quantity, rounding)}
                     </strong>
                   </div>
                   {converted && "error" in converted && (

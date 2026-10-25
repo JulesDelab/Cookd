@@ -7,15 +7,7 @@ import {
 } from "../domain/model";
 import { captureConversion, convertQuantity } from "../domain/units";
 import { calculationMessage } from "../messages";
-export function quantityText(q: Quantity): string {
-  const unit =
-    q.unit === "package" && q.conversionSnapshot?.package
-      ? q.conversionSnapshot.package.label
-      : unitLabel(q.unit, q.amount ?? 1);
-  return q.amount === null
-    ? "Quantité non précisée"
-    : `${num(q.amount)} ${unit}`;
-}
+import { quantityText, roundingFor } from "../domain/display";
 export function definitionText(
   unit: Quantity["unit"],
   snapshot: ConversionSnapshot | null,
@@ -67,7 +59,14 @@ export function QuantityDetails({
         )
       ) : (
         <p>
-          Équivalent : {num(c.amount)} {unitLabel(c.unit)}.
+          Équivalent :{" "}
+          {onApply
+            ? `${num(c.amount)} ${unitLabel(c.unit, c.amount)}`
+            : quantityText(
+                { amount: c.amount, unit: c.unit, conversionSnapshot: null },
+                roundingFor(kitchen.preferences),
+              )}
+          .
         </p>
       )}
       {onApply && changed && (
