@@ -1,5 +1,7 @@
 import { DATA_VERSION } from "../version";
 
+export const MAX_PREPARATION_TEXT_LENGTH = 20_000;
+
 export const units = [
   "g",
   "ml",

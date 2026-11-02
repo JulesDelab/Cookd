@@ -11,6 +11,7 @@ import { scalingToForm, newSession } from "../src/domain/sessions";
 import { recipeBackup, parseBackup } from "../src/domain/backup";
 import { InstructionView } from "../src/ui/Instructions";
 import { fixture } from "./fixtures";
+import { defaultPreferences } from "../src/domain/model";
 
 const reference = (
   name: string,
@@ -177,6 +178,7 @@ test("instruction views expose accessible ingredient triggers while keeping text
   const ingredients = [reference("Farine", "250 g")];
   const plain = renderToStaticMarkup(
     createElement(InstructionView, {
+      preferences: defaultPreferences(),
       step: {
         id: "plain",
         text: "Farine <script>alert(1)</script>.",
@@ -190,6 +192,7 @@ test("instruction views expose accessible ingredient triggers while keeping text
   assert.ok(plain.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
   const preview = renderToStaticMarkup(
     createElement(InstructionView, {
+      preferences: defaultPreferences(),
       step: { id: "preview", text: "Farine" },
     }),
   );

@@ -18,6 +18,7 @@ import { SessionControls } from "./SessionControls";
 import { InstructionView } from "./Instructions";
 import { quantityText } from "../domain/display";
 import { recipeIngredientReferences } from "../domain/ingredientMentions";
+import { canConvertPreparationTemperatures } from "../domain/temperatures";
 export function Library({
   kitchen,
   informationForRecipes,
@@ -90,6 +91,10 @@ export function Library({
   const ingredientReferences = detail
     ? recipeIngredientReferences(detail, kitchen, sessionPreview)
     : [];
+  const convertTemperatures = useMemo(
+    () => !!detail && canConvertPreparationTemperatures(detail.steps),
+    [detail?.steps],
+  );
   if (detail)
     return (
       <>
@@ -190,6 +195,8 @@ export function Library({
                       <InstructionView
                         step={s}
                         ingredients={ingredientReferences}
+                        preferences={kitchen.preferences}
+                        convertTemperatures={convertTemperatures}
                       />
                     </li>
                   ))}

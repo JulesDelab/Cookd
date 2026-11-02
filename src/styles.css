@@ -1331,6 +1331,8 @@ footer p {
 .ingredient-mention {
   padding: 0;
   max-width: 100%;
+  border-radius: 4px;
+  -webkit-tap-highlight-color: transparent;
   color: var(--green);
   font: inherit;
   line-height: inherit;
@@ -1343,8 +1345,19 @@ footer p {
   text-decoration-thickness: 1px;
 }
 .ingredient-mention:hover,
+.ingredient-mention:active,
 .ingredient-mention[aria-expanded="true"] {
   color: var(--orange);
+}
+.ingredient-mention:active,
+.ingredient-mention[aria-expanded="true"] {
+  background-color: #b8513014;
+}
+.ingredient-mention:focus-visible {
+  outline: none;
+  color: var(--orange);
+  text-decoration-style: solid;
+  text-decoration-thickness: 2px;
 }
 .ingredient-tooltip {
   position: fixed;

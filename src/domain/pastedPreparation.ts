@@ -1,10 +1,9 @@
-import { id, type RecipeForm } from "./model";
+import { id, type RecipeForm, MAX_PREPARATION_TEXT_LENGTH } from "./model";
 
-const maxTextLength = 20000;
 const maxSteps = 500;
 
 function checkLength(input: string) {
-  if (input.length > maxTextLength)
+  if (input.length > MAX_PREPARATION_TEXT_LENGTH)
     throw new Error(
       "Collez un texte de 20 000 caractères ou moins. Le texte n’a pas été raccourci.",
     );

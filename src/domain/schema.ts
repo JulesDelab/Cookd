@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { DATA_VERSION } from "../version";
-import { units, quantityIncrements, temperatureIncrements } from "./model";
+import {
+  units,
+  quantityIncrements,
+  temperatureIncrements,
+  MAX_PREPARATION_TEXT_LENGTH,
+} from "./model";
 const text = z.string().max(20000),
   short = z.string().max(250),
   identifier = z.string().min(1).max(100);
@@ -61,10 +66,8 @@ const ingredient = z
       ),
   })
   .strict();
-// Bound preparation text without changing the current data format.
-const MAX_PREPARATION_TEXT = 10_000_000;
 const step = z
-  .object({ id: identifier, text: z.string().max(MAX_PREPARATION_TEXT) })
+  .object({ id: identifier, text: z.string().max(MAX_PREPARATION_TEXT_LENGTH) })
   .strict();
 const recipeFields = {
   id: identifier,

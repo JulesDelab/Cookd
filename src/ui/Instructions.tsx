@@ -1,4 +1,9 @@
-import { type Step } from "../domain/model";
+import { type Step, MAX_PREPARATION_TEXT_LENGTH } from "../domain/model";
+import {
+  canConvertPreparationTemperatures,
+  displayTemperatures,
+  type TemperaturePreferences,
+} from "../domain/temperatures";
 import { ErrorText } from "./common";
 import {
   type IngredientReference,
@@ -8,11 +13,17 @@ import { IngredientHint } from "./IngredientHint";
 export function InstructionView({
   step,
   ingredients = [],
+  preferences,
+  convertTemperatures = true,
 }: {
   step: Step;
   ingredients?: IngredientReference[];
+  preferences: TemperaturePreferences;
+  convertTemperatures?: boolean;
 }) {
   const text = step.text || "Étape à rédiger.";
+  const convert =
+    convertTemperatures && canConvertPreparationTemperatures([step]);
   return (
     <div className="instruction-view">
       <p className="preserve">
@@ -23,6 +34,8 @@ export function InstructionView({
               text={part.text}
               ingredients={part.ingredients}
             />
+          ) : convert ? (
+            displayTemperatures(part.text, preferences)
           ) : (
             part.text
           ),
@@ -49,7 +62,7 @@ export function InstructionEditor({
         <textarea
           id={`step-${step.id}`}
           rows={3}
-          maxLength={Math.max(20000, step.text.length)}
+          maxLength={MAX_PREPARATION_TEXT_LENGTH}
           value={step.text}
           aria-invalid={!!error}
           aria-describedby={`step-error-${step.id}`}

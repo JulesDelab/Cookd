@@ -1,4 +1,5 @@
 import { type Recipe, type Step, type TemperatureUnit } from "./model";
+import { recognizeTemperatures } from "./temperatures";
 
 export interface PreparationInformation {
   minutes: number | null;
@@ -76,13 +77,8 @@ export function preparationInformation(steps: Step[]): PreparationInformation {
       /(?<![\p{L}\p{M}\p{N}_.,+\-])([+\-]?\d+(?:[.,]\d+)?)\s*(?:minutes|min|m)(?![\p{L}\p{M}\p{N}_])/gu,
     ))
       durations.push(Number(match[1].replace(",", ".")));
-    for (const match of text.matchAll(
-      /(?<![\p{L}\p{M}\p{N}_.,+\-])([+\-]?\d+(?:[.,]\d+)?)\s*°?\s*([CF])(?![\p{L}\p{M}\p{N}_])/gu,
-    ))
-      temperatures.push({
-        value: Number(match[1].replace(",", ".")),
-        unit: match[2] as TemperatureUnit,
-      });
+    for (const mention of recognizeTemperatures(text))
+      temperatures.push(...mention.values);
   }
   const minutes = durations.length === 1 ? durations[0] : null;
   const temperature = temperatures.length === 1 ? temperatures[0] : null;

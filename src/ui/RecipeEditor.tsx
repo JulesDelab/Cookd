@@ -457,7 +457,11 @@ export function RecipeEditor({
                 <p>
                   Une étape claire à la fois. La durée et la température sont
                   reconnues automatiquement dans le texte (ex. : 20 min à 180 °C
-                  ou 350 °F).
+                  ou 350 °F). À la lecture, les températures suivent vos
+                  réglages d’unité et d’arrondi. Le texte saisi reste conservé.
+                  Une recette qui mélange °C et °F garde ses températures telles
+                  qu’elles sont écrites. Chaque étape peut contenir jusqu’à 20
+                  000 caractères.
                 </p>
               </div>
               <span className="step-badge">02</span>
