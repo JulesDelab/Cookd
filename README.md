@@ -47,7 +47,7 @@ Cloudflare hosts only the static files in `dist/`. `wrangler.jsonc` contains the
 
 When you are ready to publish:
 
-1. Commit and push these prepared files to the existing **`no-pwa`** branch yourself. Keep **JulesDelab/Cookd private**; the integration does not require making the repository public.
+1. Merge changes into the production branch **`main`** when ready to publish. Pull requests from other branches run preview builds. Keep **JulesDelab/Cookd private**; the integration does not require making the repository public.
 2. In Cloudflare, open **Workers & Pages → Create application → GitHub** (the import/connect-repository flow). Use Workers with Static Assets. Connect the existing **JulesDelab/Cookd** repository.
 3. In the GitHub authorization screen for **Cloudflare Workers and Pages**, choose **Only select repositories**, and select **Cookd** only. If that GitHub App is already installed, use **GitHub → Settings → Applications → Installed GitHub Apps → Cloudflare Workers and Pages → Configure → Repository access** to check its scope. Do not choose access to all repositories.
 4. Enter the following settings. The Worker name must match `wrangler.jsonc`. Build settings can be revised under the Worker’s **Settings → Build/Builds**; environment variables below belong in **Build variables and secrets**, not runtime bindings.
@@ -56,7 +56,7 @@ When you are ready to publish:
 | ---------------------------------------- | -------------------------------------------------- |
 | Worker/project name                      | `cookd`                                            |
 | Repository                               | `JulesDelab/Cookd` (private)                       |
-| Production/Git branch                    | `no-pwa`                                           |
+| Production/Git branch                    | `main`                                             |
 | Root directory                           | Leave blank (repository root)                      |
 | Build variable `NODE_VERSION`            | `22.22.0`                                          |
 | Build variable `SKIP_DEPENDENCY_INSTALL` | `1`                                                |
@@ -64,11 +64,12 @@ When you are ready to publish:
 | Build command                            | `npm ci && npm run build`                          |
 | Deploy command                           | `npm exec -- wrangler deploy`                      |
 | Static asset directory                   | `./dist` (read from `wrangler.jsonc`)              |
-| Non-production/preview branch builds     | Disabled for this setup                            |
+| Preview command                          | `npm exec -- wrangler preview`                     |
+| Non-production/preview branch builds     | Enabled for pull-request previews                  |
 
 Workers Builds uses a deploy command and the Wrangler asset directory; there is no separate Pages-style build-output-directory field to fill in. Skipping automatic dependency installation makes the explicit `npm ci` the only dependency-install step. It installs Wrangler from the committed development dependencies and lockfile, so the deploy command uses the same CLI version verified locally. Keep development dependencies enabled during the build; do not set `NODE_ENV=production` or `NPM_CONFIG_OMIT=dev` for this build step. Application dependency versions are unchanged.
 
-5. After entering the settings, choose **Save and Deploy** when you want to publish. This creates/deploys a remote resource and has not been done for you. Later pushes to `no-pwa` trigger the configured build and deploy. No GitHub Actions deployment workflow is needed.
+5. After entering the settings, choose **Save and Deploy** when you want to publish. Later pushes or merges to `main` trigger the configured production build and deploy. Other branches use the preview command. The empty `previews` block in `wrangler.jsonc` enables these previews; assets and compatibility settings stay at the top level. No GitHub Actions deployment workflow is needed.
 
 The dashboard connection supplies deployment authorization; do not put Cloudflare credentials in the repository or in `VITE_*` variables. Keeping the repository private does not make the published static website private. Kitchen contents stay in each visitor’s browser and are never included in `dist/`.
 
