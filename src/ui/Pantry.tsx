@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import { errorMessage, issueText } from "../messages";
 import {
@@ -28,7 +29,7 @@ export function Pantry({
   onRecipe,
 }: {
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   onRecipe: (id: string) => void;
 }) {
   const [manage, setManage] = useState(false),
@@ -95,10 +96,16 @@ export function Pantry({
                 mode,
                 quantities: [{ amount: n, unit }],
               };
-        k.pantry = k.pantry
-          .filter((p) => p.ingredientId !== selected)
-          .concat(next);
-        k.checked = [];
+        return {
+          pantry: {
+            put: [next],
+            order: k.pantry
+              .filter((p) => p.ingredientId !== selected)
+              .map((p) => p.ingredientId)
+              .concat(selected),
+          },
+          checked: [],
+        };
       });
       setError("");
       setMessage("Provisions enregistrées sur cet appareil.");
@@ -302,10 +309,7 @@ export function Pantry({
                     aria-label={`Retirer le suivi de ${label(i)}`}
                     onClick={() =>
                       void update((k) => {
-                        k.pantry = k.pantry.filter(
-                          (v) => v.ingredientId !== i.id,
-                        );
-                        k.checked = [];
+                        return { pantry: { remove: [i.id] }, checked: [] };
                       })
                         .then(() => {
                           if (selected === i.id) choose("");

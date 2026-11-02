@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useEffect, useState } from "react";
 import {
   type Quantity,
@@ -14,7 +15,7 @@ import {
 import { quantityText } from "../domain/display";
 import { errorMessage } from "../messages";
 import { ErrorText } from "./common";
-import { replaceIngredient } from "../domain/ingredientUpdates";
+import { ingredientChanges } from "../storage/ingredientChanges";
 export function QuantityDetails({
   quantity,
   ingredientId,
@@ -24,7 +25,7 @@ export function QuantityDetails({
   quantity: Quantity;
   ingredientId: string | null;
   kitchen: Kitchen;
-  update?: (change: (k: Kitchen) => Kitchen | void) => Promise<void>;
+  update?: Update;
 }) {
   const ingredient = kitchen.ingredients.find((i) => i.id === ingredientId);
   const [value, setValue] = useState("");
@@ -68,7 +69,7 @@ export function QuantityDetails({
       await update((k) => {
         const index = k.ingredients.findIndex((i) => i.id === ingredientId);
         if (index < 0) throw new Error("Cet ingrédient est introuvable.");
-        replaceIngredient(
+        return ingredientChanges(
           k,
           withIngredientRate(k.ingredients[index], {
             ...spec,

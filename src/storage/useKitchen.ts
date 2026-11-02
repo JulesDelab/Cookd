@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { type Kitchen } from "../domain/model";
+import { type Kitchen, type RecipeForm } from "../domain/model";
 import { IndexedDBRepository } from "./repository";
 import { errorMessage } from "../messages";
 import { recoverRecipes } from "../domain/recovery";
+import { DraftAutosave, type AutosaveState } from "./autosave";
+import type { Update } from "./changes";
 export function useKitchen() {
   const [kitchen, setKitchen] = useState<Kitchen | null>(null),
     [error, setError] = useState(""),
-    [initializationNotice, setInitializationNotice] = useState<string | null>(
-      null,
-    ),
-    [pending, setPending] = useState(0);
+    [pending, setPending] = useState(0),
+    [draftState, setDraftState] = useState<AutosaveState>("saved"),
+    [draftError, setDraftError] = useState("");
   const current = useRef<Kitchen | null>(null),
     queue = useRef(Promise.resolve()),
     repository = useRef<IndexedDBRepository | null>(null),
@@ -22,7 +23,6 @@ export function useKitchen() {
       .load()
       .then((k) => {
         if (alive) {
-          setInitializationNotice(repo.initializationNotice);
           current.current = k;
           setKitchen(k);
         }
@@ -44,17 +44,22 @@ export function useKitchen() {
     window.addEventListener("beforeunload", before);
     return () => window.removeEventListener("beforeunload", before);
   }, [pending]);
-  const update = (change: (k: Kitchen) => Kitchen | void): Promise<void> => {
+  const update: Update = (change) => {
     setPending((n) => n + 1);
     const work = queue.current.then(async () => {
       if (!current.current || !repository.current)
         throw new Error("Votre cuisine n’est pas encore ouverte.");
-      const next = structuredClone(current.current);
-      const result = change(next) || next;
-      const saved = await repository.current.commit(
-        result,
-        current.current.revision,
-      );
+      const result = change(current.current);
+      const saved =
+        "replace" in result
+          ? await repository.current.replaceKitchen(
+              result.replace,
+              current.current.revision,
+            )
+          : await repository.current.commitChanges(
+              result,
+              current.current.revision,
+            );
       current.current = saved;
       lastFailure.current = null;
       setKitchen(saved);
@@ -68,21 +73,50 @@ export function useKitchen() {
       .finally(() => setPending((n) => n - 1));
     return work;
   };
+  const updateRef = useRef(update);
+  updateRef.current = update;
+  const [autosave] = useState(
+    () =>
+      new DraftAutosave(
+        (draft) => updateRef.current(() => ({ draft })),
+        (state, failure) => {
+          setDraftState(state);
+          setDraftError(failure ? errorMessage(failure) : "");
+        },
+      ),
+  );
+  useEffect(() => {
+    const before = (event: BeforeUnloadEvent) => {
+      if (autosave.unsaved) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    };
+    const hidden = () => {
+      if (document.visibilityState === "hidden" && autosave.unsaved)
+        void autosave.flush().catch(() => {});
+    };
+    window.addEventListener("beforeunload", before);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      autosave.dispose();
+      window.removeEventListener("beforeunload", before);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [autosave]);
   return {
     kitchen,
-    initializationNotice,
-    dismissInitializationNotice: async () => {
-      if (!repository.current) return;
-      try {
-        await repository.current.dismissInitializationNotice();
-        setInitializationNotice(null);
-      } catch (error) {
-        setError(errorMessage(error));
-      }
-    },
     error,
     pending,
     update,
+    draftState,
+    draftError,
+    scheduleDraft: (form: RecipeForm) =>
+      autosave.schedule({ form, updatedAt: new Date().toISOString() }),
+    cancelDraft: () => autosave.cancel(),
+    failDraft: (form: RecipeForm, failure: unknown) =>
+      autosave.failed({ form, updatedAt: new Date().toISOString() }, failure),
+    draftSaved: () => autosave.saved(),
     recover: async () => {
       if (!repository.current)
         throw new Error("Le stockage local n’est pas accessible.");
@@ -93,18 +127,20 @@ export function useKitchen() {
         throw new Error("Le stockage local n’est pas accessible.");
       setPending((n) => n + 1);
       try {
+        await autosave.cancel();
         await queue.current;
         const saved = await repository.current.reset();
         current.current = saved;
-        setInitializationNotice(null);
         lastFailure.current = null;
         setError("");
         setKitchen(saved);
+        autosave.saved();
       } finally {
         setPending((n) => n - 1);
       }
     },
     flush: async () => {
+      await autosave.flush();
       await queue.current;
       if (lastFailure.current) throw lastFailure.current;
     },

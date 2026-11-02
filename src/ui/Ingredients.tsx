@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import {
   type Ingredient,
@@ -9,13 +10,13 @@ import {
 import { matches } from "../domain/ingredients";
 import { IngredientEditor } from "./IngredientPicker";
 import { Modal } from "./common";
-import { replaceIngredient } from "../domain/ingredientUpdates";
+import { ingredientChanges } from "../storage/ingredientChanges";
 export function Ingredients({
   kitchen,
   update,
 }: {
   kitchen: Kitchen;
-  update: (f: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
 }) {
   const [editing, setEditing] = useState<Ingredient | "new" | null>(null),
     [query, setQuery] = useState("");
@@ -89,11 +90,7 @@ export function Ingredients({
             initial={editing === "new" ? undefined : editing}
             onCancel={() => setEditing(null)}
             onSave={async (i) => {
-              await update((k) => {
-                if (k.ingredients.some((v) => v.id === i.id))
-                  replaceIngredient(k, i);
-                else k.ingredients.push(i);
-              });
+              await update((k) => ingredientChanges(k, i));
               setEditing(null);
             }}
           />

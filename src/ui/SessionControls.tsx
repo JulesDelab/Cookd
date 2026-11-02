@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import {
   type Kitchen,
@@ -25,7 +26,7 @@ export function SessionControls({
 }: {
   recipe: Recipe;
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   showIngredients?: boolean;
   onPreviewChange?: (form: ScalingForm) => void;
 }) {
@@ -65,18 +66,24 @@ export function SessionControls({
       const current =
         k.selection.find((s) => s.recipeId === recipe.id) || newSession(recipe);
       const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
-      k.selection = k.selection
-        .filter((s) => s.recipeId !== recipe.id)
-        .concat(
-          updateSessionInput(
-            currentRecipe,
-            current,
-            next,
-            k.preferences.measures,
-            k.ingredients,
-          ),
-        );
-      k.checked = [];
+      return {
+        selection: {
+          put: [
+            updateSessionInput(
+              currentRecipe,
+              current,
+              next,
+              k.preferences.measures,
+              k.ingredients,
+            ),
+          ],
+          order: k.selection
+            .filter((s) => s.recipeId !== recipe.id)
+            .map((s) => s.recipeId)
+            .concat(recipe.id),
+        },
+        checked: [],
+      };
     }).catch((e) => setSaveError(errorMessage(e)));
   }
   function patch(changes: Partial<ScalingForm>) {
@@ -219,19 +226,28 @@ export function SessionControls({
               const current =
                 k.selection.find((s) => s.recipeId === recipe.id) ||
                 newSession(recipe);
-              k.selection = k.selection
-                .filter((s) => s.recipeId !== recipe.id)
-                .concat({
-                  ...updateSessionInput(
-                    recipe,
-                    current,
-                    form,
-                    k.preferences.measures,
-                    k.ingredients,
-                  ),
-                  includedInShopping,
-                });
-              k.checked = [];
+              const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
+              return {
+                selection: {
+                  put: [
+                    {
+                      ...updateSessionInput(
+                        currentRecipe,
+                        current,
+                        form,
+                        k.preferences.measures,
+                        k.ingredients,
+                      ),
+                      includedInShopping,
+                    },
+                  ],
+                  order: k.selection
+                    .filter((s) => s.recipeId !== recipe.id)
+                    .map((s) => s.recipeId)
+                    .concat(recipe.id),
+                },
+                checked: [],
+              };
             }).catch((e) => setSaveError(errorMessage(e)));
           }}
         />

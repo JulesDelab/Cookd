@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import { errorMessage } from "../messages";
 import {
@@ -17,6 +18,7 @@ import {
 import { download, ErrorText } from "./common";
 import { DisplaySettings } from "./DisplaySettings";
 import { DATA_VERSION } from "../version";
+import { changesBetween } from "../storage/changes";
 const definition = (i: Ingredient) =>
   `${label(i)} · unité par défaut : ${unitLabel(i.defaultUnit)}${i.packageAmount != null ? ` · emballage habituel : ${displayNumber(i.packageAmount)} ${unitLabel(i.defaultUnit, i.packageAmount)}` : ""}`;
 export function Settings({
@@ -24,7 +26,7 @@ export function Settings({
   update,
 }: {
   kitchen: Kitchen;
-  update: (f: (k: Kitchen) => Kitchen | void) => Promise<void>;
+  update: Update;
 }) {
   const [backup, setBackup] = useState<Backup | null>(null),
     [previewRevision, setPreviewRevision] = useState(kitchen.revision),
@@ -70,9 +72,17 @@ export function Settings({
     }
     setBusy(true);
     try {
-      await update((k) =>
-        applyImport(k, backup, mode, choices, recipeMode, previewRevision),
-      );
+      await update((k) => {
+        const next = applyImport(
+          k,
+          backup,
+          mode,
+          choices,
+          recipeMode,
+          previewRevision,
+        );
+        return mode === "replace" ? { replace: next } : changesBetween(k, next);
+      });
       setBackup(null);
       setMessage(
         "Importation terminée. Toutes les données ont été enregistrées ensemble.",
@@ -276,10 +286,9 @@ export function Settings({
           <section className="paper">
             <h2>Un livre de recettes bien à vous</h2>
             <p className="muted">
-              Les exports utilisent le format de version {DATA_VERSION}. Les
-              sauvegardes compatibles sont mises à jour automatiquement à
-              l’importation. Conservez vos exports JSON dans un endroit de votre
-              choix.
+              Les exports et les imports utilisent uniquement le format de
+              version {DATA_VERSION}. Conservez vos exports JSON dans un endroit
+              de votre choix.
             </p>
           </section>
         </div>

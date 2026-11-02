@@ -61,7 +61,7 @@ const ingredient = z
       ),
   })
   .strict();
-// A migrated structured step can contain up to 500 former 20,000-character text parts.
+// Bound preparation text without changing the current data format.
 const MAX_PREPARATION_TEXT = 10_000_000;
 const step = z
   .object({ id: identifier, text: z.string().max(MAX_PREPARATION_TEXT) })

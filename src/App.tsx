@@ -7,19 +7,22 @@ import { RecipeEditor } from "./ui/RecipeEditor";
 import { Pantry } from "./ui/Pantry";
 import { Plan } from "./ui/Plan";
 import { Settings } from "./ui/Settings";
-import { KitchenInitializationNotice } from "./ui/KitchenInitializationNotice";
 import { KitchenRecovery } from "./ui/KitchenRecovery";
 export default function App() {
   const {
     kitchen,
-    initializationNotice,
-    dismissInitializationNotice,
     error,
     pending,
     update,
     flush,
     recover,
     reset,
+    scheduleDraft,
+    cancelDraft,
+    failDraft,
+    draftSaved,
+    draftState,
+    draftError,
   } = useKitchen();
   const [view, setView] = useState("recipes"),
     [editor, setEditor] = useState<RecipeForm | null>(null),
@@ -37,9 +40,9 @@ export default function App() {
       return;
     }
     try {
-      await update((k) => {
-        k.draft = { form, updatedAt: new Date().toISOString() };
-      });
+      await update(() => ({
+        draft: { form, updatedAt: new Date().toISOString() },
+      }));
       setEditor(form);
       setNotice("");
     } catch {
@@ -104,12 +107,6 @@ export default function App() {
         )}
       </header>
       <main id="main">
-        {initializationNotice && (
-          <KitchenInitializationNotice
-            notice={initializationNotice}
-            onDismiss={() => void dismissInitializationNotice()}
-          />
-        )}
         {error && (
           <div className="notice warning" role="alert">
             <strong>Non enregistré.</strong> {error} Gardez cette fenêtre
@@ -131,7 +128,12 @@ export default function App() {
             kitchen={kitchen}
             update={update}
             flush={flush}
-            pending={pending}
+            scheduleDraft={scheduleDraft}
+            cancelDraft={cancelDraft}
+            failDraft={failDraft}
+            draftSaved={draftSaved}
+            draftState={draftState}
+            draftError={draftError}
             onClose={(message) => {
               setEditor(null);
               setView("recipes");

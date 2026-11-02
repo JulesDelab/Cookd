@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { RecipeInformation } from "./RecipeInformation";
 import { useMemo, useState } from "react";
 import type { createRecipeInformationCache } from "../domain/recipeInformation";
@@ -31,7 +32,7 @@ export function Library({
   onEdit: (form: RecipeForm) => void;
   onAdd: () => void;
   onResume: () => void;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   initialRecipe?: string | null;
 }) {
   const [query, setQuery] = useState(""),
@@ -80,9 +81,7 @@ export function Library({
       updatedAt: new Date().toISOString(),
     };
     try {
-      await update((k) => {
-        k.recipes.push(copy);
-      });
+      await update(() => ({ recipes: { put: [copy] } }));
       selectRecipe(copy.id);
     } catch {
       /* Global storage error remains visible. */
@@ -116,7 +115,9 @@ export function Library({
               onClick={() =>
                 void update((k) => {
                   const r = k.recipes.find((r) => r.id === detail.id)!;
-                  r.favourite = !r.favourite;
+                  return {
+                    recipes: { put: [{ ...r, favourite: !r.favourite }] },
+                  };
                 }).catch(() => {})
               }
             >
@@ -253,12 +254,14 @@ export function Library({
                 className="danger-button"
                 onClick={() =>
                   void update((k) => {
-                    k.recipes = k.recipes.filter((r) => r.id !== deleting.id);
-                    k.selection = k.selection.filter(
-                      (s) => s.recipeId !== deleting.id,
-                    );
-                    if (k.draft?.form.id === deleting.id) k.draft = null;
-                    k.checked = [];
+                    return {
+                      recipes: { remove: [deleting.id] },
+                      selection: { remove: [deleting.id] },
+                      ...(k.draft?.form.id === deleting.id
+                        ? { draft: null }
+                        : {}),
+                      checked: [],
+                    };
                   })
                     .then(() => {
                       setDeleting(null);

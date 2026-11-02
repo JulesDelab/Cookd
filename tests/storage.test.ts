@@ -11,21 +11,21 @@ import {
   importChoices,
 } from "../src/domain/backup";
 import { emptyKitchen, newForm, recipeToForm } from "../src/domain/model";
-import { fixture, selected, stock } from "./fixtures";
+import { fixture } from "./fixtures";
 import { newSession, scalingToForm } from "../src/domain/sessions";
 import { shopping } from "../src/domain/shopping";
 import { recoverRecipes } from "../src/domain/recovery";
-import { DATABASE_NAME, DATA_VERSION } from "../src/version";
+import { DATABASE_NAME, DATABASE_VERSION, DATA_VERSION } from "../src/version";
 
 test("ingredient defaults, usual package amount and reusable rates persist without changing other kitchen data", async () => {
   const name = crypto.randomUUID();
   let repo = new IndexedDBRepository(name);
-  const before = await repo.commit(fixture(), 0),
+  const before = await repo.replaceKitchen(fixture(), 0),
     next = structuredClone(before);
   next.ingredients[0].defaultUnit = "g";
   next.ingredients[0].packageAmount = 1000;
   next.ingredients[0].conversionRates = [{ from: "cup", to: "g", factor: 125 }];
-  const saved = await repo.commit(next, before.revision);
+  const saved = await repo.replaceKitchen(next, before.revision);
   repo.close();
   repo = new IndexedDBRepository(name);
   assert.deepEqual(await repo.load(), saved);
@@ -37,29 +37,31 @@ test("ingredient defaults, usual package amount and reusable rates persist witho
   repo.close();
 });
 
-test("raw recovery is read-only and reset replaces only Cookd's current kitchen after a confirmed action", async () => {
-  const name = crypto.randomUUID();
-  const repo = new IndexedDBRepository(name);
-  await repo.load();
+test("raw recovery reads damaged current records without writing; reset restores the current format", async () => {
+  const name = crypto.randomUUID(),
+    repo = new IndexedDBRepository(name);
+  await repo.replaceKitchen(fixture(), 0);
   const db = await openDB(name);
-  const raw = fixture() as any;
-  raw.preferences = null;
-  raw.revision = Number.MAX_SAFE_INTEGER;
-  raw.recipes.push(null, {
-    title: "Recette partiellement lisible",
-    steps: [{ id: "partial-step", text: "Conserver 30 min." }],
-  });
-  await db.put("kitchen", raw, "current");
-  await db.put("kitchen", "unrelated record", "other-key");
+  await db.put("preferences", null, "current");
+  await db.put("metadata", Number.MAX_SAFE_INTEGER, "revision");
+  await db.put("recipes", null, "broken");
+  await db.put(
+    "recipes",
+    {
+      title: "Recette partiellement lisible",
+      steps: [{ id: "partial-step", text: "Conserver 30 min." }],
+    },
+    "partial",
+  );
   await assert.rejects(() => repo.load());
-  const recovery = recoverRecipes(await repo.readRaw());
+  const raw = await repo.readRaw();
+  const recovery = recoverRecipes(raw);
   assert.equal(recovery.recipes.length, 3);
   assert.equal(recovery.skipped, 1);
   assert.deepEqual(await repo.readRaw(), raw);
   const fresh = await repo.reset();
   assert.deepEqual({ ...fresh, revision: 0 }, emptyKitchen());
   assert.deepEqual(await repo.load(), fresh);
-  assert.equal(await db.get("kitchen", "other-key"), "unrelated record");
   repo.close();
   const reopened = new IndexedDBRepository(name);
   assert.deepEqual(await reopened.load(), fresh);
@@ -88,7 +90,7 @@ test("unreadable storage rejects recovery and reset without pretending to succee
 
 test("a failed reset leaves the damaged record intact; a successful reset rejects stale window writes", async () => {
   const repo = new IndexedDBRepository(crypto.randomUUID());
-  const saved = await repo.commit(fixture(), 0);
+  const saved = await repo.replaceKitchen(fixture(), 0);
   const put = IDBObjectStore.prototype.put;
   IDBObjectStore.prototype.put = function () {
     throw new DOMException("Disque plein", "QuotaExceededError");
@@ -100,7 +102,10 @@ test("a failed reset leaves the damaged record intact; a successful reset reject
     IDBObjectStore.prototype.put = put;
   }
   const reset = await repo.reset();
-  await assert.rejects(() => repo.commit(saved, saved.revision), ConflictError);
+  await assert.rejects(
+    () => repo.replaceKitchen(saved, saved.revision),
+    ConflictError,
+  );
   assert.deepEqual(await repo.load(), reset);
   repo.close();
 });
@@ -108,30 +113,27 @@ test("a failed reset leaves the damaged record intact; a successful reset reject
 test("saving all display and measure settings preserves recipes, drafts, sessions, stock and checkmarks", async () => {
   const name = crypto.randomUUID();
   let repo = new IndexedDBRepository(name);
-  await repo.load();
-  const legacy = fixture() as any;
-  legacy.recipes[0].ingredients[0].amount = 1;
-  legacy.recipes[0].ingredients[0].unit = "cup";
-  legacy.ingredients[0].defaultUnit = "ml";
-  legacy.ingredients[0].conversionRates = [];
-  legacy.selection = [newSession(legacy.recipes[0], true)];
-  legacy.draft = {
-    form: recipeToForm(legacy.recipes[0]),
-    updatedAt: legacy.recipes[0].updatedAt,
+  await repo.readRaw();
+  const source = fixture() as any;
+  source.recipes[0].ingredients[0].amount = 1;
+  source.recipes[0].ingredients[0].unit = "cup";
+  source.ingredients[0].defaultUnit = "ml";
+  source.ingredients[0].conversionRates = [];
+  source.selection = [newSession(source.recipes[0], true)];
+  source.draft = {
+    form: recipeToForm(source.recipes[0]),
+    updatedAt: source.recipes[0].updatedAt,
   };
-  legacy.draft.form.title = "Travail en cours";
-  legacy.pantry = [
+  source.draft.form.title = "Travail en cours";
+  source.pantry = [
     {
-      ingredientId: legacy.ingredients[0].id,
+      ingredientId: source.ingredients[0].id,
       mode: "measured",
       quantities: [{ amount: 100, unit: "ml" }],
     },
   ];
-  legacy.checked = [`${legacy.ingredients[0].id}:ml`];
-  const db = await openDB(name);
-  await db.put("kitchen", legacy, "current");
-  db.close();
-  const loaded = await repo.load();
+  source.checked = [`${source.ingredients[0].id}:ml`];
+  const loaded = await repo.replaceKitchen(source, 0);
   assert.deepEqual(loaded.preferences.measures, {
     cup: 250,
     tbsp: 15,
@@ -145,7 +147,7 @@ test("saving all display and measure settings preserves recipes, drafts, session
     quantityIncrement: 10,
     temperatureIncrement: 25,
   };
-  await repo.commit(next, loaded.revision);
+  await repo.replaceKitchen(next, loaded.revision);
   repo.close();
   repo = new IndexedDBRepository(name);
   const saved = await repo.load();
@@ -156,166 +158,6 @@ test("saving all display and measure settings preserves recipes, drafts, session
   );
   assert.equal(shopping(saved).rows[0].shortage, 140);
   assert.deepEqual(parseBackup(JSON.stringify(fullBackup(saved))).data, saved);
-  repo.close();
-});
-
-test("the release clears an old database once and preserves all later writes", async () => {
-  const old = await openDB("cookd-kitchen-v3", 1, {
-    upgrade(db) {
-      db.createObjectStore("kitchen");
-    },
-  });
-  const previous = {
-    ...fixture(),
-    schemaVersion: 3,
-    revision: 7,
-    pantry: [stock(75)],
-    selection: [selected()],
-    checked: ["cheddar-id:g"],
-    draft: { form: newForm(), updatedAt: new Date().toISOString() },
-  };
-  previous.preferences.temperatureDisplay = "F";
-  await old.put("kitchen", previous, "current");
-  await old.put("kitchen", "obsolete key", "old-key");
-  old.close();
-  const unrelatedName = crypto.randomUUID();
-  const unrelated = await openDB(unrelatedName, 1, {
-    upgrade(db) {
-      db.createObjectStore("data");
-    },
-  });
-  await unrelated.put("data", "keep", "current");
-  let repo = new IndexedDBRepository();
-  assert.deepEqual(await repo.load(), emptyKitchen());
-  const saved = await repo.commit(fixture(), 0);
-  repo.close();
-  const db = await openDB(DATABASE_NAME);
-  assert.equal(db.version, DATA_VERSION);
-  assert.equal(await db.get("kitchen", "old-key"), undefined);
-  assert.ok(
-    !(await indexedDB.databases()).some((db) => db.name === "cookd-kitchen-v3"),
-  );
-  assert.equal(await unrelated.get("data", "current"), "keep");
-  unrelated.close();
-  db.close();
-  repo = new IndexedDBRepository();
-  assert.deepEqual(await repo.load(), saved);
-  repo.close();
-  await assert.rejects(() => openDB(DATABASE_NAME, 1), {
-    name: "VersionError",
-  });
-});
-
-test("the release resets an unreadable old payload without needing a legacy parser", async () => {
-  const current = await openDB(DATABASE_NAME);
-  const saved = await current.get("kitchen", "current");
-  current.close();
-  const old = await openDB("cookd-kitchen-v3", 1, {
-    upgrade(db) {
-      db.createObjectStore("kitchen");
-    },
-  });
-  await old.put(
-    "kitchen",
-    { broken: "not a kitchen", schemaVersion: 999 },
-    "current",
-  );
-  old.close();
-  const repo = new IndexedDBRepository();
-  assert.deepEqual(await repo.load(), saved);
-  assert.ok(
-    !(await indexedDB.databases()).some((db) => db.name === "cookd-kitchen-v3"),
-  );
-  repo.close();
-});
-
-test("a blocked retirement reports the error and retry preserves the current kitchen", async () => {
-  const current = await openDB(DATABASE_NAME);
-  const saved = await current.get("kitchen", "current");
-  current.close();
-  const old = await openDB("cookd-kitchen-v3", 1);
-  const blocked = new IndexedDBRepository();
-  await assert.rejects(() => blocked.load(), /Fermez les autres fenêtres/);
-  blocked.close();
-  old.close();
-  const retry = new IndexedDBRepository();
-  assert.deepEqual(await retry.load(), saved);
-  assert.ok(
-    !(await indexedDB.databases()).some((db) => db.name === "cookd-kitchen-v3"),
-  );
-  retry.close();
-});
-
-test("cleanup removes every obsolete Cookd database and preserves the current kitchen and unrelated databases", async () => {
-  const current = await openDB(DATABASE_NAME);
-  const saved = await current.get("kitchen", "current");
-  current.close();
-  const obsoleteNames = [
-    "cookd",
-    "cookd-kitchen-v1",
-    "cookd-kitchen-v2",
-    "cookd-kitchen-v3",
-    "cookd-cache",
-  ];
-  const unrelatedNames = ["another-app", "my-cookd-kitchen", "cookdish"];
-  for (const name of [...obsoleteNames, ...unrelatedNames]) {
-    const db = await openDB(name, 1, {
-      upgrade(db) {
-        db.createObjectStore("data");
-      },
-    });
-    await db.put("data", name, "keep");
-    db.close();
-  }
-  const custom = new IndexedDBRepository(crypto.randomUUID());
-  await custom.load();
-  assert.ok(
-    (await indexedDB.databases()).some((db) => db.name === obsoleteNames[0]),
-  );
-  custom.close();
-  let repo = new IndexedDBRepository();
-  assert.deepEqual(await repo.load(), saved);
-  repo.close();
-  const remaining = new Set((await indexedDB.databases()).map((db) => db.name));
-  assert.ok(remaining.has(DATABASE_NAME));
-  for (const name of obsoleteNames) assert.ok(!remaining.has(name), name);
-  for (const name of unrelatedNames) {
-    assert.ok(remaining.has(name), name);
-    const db = await openDB(name);
-    assert.equal(await db.get("data", "keep"), name);
-    db.close();
-  }
-  repo = new IndexedDBRepository();
-  assert.deepEqual(await repo.load(), saved);
-  repo.close();
-});
-
-test("upgrading the database structure preserves current kitchens already saved in structure 2", async () => {
-  const name = crypto.randomUUID();
-  const old = await openDB(name, 2, {
-    upgrade(db) {
-      db.createObjectStore("kitchen");
-    },
-  });
-  const kitchen = fixture();
-  kitchen.pantry = [stock(75)];
-  kitchen.selection = [selected()];
-  kitchen.checked = ["cheddar-id:g"];
-  kitchen.draft = { form: newForm(), updatedAt: new Date().toISOString() };
-  kitchen.preferences.measures.cup = 240;
-  await old.put("kitchen", kitchen, "current");
-  await old.put("kitchen", "keep this key", "other-key");
-  old.close();
-  let repo = new IndexedDBRepository(name);
-  assert.deepEqual(await repo.load(), kitchen);
-  const saved = await repo.commit(kitchen, kitchen.revision);
-  repo.close();
-  const db = await openDB(name);
-  assert.equal(db.version, DATA_VERSION);
-  assert.equal(await db.get("kitchen", "other-key"), "keep this key");
-  db.close();
-  repo = new IndexedDBRepository(name);
-  assert.deepEqual(await repo.load(), saved);
   repo.close();
 });
 
@@ -331,14 +173,14 @@ test("app metadata, default database, kitchen and backups agree on the current v
   assert.equal(lock.packages[""].version, pkg.version);
   const repo = new IndexedDBRepository();
   const current = await repo.load();
-  const saved = await repo.commit(fixture(), current.revision);
+  const saved = await repo.replaceKitchen(fixture(), current.revision);
   const db = await openDB(DATABASE_NAME);
-  assert.equal(db.version, DATA_VERSION);
-  assert.equal(saved.schemaVersion, db.version);
-  assert.equal(fullBackup(saved).version, db.version);
+  assert.equal(db.version, DATABASE_VERSION);
+  assert.equal(saved.schemaVersion, DATA_VERSION);
+  assert.equal(fullBackup(saved).version, DATA_VERSION);
   assert.equal(
     parseBackup(JSON.stringify(fullBackup(saved))).version,
-    db.version,
+    DATA_VERSION,
   );
   db.close();
   repo.close();
@@ -351,7 +193,7 @@ test("IndexedDB starts empty and persists recipes, ingredients, draft and prefer
   k.draft = { form: newForm(), updatedAt: new Date().toISOString() };
   k.draft.form.title = "Recover me";
   k.preferences.measures.cup = 240;
-  await repo.commit(k, 0);
+  await repo.replaceKitchen(k, 0);
   repo.close();
   repo = new IndexedDBRepository(name);
   const saved = await repo.load();
@@ -363,10 +205,10 @@ test("IndexedDB starts empty and persists recipes, ingredients, draft and prefer
 });
 test("invalid import fails without changing any existing record", async () => {
   const repo = new IndexedDBRepository(crypto.randomUUID());
-  const original = await repo.commit(fixture(), 0);
+  const original = await repo.replaceKitchen(fixture(), 0);
   const bad = structuredClone(original);
   bad.recipes[0].ingredients[0].ingredientId = "broken";
-  await assert.rejects(() => repo.commit(bad, original.revision));
+  await assert.rejects(() => repo.replaceKitchen(bad, original.revision));
   assert.deepEqual(await repo.load(), original);
   repo.close();
 });
@@ -381,14 +223,14 @@ test("full replacement import and recipe merge are atomic, versioned commits", a
     importChoices(current, b.data),
     "keep",
   );
-  const first = await repo.commit(merged, 0);
+  const first = await repo.replaceKitchen(merged, 0);
   assert.equal(first.recipes.length, 2);
   assert.equal(
     first.recipes[0].ingredients[0].ingredientId,
     first.ingredients[0].id,
   );
   const restored = applyImport(first, b, "replace", {}, "keep");
-  await repo.commit(restored, 1);
+  await repo.replaceKitchen(restored, 1);
   assert.equal((await repo.load()).revision, 2);
   repo.close();
 });
@@ -397,8 +239,8 @@ test("two windows cannot silently overwrite each other", async () => {
   const a = new IndexedDBRepository(name),
     b = new IndexedDBRepository(name);
   const stale = await b.load();
-  await a.commit(fixture(), 0);
-  await assert.rejects(() => b.commit(stale, 0), ConflictError);
+  await a.replaceKitchen(fixture(), 0);
+  await assert.rejects(() => b.replaceKitchen(stale, 0), ConflictError);
   assert.equal((await a.load()).recipes.length, 2);
   a.close();
   b.close();
@@ -423,23 +265,26 @@ test("current preparation text and unfinished session controls survive reopening
     },
   ];
   k.preferences.temperatureDisplay = "C";
-  const saved = await repo.commit(k, 0);
+  const saved = await repo.replaceKitchen(k, 0);
   repo.close();
   const reopened = new IndexedDBRepository(name);
   assert.deepEqual(await reopened.load(), saved);
   reopened.close();
 });
 
-test("invalid stored payloads fail safely without being reset or overwritten", async () => {
+test("invalid current data fails without automatic initialization or overwrite", async () => {
   const name = crypto.randomUUID(),
     repo = new IndexedDBRepository(name);
-  await repo.load();
-  const db = await openDB(name),
-    bad = { schemaVersion: 99, recipes: ["keep this data"] };
-  await db.put("kitchen", bad, "current");
+  await repo.readRaw();
+  const db = await openDB(name);
+  await db.put("metadata", 99, "schemaVersion");
+  const before = await repo.readRaw();
   await assert.rejects(() => repo.load(), /invalides/);
-  await assert.rejects(() => repo.commit(emptyKitchen(), 0), /invalides/);
-  assert.deepEqual(await db.get("kitchen", "current"), bad);
+  await assert.rejects(
+    () => repo.replaceKitchen(emptyKitchen(), 0),
+    /invalides/,
+  );
+  assert.deepEqual(await repo.readRaw(), before);
   db.close();
   repo.close();
 });

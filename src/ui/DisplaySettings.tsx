@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import { useEffect, useState } from "react";
 import {
   type Kitchen,
@@ -16,7 +17,7 @@ export function DisplaySettings({
   update,
 }: {
   kitchen: Kitchen;
-  update: (change: (kitchen: Kitchen) => Kitchen | void) => Promise<void>;
+  update: Update;
 }) {
   const saved = kitchen.preferences.rounding;
   const [rounding, setRounding] = useState<RoundingPreferences>({ ...saved });
@@ -76,11 +77,14 @@ export function DisplaySettings({
     const volumes = { cup: parsed.cup, tbsp: parsed.tbsp, tsp: parsed.tsp };
     setBusy(true);
     try {
-      await update((next) => {
-        next.preferences.rounding = { ...rounding };
-        next.preferences.temperatureDisplay = unit;
-        next.preferences.measures = volumes;
-      });
+      await update((next) => ({
+        preferences: {
+          ...next.preferences,
+          rounding: { ...rounding },
+          temperatureDisplay: unit,
+          measures: volumes,
+        },
+      }));
       setMessage("Réglages enregistrés.");
     } catch (e) {
       setError(errorMessage(e));

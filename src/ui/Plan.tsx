@@ -1,3 +1,4 @@
+import type { Update } from "../storage/changes";
 import {
   type Kitchen,
   type Unit,
@@ -19,7 +20,7 @@ export function Plan({
   onRecipes,
 }: {
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   onRecipes: () => void;
 }) {
   const ready = kitchen.recipes.filter((r) => r.status === "ready"),
@@ -67,10 +68,16 @@ export function Plan({
                           const current =
                             k.selection.find((s) => s.recipeId === r.id) ||
                             newSession(r);
-                          k.selection = k.selection
-                            .filter((s) => s.recipeId !== r.id)
-                            .concat({ ...current, includedInShopping });
-                          k.checked = [];
+                          return {
+                            selection: {
+                              put: [{ ...current, includedInShopping }],
+                              order: k.selection
+                                .filter((s) => s.recipeId !== r.id)
+                                .map((s) => s.recipeId)
+                                .concat(r.id),
+                            },
+                            checked: [],
+                          };
                         }).catch(() => {});
                       }}
                     />
@@ -103,8 +110,13 @@ export function Plan({
                 onChange={(e) => {
                   const subtract = e.target.checked;
                   void update((k) => {
-                    k.preferences.subtractPantry = subtract;
-                    k.checked = [];
+                    return {
+                      preferences: {
+                        ...k.preferences,
+                        subtractPantry: subtract,
+                      },
+                      checked: [],
+                    };
                   }).catch(() => {});
                 }}
               />
@@ -142,10 +154,11 @@ export function Plan({
                         onChange={(e) => {
                           const checked = e.target.checked;
                           void update((k) => {
-                            k.checked = k.checked.filter(
-                              (key) => key !== r.key,
-                            );
-                            if (checked) k.checked.push(r.key);
+                            return {
+                              checked: k.checked
+                                .filter((key) => key !== r.key)
+                                .concat(checked ? [r.key] : []),
+                            };
                           }).catch(() => {});
                         }}
                       />

@@ -31,7 +31,7 @@ export function createRecipeInformationCache() {
     const values = new Map<string, RecipeInformationValues>();
     for (const recipe of recipes) {
       const previous = cached.get(recipe.id);
-      // Kitchen commits clone all records, so compare relevant values as well as references.
+      // Imports and reloads can replace records, so also compare their relevant values.
       const sameSteps =
         !!previous && samePreparation(previous.steps, recipe.steps);
       const sameIngredients =

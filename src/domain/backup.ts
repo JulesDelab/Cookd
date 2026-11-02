@@ -11,7 +11,6 @@ import {
 import { sameIdentity, normalizeName, matches } from "./ingredients";
 import { validateKitchen } from "./validation";
 export { validateKitchen, unique } from "./validation";
-import { migrateBackup } from "./migrations";
 export interface Backup {
   format: "cookd-kitchen" | "cookd-recipe";
   version: typeof DATA_VERSION;
@@ -64,10 +63,10 @@ export function parseBackup(raw: string): Backup {
       data: z.unknown(),
     })
     .strict()
-    .safeParse(migrateBackup(value));
+    .safeParse(value);
   if (!envelope.success)
     throw new Error(
-      `Format ou version non compatible. Choisissez une sauvegarde Cookd de version ${DATA_VERSION}. Les sauvegardes compatibles sont mises à jour automatiquement. Vos données n’ont pas changé.`,
+      `Format ou version non compatible. Choisissez une sauvegarde Cookd de version ${DATA_VERSION}. Vos données n’ont pas changé.`,
     );
   const data = envelope.data.data;
   if (
