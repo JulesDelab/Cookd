@@ -61,67 +61,11 @@ const ingredient = z
       ),
   })
   .strict();
-const part = z.discriminatedUnion("type", [
-  z.object({ id: identifier, type: z.literal("text"), text }).strict(),
-  z
-    .object({
-      id: identifier,
-      type: z.literal("duration"),
-      value: positive.nullable(),
-      unit: z.enum(["s", "min", "h"]),
-    })
-    .strict(),
-  z
-    .object({
-      id: identifier,
-      type: z.literal("temperature"),
-      value: z.number().finite().min(-1e9).max(1e9).nullable(),
-      unit: z.enum(["C", "F"]),
-    })
-    .strict(),
-]);
-const formPart = z.discriminatedUnion("type", [
-  z.object({ id: identifier, type: z.literal("text"), text }).strict(),
-  z
-    .object({
-      id: identifier,
-      type: z.literal("duration"),
-      value: short,
-      unit: z.enum(["s", "min", "h"]),
-    })
-    .strict(),
-  z
-    .object({
-      id: identifier,
-      type: z.literal("temperature"),
-      value: short,
-      unit: z.enum(["C", "F"]),
-    })
-    .strict(),
-]);
-const textStep = z
-  .object({ id: identifier, kind: z.literal("text"), text })
+// A migrated structured step can contain up to 500 former 20,000-character text parts.
+const MAX_PREPARATION_TEXT = 10_000_000;
+const step = z
+  .object({ id: identifier, text: z.string().max(MAX_PREPARATION_TEXT) })
   .strict();
-const step = z.discriminatedUnion("kind", [
-  textStep,
-  z
-    .object({
-      id: identifier,
-      kind: z.literal("structured"),
-      parts: z.array(part).max(500),
-    })
-    .strict(),
-]);
-const formStep = z.discriminatedUnion("kind", [
-  textStep,
-  z
-    .object({
-      id: identifier,
-      kind: z.literal("structured"),
-      parts: z.array(formPart).max(500),
-    })
-    .strict(),
-]);
 const recipeFields = {
   id: identifier,
   title: short,
@@ -129,9 +73,8 @@ const recipeFields = {
   notes: text,
   source: text,
   favourite: z.boolean(),
-  cardInstructionStepId: identifier.nullable(),
 };
-const recipe = z
+export const recipeSchema = z
   .object({
     ...recipeFields,
     portions: positive.nullable(),
@@ -142,13 +85,13 @@ const recipe = z
     updatedAt: z.string().datetime(),
   })
   .strict();
-const form = z
+export const formSchema = z
   .object({
     ...recipeFields,
     portions: short,
     tags: text,
     ingredients: z.array(formLine).max(500),
-    steps: z.array(formStep).max(500),
+    steps: z.array(step).max(500),
   })
   .strict();
 const scaling = z.discriminatedUnion("method", [
@@ -175,9 +118,9 @@ export const kitchenSchema = z
     schemaVersion: z.literal(DATA_VERSION),
     revision: z.number().int().nonnegative(),
     ingredients: z.array(ingredient).max(10000),
-    recipes: z.array(recipe).max(10000),
+    recipes: z.array(recipeSchema).max(10000),
     draft: z
-      .object({ form, updatedAt: z.string().datetime() })
+      .object({ form: formSchema, updatedAt: z.string().datetime() })
       .strict()
       .nullable(),
     pantry: z

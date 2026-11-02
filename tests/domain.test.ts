@@ -343,8 +343,8 @@ test("leftover suggestions use only exact saved ingredient IDs and disclose miss
 test("the new format exports only current fields and rejects legacy fields even in a relabelled backup", () => {
   const k = fixture();
   const backup = fullBackup(k);
-  assert.equal(backup.version, 4);
-  assert.equal(backup.data.schemaVersion, 4);
+  assert.equal(backup.version, 5);
+  assert.equal(backup.data.schemaVersion, 5);
   assert.deepEqual(Object.keys(backup.data.ingredients[0]).sort(), [
     "conversionRates",
     "defaultUnit",
@@ -381,8 +381,11 @@ test("the new format exports only current fields and rejects legacy fields even 
   }
   const raw = structuredClone(backup) as any;
   raw.data.schemaVersion = 3;
-  assert.throws(() => parseBackup(JSON.stringify(raw)), /invalides/);
-  raw.data.schemaVersion = 4;
+  assert.throws(
+    () => parseBackup(JSON.stringify(raw)),
+    /version non compatible/,
+  );
+  raw.data.schemaVersion = 5;
   raw.data.recipes[0].ingredients[0].conversionSnapshot = null;
   assert.throws(() => parseBackup(JSON.stringify(raw)), /invalides/);
   assert.deepEqual(k, fixture());

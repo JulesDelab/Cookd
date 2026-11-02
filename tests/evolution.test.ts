@@ -9,10 +9,8 @@ import {
   copyRecipe,
   parseAmount,
   parseNumber,
-  stepComplete,
   type Ingredient,
   type Quantity,
-  type Step,
 } from "../src/domain/model";
 import { convertQuantity, combineQuantities } from "../src/domain/units";
 import {
@@ -22,14 +20,6 @@ import {
   updateSessionInput,
 } from "../src/domain/sessions";
 import { shopping, leftovers } from "../src/domain/shopping";
-import {
-  cookingStep,
-  insertField,
-  numericStep,
-  removePart,
-  stepText,
-  convertTemperature,
-} from "../src/domain/instructions";
 import {
   fullBackup,
   recipeBackup,
@@ -163,7 +153,6 @@ test("missing sentence segmentation gives a recoverable error", () => {
 
 test("edited preview lines replace a blank starter without being segmented again", () => {
   const form = newForm();
-  form.cardInstructionStepId = form.steps[0].id;
   const before = structuredClone(form);
   const result = appendPreparationSteps(
     form,
@@ -171,12 +160,11 @@ test("edited preview lines replace a blank starter without being segmented again
   );
   assert.deepEqual(form, before);
   assert.deepEqual(
-    result.form.steps.map((s) => (s.kind === "text" ? s.text : "")),
+    result.form.steps.map((s) => s.text),
     ["Mélangez. Attendez.", "Cuisez."],
   );
   assert.equal(result.count, 2);
   assert.equal(result.firstStepId, result.form.steps[0].id);
-  assert.equal(result.form.cardInstructionStepId, result.firstStepId);
   assert.ok(result.form.steps.every((s) => s.id !== form.steps[0].id));
   assert.equal(new Set(result.form.steps.map((s) => s.id)).size, 2);
 });
@@ -184,15 +172,13 @@ test("edited preview lines replace a blank starter without being segmented again
 test("appending reviewed preparation preserves existing instructions and recipe fields", () => {
   const form = recipeToForm(fixture().recipes[0]);
   form.steps = [
-    cookingStep(),
-    { id: "existing-text", kind: "text", text: "Servir." },
+    { id: "cooking", text: "Cuire 20 min à 180C." },
+    { id: "existing-text", text: "Servir." },
   ];
-  form.cardInstructionStepId = form.steps[0].id;
   const before = structuredClone(form);
   const result = appendPreparationSteps(form, "Laisser refroidir.");
   assert.deepEqual(form, before);
   assert.deepEqual(result.form.steps.slice(0, 2), before.steps);
-  assert.equal(result.form.cardInstructionStepId, before.cardInstructionStepId);
   assert.deepEqual({ ...result.form, steps: before.steps }, before);
 });
 
@@ -200,7 +186,6 @@ test("invalid previews and excessive combined step counts leave the recipe uncha
   const form = newForm();
   form.steps = Array.from({ length: 499 }, (_, n) => ({
     id: String(n),
-    kind: "text",
     text: "Cuire.",
   }));
   const before = structuredClone(form);
@@ -236,16 +221,6 @@ const tuna: Ingredient = {
   packageAmount: 120,
   conversionRates: [],
 };
-const stage = (): Extract<Step, { kind: "structured" }> => ({
-  id: "stage",
-  kind: "structured",
-  parts: [
-    { id: "t", type: "text", text: "Cuire pendant " },
-    { id: "d", type: "duration", value: 30, unit: "min" },
-    { id: "at", type: "text", text: " à " },
-    { id: "temp", type: "temperature", value: 450, unit: "F" },
-  ],
-});
 
 test("150 g for two portions scales to 300 g and four portions, independently of another session", () => {
   const k = fixture();
@@ -509,111 +484,15 @@ test("reviewed consolidation converts compatible amounts and rejects incompatibl
       ]),
   );
 });
-test("structured instructions round-trip with original source values, IDs, raw drafts and card references", () => {
-  const k = fixture();
-  k.recipes[0].steps = [stage()];
-  k.recipes[0].cardInstructionStepId = "stage";
-  const form = recipeToForm(k.recipes[0]);
-  assert.equal(form.steps[0].id, "stage");
-  assert.deepEqual(formToRecipe(form, "ready").steps, k.recipes[0].steps);
-  if (
-    form.steps[0].kind === "structured" &&
-    form.steps[0].parts[1].type === "duration"
-  )
-    form.steps[0].parts[1].value = "1,";
-  k.draft = { form, updatedAt: k.recipes[0].updatedAt };
-  assert.deepEqual(parseBackup(JSON.stringify(fullBackup(k))).data, k);
-  assert.equal(
-    stepText(k.recipes[0].steps[0]),
-    "Cuire pendant 30 min à 450 °F",
-  );
-});
-test("display conversion and nearest-five rounding do not mutate source temperature", () => {
-  const s = stage(),
-    before = structuredClone(s);
-  assert.ok(Math.abs(convertTemperature(450, "F", "C") - 232.222222222) < 1e-8);
-  assert.match(stepText(s, "C"), /230 °C/);
-  for (let n = 0; n < 20; n++) {
-    stepText(s, "C");
-    stepText(s, "F");
-  }
-  assert.deepEqual(s, before);
-});
-test("blank cooking fields are incomplete; zero temperature is valid and no total duration is inferred", () => {
-  const blank = numericStep(cookingStep());
-  assert.equal(stepComplete(blank), false);
-  assert.match(stepText(blank), /durée à préciser/);
-  assert.match(stepText(blank), /température à préciser/);
-  assert.equal(
-    stepComplete({
-      id: "zero",
-      kind: "structured",
-      parts: [{ id: "zero-t", type: "temperature", value: 0, unit: "C" }],
-    }),
-    true,
-  );
-  const k = fixture();
-  k.recipes[0].steps = [
-    stage(),
-    {
-      ...stage(),
-      id: "stage2",
-      parts: [{ id: "other", type: "duration", value: 20, unit: "min" }],
-    },
-  ];
-  k.selection = [selected("recipe-a", 4)];
-  const before = structuredClone(k.recipes[0].steps);
-  shopping(k);
-  assert.deepEqual(k.recipes[0].steps, before);
-});
-test("fields insert at start, middle and end of custom text and can become ordinary text", () => {
-  for (const offset of [0, 3, 6]) {
-    const original: Step<string> = {
-      id: "custom",
-      kind: "text",
-      text: "abcdef",
-    };
-    const s = insertField(original, "duration", { partId: "custom", offset });
-    assert.equal(s.kind, "structured");
-    if (s.kind !== "structured") continue;
-    assert.equal(s.parts.length, 3);
-    const field = s.parts.find((p) => p.type === "duration")!;
-    if (field.type === "duration") field.value = "30";
-    assert.equal(
-      stepText(numericStep(s)),
-      "abcdef".slice(0, offset) + "30 min" + "abcdef".slice(offset),
-    );
-    assert.equal(stepText(numericStep(removePart(s, field.id))), "abcdef");
-    const replaced = removePart(s, field.id, true);
-    assert.equal(replaced.kind, "text");
-    assert.match(stepText(numericStep(replaced)), /30 min/);
-  }
-});
-test("stage and field IDs are remapped together when copying a recipe", () => {
-  const r = fixture().recipes[0];
-  r.steps = [stage()];
-  r.cardInstructionStepId = "stage";
-  const copy = copyRecipe(r);
-  assert.notEqual(copy.id, r.id);
-  assert.notEqual(copy.steps[0].id, "stage");
-  assert.equal(copy.cardInstructionStepId, copy.steps[0].id);
-  if (copy.steps[0].kind === "structured" && r.steps[0].kind === "structured")
-    assert.notEqual(copy.steps[0].parts[0].id, r.steps[0].parts[0].id);
-});
 test("free text and placeholder-looking content remain unchanged and never execute", () => {
   const f = newForm();
   f.steps = [
     {
       id: "literal",
-      kind: "text",
       text: "  {CookTemp} <script>alert(1)</script>\npréparer  ",
     },
   ];
-  assert.equal(formToRecipe(f, "draft").steps[0].kind, "text");
-  assert.equal(
-    stepText(formToRecipe(f, "draft").steps[0]),
-    f.steps[0].kind === "text" ? f.steps[0].text : "",
-  );
+  assert.equal(formToRecipe(f, "draft").steps[0].text, f.steps[0].text);
 });
 test("deliberate import mapping uses local ingredient conversions while a new ingredient retains its own", () => {
   const incoming = fixture();
@@ -714,21 +593,8 @@ test("import allows deliberate name mapping and rejects duplicate rows and stale
     /plusieurs quantités/,
   );
 });
-test("invalid card references and duplicate preparation IDs are rejected", () => {
-  const k = fixture();
-  k.recipes[0].cardInstructionStepId = "missing";
-  assert.throws(() => validateKitchen(k), /carte est introuvable/);
-  k.recipes[0].cardInstructionStepId = null;
-  k.recipes[0].steps = [stage(), stage()];
-  assert.throws(() => validateKitchen(k), /Doublons/);
-  k.recipes[0].steps = [stage()];
-  const step = k.recipes[0].steps[0];
-  assert.ok(step.kind === "structured");
-  step.parts.push({ ...step.parts[0] });
-  assert.throws(() => validateKitchen(k), /Doublons/);
-});
-test("only current-format backups are accepted", () => {
-  for (const version of [1, 2, 3, 5])
+test("unsupported backup versions are rejected and current backups remain readable", () => {
+  for (const version of [1, 2, 3, 6])
     assert.throws(
       () =>
         parseBackup(
@@ -738,7 +604,7 @@ test("only current-format backups are accepted", () => {
     );
   assert.equal(
     parseBackup(JSON.stringify(fullBackup(emptyKitchen()))).version,
-    4,
+    5,
   );
 });
 test("Canadian French decimal input preserves unknown values and distinguishes zero temperature", () => {
@@ -767,4 +633,26 @@ test("a formerly incompatible draft recalculates when the saved anchor is correc
   });
   r.ingredients[0].unit = "ml";
   assert.deepEqual(resolveSession(r, pending), { factor: 3, portions: 6 });
+});
+
+test("copying a recipe remaps ingredient and step IDs while preserving literal preparation", () => {
+  const source = fixture().recipes[0];
+  source.steps = [{ id: "cooking", text: "Cuire 20 min à 350 F." }];
+  const copy = copyRecipe(source);
+  assert.notEqual(copy.id, source.id);
+  assert.notEqual(copy.steps[0].id, source.steps[0].id);
+  assert.notEqual(copy.ingredients[0].id, source.ingredients[0].id);
+  assert.equal(copy.steps[0].text, source.steps[0].text);
+  assert.deepEqual(Object.keys(copy.steps[0]).sort(), ["id", "text"]);
+});
+
+test("empty preparation and duplicate step IDs are rejected", () => {
+  const kitchen = fixture();
+  kitchen.recipes[0].steps = [{ id: "empty", text: "   " }];
+  assert.ok(recipeErrors(kitchen.recipes[0], kitchen.ingredients)["step-0"]);
+  kitchen.recipes[0].steps = [
+    { id: "same", text: "Mélanger." },
+    { id: "same", text: "Cuire." },
+  ];
+  assert.throws(() => validateKitchen(kitchen), /Doublons/);
 });

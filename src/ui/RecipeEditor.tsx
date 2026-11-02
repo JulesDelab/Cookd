@@ -18,7 +18,6 @@ import { IngredientPicker } from "./IngredientPicker";
 import { ErrorText, UnitSelect, OrderButtons, move, download } from "./common";
 import { fullBackup } from "../domain/backup";
 import { combineQuantities } from "../domain/units";
-import { cookingStep } from "../domain/instructions";
 import { InstructionEditor } from "./Instructions";
 import { QuantityDetails } from "./QuantityDetails";
 import { appendPreparationSteps } from "../domain/pastedPreparation";
@@ -102,7 +101,7 @@ export function RecipeEditor({
   }
   function addStep() {
     if (form.steps.length >= 500) return;
-    const next = { id: id(), kind: "text" as const, text: "" };
+    const next = { id: id(), text: "" };
     patch("steps", [...form.steps, next]);
     requestAnimationFrame(() =>
       document.getElementById(`step-${next.id}`)?.focus(),
@@ -456,7 +455,11 @@ export function RecipeEditor({
           <div className="section-head">
             <div>
               <h2>Préparation</h2>
-              <p>Une étape claire à la fois.</p>
+              <p>
+                Une étape claire à la fois. La durée et la température sont
+                reconnues automatiquement dans le texte (ex. : 20 min à 180 °C
+                ou 350 °F).
+              </p>
             </div>
             <span className="step-badge">02</span>
           </div>
@@ -486,7 +489,6 @@ export function RecipeEditor({
                 }}
               >
                 <InstructionEditor
-                  temperatureUnit={kitchen.preferences.temperatureDisplay}
                   step={s}
                   index={n}
                   error={errors[`step-${n}`]}
@@ -498,16 +500,6 @@ export function RecipeEditor({
                   }
                 />
               </div>
-              <label className="check-label">
-                <input
-                  type="radio"
-                  name="card-instruction"
-                  aria-label={`Afficher l’étape ${n + 1} sur la carte`}
-                  checked={form.cardInstructionStepId === s.id}
-                  onChange={() => patch("cardInstructionStepId", s.id)}
-                />
-                Afficher cette étape sur la carte
-              </label>
               <OrderButtons
                 index={n}
                 length={form.steps.length}
@@ -517,15 +509,7 @@ export function RecipeEditor({
                   change({
                     ...form,
                     steps: form.steps.filter((v) => v.id !== s.id),
-                    cardInstructionStepId:
-                      form.cardInstructionStepId === s.id
-                        ? null
-                        : form.cardInstructionStepId,
                   });
-                  if (form.cardInstructionStepId === s.id)
-                    setEditorNotice(
-                      "L’étape choisie pour la carte a été retirée. Aucune autre instruction n’a été choisie.",
-                    );
                 }}
               />
             </div>
@@ -538,32 +522,6 @@ export function RecipeEditor({
           >
             + Ajouter une étape
           </button>
-          <button
-            type="button"
-            className="add-row"
-            disabled={form.steps.length >= 500}
-            onClick={() => {
-              const next = cookingStep(kitchen.preferences.temperatureDisplay);
-              patch("steps", [...form.steps, next]);
-              if (next.kind === "structured") {
-                const field = next.parts.find((p) => p.type === "duration");
-                requestAnimationFrame(() =>
-                  document.getElementById(`part-${field?.id}`)?.focus(),
-                );
-              }
-            }}
-          >
-            + Ajouter une instruction de cuisson
-          </button>
-          <label className="check-label">
-            <input
-              type="radio"
-              name="card-instruction"
-              checked={form.cardInstructionStepId === null}
-              onChange={() => patch("cardInstructionStepId", null)}
-            />
-            Aucune instruction sur la carte
-          </label>
         </section>
         <section className="paper form-stack">
           <h2>

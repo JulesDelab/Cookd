@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createRecipeInformationCache } from "./domain/recipeInformation";
 import { useKitchen } from "./storage/useKitchen";
 import { type RecipeForm, newForm } from "./domain/model";
 import { Library } from "./ui/Library";
@@ -6,14 +7,25 @@ import { RecipeEditor } from "./ui/RecipeEditor";
 import { Pantry } from "./ui/Pantry";
 import { Plan } from "./ui/Plan";
 import { Settings } from "./ui/Settings";
+import { KitchenInitializationNotice } from "./ui/KitchenInitializationNotice";
 import { KitchenRecovery } from "./ui/KitchenRecovery";
 export default function App() {
-  const { kitchen, error, pending, update, flush, recover, reset } =
-    useKitchen();
+  const {
+    kitchen,
+    initializationNotice,
+    dismissInitializationNotice,
+    error,
+    pending,
+    update,
+    flush,
+    recover,
+    reset,
+  } = useKitchen();
   const [view, setView] = useState("recipes"),
     [editor, setEditor] = useState<RecipeForm | null>(null),
     [notice, setNotice] = useState(""),
     [requestedRecipe, setRequestedRecipe] = useState<string | null>(null);
+  const [informationForRecipes] = useState(createRecipeInformationCache);
   async function edit(form: RecipeForm) {
     if (kitchen?.draft) {
       setEditor(kitchen.draft.form);
@@ -92,6 +104,12 @@ export default function App() {
         )}
       </header>
       <main id="main">
+        {initializationNotice && (
+          <KitchenInitializationNotice
+            notice={initializationNotice}
+            onDismiss={() => void dismissInitializationNotice()}
+          />
+        )}
         {error && (
           <div className="notice warning" role="alert">
             <strong>Non enregistré.</strong> {error} Gardez cette fenêtre
@@ -124,6 +142,7 @@ export default function App() {
           <Library
             key={requestedRecipe || "library"}
             initialRecipe={requestedRecipe}
+            informationForRecipes={informationForRecipes}
             kitchen={kitchen}
             update={update}
             onAdd={() => {

@@ -276,10 +276,10 @@ export function Settings({
           <section className="paper">
             <h2>Un livre de recettes bien à vous</h2>
             <p className="muted">
-              Cette application utilise uniquement le format actuel, version{" "}
-              {DATA_VERSION}. Les fichiers d’autres versions ne sont pas
-              importés ni modifiés. Conservez vos exports JSON dans un endroit
-              de votre choix.
+              Les exports utilisent le format de version {DATA_VERSION}. Les
+              sauvegardes compatibles sont mises à jour automatiquement à
+              l’importation. Conservez vos exports JSON dans un endroit de votre
+              choix.
             </p>
           </section>
         </div>

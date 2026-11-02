@@ -95,10 +95,7 @@ export function appendPreparationSteps(form: RecipeForm, preview: string) {
     throw new Error(
       "Aucune étape à ajouter. Écrivez au moins une ligne dans l’aperçu.",
     );
-  const starter =
-    form.steps.length === 1 &&
-    form.steps[0].kind === "text" &&
-    !form.steps[0].text.trim();
+  const starter = form.steps.length === 1 && !form.steps[0].text.trim();
   const existing = starter ? [] : form.steps;
   if (existing.length + lines.length > maxSteps)
     throw new Error(
@@ -106,17 +103,12 @@ export function appendPreparationSteps(form: RecipeForm, preview: string) {
     );
   const added = lines.map((text) => ({
     id: id(),
-    kind: "text" as const,
     text,
   }));
   return {
     form: {
       ...form,
       steps: [...existing, ...added],
-      cardInstructionStepId:
-        starter && form.cardInstructionStepId === form.steps[0].id
-          ? added[0].id
-          : form.cardInstructionStepId,
     },
     count: added.length,
     firstStepId: added[0].id,

@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import { recoverRecipes } from "../src/domain/recovery";
 import { validateKitchen } from "../src/domain/backup";
 import { defaultPreferences, newForm } from "../src/domain/model";
+import { DATA_VERSION } from "../src/version";
 import { fixture } from "./fixtures";
 
 test("recovery examines each recipe and draft despite an invalid overall kitchen", () => {
   const raw = fixture() as any;
-  raw.schemaVersion = 999;
+
   raw.preferences = "invalid settings";
   raw.recipes = [
     { ...raw.recipes[0], title: "Crêpes — recette complète" },
@@ -65,19 +66,11 @@ test("text recovery includes all recipe fields with original wording and full pr
   r.steps = [
     {
       id: "raw",
-      kind: "text",
       text: "Versez 0,123 l, puis ajoutez le sucre. <b>Texte littéral</b>",
     },
     {
       id: "cooking",
-      kind: "structured",
-      parts: [
-        { type: "text", text: "Cuire à " },
-        { type: "temperature", value: 181.123456789, unit: "C" },
-        { type: "text", text: " pendant " },
-        { type: "duration", value: 3.123456789, unit: "min" },
-        { type: "text", text: "." },
-      ],
+      text: "Cuire à 181.123456789 °C pendant 3.123456789 min.",
     },
   ];
   raw.preferences.rounding = {
@@ -112,16 +105,23 @@ test("raw draft values, zero and unknown quantities remain distinct", () => {
     { name: "Sel", amount: null, unit: "g" },
     { name: "Poivre", kind: "taste", amount: null, unit: "g" },
   ];
-  form.steps = [
-    {
-      kind: "structured",
-      parts: [
-        { type: "text", text: "Chauffer à " },
-        { type: "temperature", value: "1,", unit: "C" },
-      ],
+  form.steps = [{ id: "draft-cooking", text: "Chauffer à 1, °C" }];
+  const recovered = recoverRecipes({
+    schemaVersion: DATA_VERSION,
+    ingredients: ["Lait", "Eau", "Sel", "Poivre"].map((name) => ({
+      id: name,
+      name,
+    })),
+    draft: {
+      form: {
+        ...form,
+        ingredients: form.ingredients.map((line: { name: string }) => ({
+          ...line,
+          ingredientId: line.name,
+        })),
+      },
     },
-  ];
-  const recovered = recoverRecipes({ draft: { form } }).recipes[0];
+  }).recipes[0];
   assert.match(recovered.text, /Portions : 1,00/);
   assert.match(recovered.text, /Lait : 0,0300 tasse/);
   assert.match(recovered.text, /Eau : 0 ml/);
@@ -132,6 +132,7 @@ test("raw draft values, zero and unknown quantities remain distinct", () => {
 
 test("missing sections and ambiguous ingredient names are marked without guessing", () => {
   const raw = {
+    schemaVersion: DATA_VERSION,
     ingredients: [
       { id: "x", name: "Farine" },
       null,
@@ -165,9 +166,13 @@ test("one unreadable record does not block the following readable recipe", () =>
     },
   });
   const result = recoverRecipes({
+    schemaVersion: DATA_VERSION,
     recipes: [
       broken,
-      { title: "Recette suivante", steps: ["Mélanger 5 min."] },
+      {
+        title: "Recette suivante",
+        steps: [{ id: "step", text: "Mélanger 5 min." }],
+      },
     ],
   });
   assert.equal(result.skipped, 1);
@@ -187,6 +192,7 @@ test("empty unreadable data creates no fabricated recipes and safe filenames sta
   ])
     assert.equal(recoverRecipes(raw).recipes.length, 0);
   const r = recoverRecipes({
+    schemaVersion: DATA_VERSION,
     recipes: [
       { title: '../CON: <script>"text"/x\\y\n?*', notes: "Texte conservé." },
     ],
@@ -216,4 +222,31 @@ test("strict loading preserves valid settings and unknown quantities without mut
     assert.throws(() => validateKitchen(broken));
     assert.equal(recoverRecipes(broken).recipes.length, raw.recipes.length);
   }
+});
+
+test("recovery reads only current-format kitchens and never reads structured parts or string steps", () => {
+  for (const schemaVersion of [undefined, 1, 2, 3, 4, 999]) {
+    const raw = { ...fixture(), schemaVersion };
+    assert.deepEqual(recoverRecipes(raw), { recipes: [], skipped: 0 });
+  }
+  const raw = {
+    schemaVersion: DATA_VERSION,
+    recipes: [
+      {
+        title: "Current partial record",
+        steps: [
+          { id: "current", text: "Current plain text" },
+          {
+            id: "old",
+            kind: "structured",
+            parts: [{ type: "text", text: "DO NOT READ PARTS" }],
+          },
+          "DO NOT READ STRING STEP",
+        ],
+      },
+    ],
+  };
+  const text = recoverRecipes(raw).recipes[0].text;
+  assert.match(text, /Current plain text/);
+  assert.doesNotMatch(text, /DO NOT READ/);
 });

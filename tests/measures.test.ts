@@ -239,7 +239,6 @@ test("portion scaling and recipe exports retain source units without requiring c
     r.ingredients[0] = { ...r.ingredients[0], ...q(1.25, unit) };
     r.steps[0] = {
       id: "free-text",
-      kind: "text",
       text: "Versez 1,25 tasse et chauffez à 181 °C pendant 3 min.",
     };
     assert.deepEqual(recipeErrors(r, k.ingredients), {});

@@ -8,7 +8,6 @@ import {
   type RoundingPreferences,
   label,
   parseNumber,
-  unitLabel,
   availabilityLabel,
 } from "../domain/model";
 import { leftovers } from "../domain/shopping";

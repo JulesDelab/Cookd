@@ -34,8 +34,8 @@ export const recipeA: Recipe = {
       unit: "g",
     },
   ],
-  steps: [{ id: "step-a", kind: "text", text: "Test-only preparation." }],
-  cardInstructionStepId: null,
+  steps: [{ id: "step-a", text: "Test-only preparation." }],
+
   updatedAt: "2026-10-17T12:00:00.000Z",
 };
 export const recipeB: Recipe = {

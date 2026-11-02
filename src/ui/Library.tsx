@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { RecipeInformation } from "./RecipeInformation";
+import { useMemo, useState } from "react";
+import type { createRecipeInformationCache } from "../domain/recipeInformation";
 import {
   type Kitchen,
   type Recipe,
   type RecipeForm,
+  type ScalingForm,
   copyRecipe,
   label,
   recipeToForm,
@@ -11,10 +14,12 @@ import { normalizeName, names } from "../domain/ingredients";
 import { recipeBackup, recipeFilename } from "../domain/backup";
 import { Modal, download } from "./common";
 import { SessionControls } from "./SessionControls";
-import { InstructionView, CardInstruction } from "./Instructions";
-import { decimalText, quantityText } from "../domain/display";
+import { InstructionView } from "./Instructions";
+import { quantityText } from "../domain/display";
+import { recipeIngredientReferences } from "../domain/ingredientMentions";
 export function Library({
   kitchen,
+  informationForRecipes,
   onEdit,
   onAdd,
   onResume,
@@ -22,6 +27,7 @@ export function Library({
   initialRecipe = null,
 }: {
   kitchen: Kitchen;
+  informationForRecipes: ReturnType<typeof createRecipeInformationCache>;
   onEdit: (form: RecipeForm) => void;
   onAdd: () => void;
   onResume: () => void;
@@ -32,6 +38,17 @@ export function Library({
     [filter, setFilter] = useState("all"),
     [selected, setSelected] = useState<string | null>(initialRecipe),
     [deleting, setDeleting] = useState<Recipe | null>(null);
+  const [sessionPreview, setSessionPreview] = useState<ScalingForm | undefined>(
+    undefined,
+  );
+  const information = useMemo(
+    () => informationForRecipes(kitchen.recipes),
+    [informationForRecipes, kitchen.recipes],
+  );
+  function selectRecipe(recipeId: string | null) {
+    setSessionPreview(undefined);
+    setSelected(recipeId);
+  }
   const detail = kitchen.recipes.find((r) => r.id === selected),
     q = normalizeName(query),
     rounding = kitchen.preferences.rounding;
@@ -66,15 +83,18 @@ export function Library({
       await update((k) => {
         k.recipes.push(copy);
       });
-      setSelected(copy.id);
+      selectRecipe(copy.id);
     } catch {
       /* Global storage error remains visible. */
     }
   }
+  const ingredientReferences = detail
+    ? recipeIngredientReferences(detail, kitchen, sessionPreview)
+    : [];
   if (detail)
     return (
       <>
-        <button className="text-button back" onClick={() => setSelected(null)}>
+        <button className="text-button back" onClick={() => selectRecipe(null)}>
           ← Toutes les recettes
         </button>
         <div className="page-heading">
@@ -85,12 +105,7 @@ export function Library({
                 : "DE VOTRE LIVRE DE RECETTES"}
             </span>
             <h1>{detail.title || "Brouillon sans nom"}</h1>
-            <p>
-              {detail.portions
-                ? `${decimalText(detail.portions)} portions`
-                : "Portions non précisées"}
-              {detail.tags.length ? ` · ${detail.tags.join(" · ")}` : ""}
-            </p>
+            <p>{detail.tags.join(" · ")}</p>
           </div>
           <div className="actions">
             <button
@@ -120,72 +135,81 @@ export function Library({
         {detail.description && (
           <p className="recipe-intro">{detail.description}</p>
         )}
-        <div className="detail-grid">
-          <section className="paper">
-            <h2>Ingrédients</h2>
-            {detail.status === "ready" ? (
-              <SessionControls
-                key={detail.id}
-                recipe={detail}
-                kitchen={kitchen}
-                update={update}
-                showIngredients
-              />
-            ) : detail.ingredients.length ? (
-              <ul className="ingredient-list">
-                {detail.ingredients.map((l) => (
-                  <li key={l.id}>
-                    <span>
-                      {kitchen.ingredients.find((i) => i.id === l.ingredientId)
-                        ? label(
-                            kitchen.ingredients.find(
-                              (i) => i.id === l.ingredientId,
-                            )!,
-                          )
-                        : "Ingrédient non choisi"}
-                    </span>
-                    <strong>
-                      {l.kind === "taste"
-                        ? "Au goût"
-                        : quantityText(l, rounding)}
-                    </strong>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="muted">Aucun ingrédient ajouté pour le moment.</p>
-            )}
-          </section>
-          <section className="paper">
-            <h2>Préparation</h2>
-            {detail.steps.length ? (
-              <ol className="steps-list">
-                {detail.steps.map((s) => (
-                  <li key={s.id}>
-                    <InstructionView
-                      step={s}
-                      display={kitchen.preferences.temperatureDisplay}
-                      rounding={rounding}
-                    />
-                  </li>
-                ))}
-              </ol>
-            ) : (
-              <p className="muted">Aucune étape ajoutée pour le moment.</p>
-            )}
-            {detail.notes && (
-              <>
-                <h3>Notes</h3>
-                <p className="preserve">{detail.notes}</p>
-              </>
-            )}
-            {detail.source && (
-              <>
-                <h3>Source ou auteur</h3>
-                <p className="preserve">{detail.source}</p>
-              </>
-            )}
-          </section>
+        <div className="recipe-detail-layout">
+          <RecipeInformation
+            recipe={detail}
+            preferences={kitchen.preferences}
+            information={information.get(detail.id)!}
+          />
+          <div className="detail-grid">
+            <section className="paper">
+              <h2>Ingrédients</h2>
+              {detail.status === "ready" ? (
+                <SessionControls
+                  key={detail.id}
+                  recipe={detail}
+                  kitchen={kitchen}
+                  update={update}
+                  showIngredients
+                  onPreviewChange={setSessionPreview}
+                />
+              ) : detail.ingredients.length ? (
+                <ul className="ingredient-list">
+                  {detail.ingredients.map((l) => (
+                    <li key={l.id}>
+                      <span>
+                        {kitchen.ingredients.find(
+                          (i) => i.id === l.ingredientId,
+                        )
+                          ? label(
+                              kitchen.ingredients.find(
+                                (i) => i.id === l.ingredientId,
+                              )!,
+                            )
+                          : "Ingrédient non choisi"}
+                      </span>
+                      <strong>
+                        {l.kind === "taste"
+                          ? "Au goût"
+                          : quantityText(l, rounding)}
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="muted">Aucun ingrédient ajouté pour le moment.</p>
+              )}
+            </section>
+            <section className="paper">
+              <h2>Préparation</h2>
+              {detail.steps.length ? (
+                <ol className="steps-list">
+                  {detail.steps.map((s) => (
+                    <li key={s.id}>
+                      <InstructionView
+                        step={s}
+                        ingredients={ingredientReferences}
+                      />
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <p className="muted">Aucune étape ajoutée pour le moment.</p>
+              )}
+              {detail.notes && (
+                <>
+                  <h3>Notes</h3>
+                  <p className="preserve">{detail.notes}</p>
+                </>
+              )}
+              {detail.source && (
+                <>
+                  <h3>Source ou auteur</h3>
+                  <p className="preserve">{detail.source}</p>
+                </>
+              )}
+            </section>
+          </div>
         </div>
         <div className="actions detail-actions">
           <button className="secondary" onClick={() => void duplicate(detail)}>
@@ -238,7 +262,7 @@ export function Library({
                   })
                     .then(() => {
                       setDeleting(null);
-                      setSelected(null);
+                      selectRecipe(null);
                     })
                     .catch(() => {})
                 }
@@ -345,30 +369,28 @@ export function Library({
               <button
                 className="recipe-card"
                 key={r.id}
-                onClick={() => setSelected(r.id)}
+                onClick={() => selectRecipe(r.id)}
               >
                 <span className="card-top">
                   {r.status === "draft" ? "BROUILLON" : "VOTRE RECETTE"}
                   <span>{r.favourite ? "♥" : "↗"}</span>
                 </span>
-                <h2>{r.title || "Brouillon sans nom"}</h2>
-                <p>{r.description || "Une recette de votre cuisine."}</p>
-                <small>
-                  {r.portions
-                    ? `${decimalText(r.portions)} portions`
-                    : "Portions non précisées"}{" "}
-                  · {r.ingredients.length} ingrédient
-                  {r.ingredients.length > 1 ? "s" : ""}
-                </small>
-                <CardInstruction
-                  steps={r.steps}
-                  selected={r.cardInstructionStepId}
-                  display={kitchen.preferences.temperatureDisplay}
-                  rounding={rounding}
-                />
-                {r.tags.length > 0 && (
-                  <div className="tags">{r.tags.slice(0, 3).join(" · ")}</div>
-                )}
+                <span className="recipe-card-body">
+                  <span className="recipe-card-content">
+                    <h2>{r.title || "Brouillon sans nom"}</h2>
+                    <p>{r.description || "Une recette de votre cuisine."}</p>
+                    {r.tags.length > 0 && (
+                      <span className="tags">
+                        {r.tags.slice(0, 3).join(" · ")}
+                      </span>
+                    )}
+                  </span>
+                  <RecipeInformation
+                    recipe={r}
+                    preferences={kitchen.preferences}
+                    information={information.get(r.id)!}
+                  />
+                </span>
               </button>
             ))}
           </div>

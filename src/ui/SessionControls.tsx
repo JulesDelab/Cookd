@@ -21,11 +21,13 @@ export function SessionControls({
   kitchen,
   update,
   showIngredients = false,
+  onPreviewChange,
 }: {
   recipe: Recipe;
   kitchen: Kitchen;
   update: (fn: (k: Kitchen) => void) => Promise<void>;
   showIngredients?: boolean;
+  onPreviewChange?: (form: ScalingForm) => void;
 }) {
   const saved =
     kitchen.selection.find((s) => s.recipeId === recipe.id) ||
@@ -57,6 +59,7 @@ export function SessionControls({
   ];
   function change(next: ScalingForm) {
     setForm(next);
+    onPreviewChange?.(next);
     setSaveError("");
     void update((k) => {
       const current =

@@ -14,12 +14,6 @@ import {
   temperatureText,
 } from "../src/domain/display";
 import {
-  cookingStep,
-  insertField,
-  numericStep,
-  stepText,
-} from "../src/domain/instructions";
-import {
   validateKitchen,
   fullBackup,
   recipeBackup,
@@ -121,38 +115,6 @@ test("temperature conversion precedes rounding and handles negatives and ties", 
       expected[index],
     ),
   );
-});
-
-test("new temperature fields use the kitchen unit while previews retain source precision", () => {
-  const entered = cookingStep("F");
-  assert.ok(entered.kind === "structured");
-  const duration = entered.parts.find((p) => p.type === "duration")!;
-  const temperature = entered.parts.find((p) => p.type === "temperature")!;
-  assert.equal(temperature.unit, "F");
-  duration.value = "3.123";
-  temperature.value = "181";
-  const step = numericStep(entered);
-  const before = structuredClone(step);
-  assert.equal(stepText(step), "Cuire pendant 3,123 min à 181 °F.");
-  assert.equal(
-    stepText(step, "F", defaults),
-    "Cuire pendant 3,123 min à 180 °F.",
-  );
-  assert.deepEqual(step, before);
-  const inserted = insertField(
-    { id: "text", kind: "text", text: "Cuire." },
-    "temperature",
-    undefined,
-    "F",
-  );
-  assert.ok(inserted.kind === "structured");
-  assert.equal(inserted.parts.find((p) => p.type === "temperature")!.unit, "F");
-  const free = {
-    id: "free",
-    kind: "text" as const,
-    text: "Cuire à 181 °C pendant 3,123 min.",
-  };
-  assert.equal(stepText(free, "F", defaults), free.text);
 });
 
 test("legacy temperature settings and missing rounding are rejected", () => {

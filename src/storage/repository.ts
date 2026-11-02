@@ -1,8 +1,13 @@
 import { deleteDB, openDB, type IDBPDatabase } from "idb";
 import { emptyKitchen, type Kitchen } from "../domain/model";
-import { validateKitchen } from "../domain/backup";
+import { prepareKitchenLoad } from "../domain/migrations";
+import { validateKitchen } from "../domain/validation";
 import { DATABASE_NAME, DATA_VERSION } from "../version";
+const INITIALIZATION_NOTICE_KEY = "initialization-notice";
+
 export interface KitchenRepository {
+  initializationNotice: string | null;
+  dismissInitializationNotice(): Promise<void>;
   readRaw(): Promise<unknown>;
   load(): Promise<Kitchen>;
   reset(): Promise<Kitchen>;
@@ -18,6 +23,7 @@ export class ConflictError extends Error {
 }
 export class IndexedDBRepository implements KitchenRepository {
   private db: Promise<IDBPDatabase>;
+  initializationNotice: string | null = null;
   constructor(name = DATABASE_NAME) {
     this.db = new Promise((resolve, reject) => {
       let blocked = false;
@@ -69,8 +75,35 @@ export class IndexedDBRepository implements KitchenRepository {
     return db.get("kitchen", "current");
   }
   async load() {
-    const value = await this.readRaw();
-    return value === undefined ? emptyKitchen() : validateKitchen(value);
+    const db = await this.db;
+    const tx = db.transaction("kitchen", "readwrite");
+    try {
+      const raw = await tx.store.get("current");
+      const { kitchen, replace, notice } = prepareKitchenLoad(raw);
+      if (replace) {
+        await tx.store.put(kitchen, "current");
+        if (notice) await tx.store.put(notice, INITIALIZATION_NOTICE_KEY);
+        else await tx.store.delete(INITIALIZATION_NOTICE_KEY);
+      }
+      const savedNotice = await tx.store.get(INITIALIZATION_NOTICE_KEY);
+      await tx.done;
+      this.initializationNotice =
+        typeof savedNotice === "string" ? savedNotice : null;
+      return kitchen;
+    } catch (error) {
+      try {
+        tx.abort();
+      } catch {
+        /* The transaction may already be aborted. */
+      }
+      await tx.done.catch(() => {});
+      throw error;
+    }
+  }
+  async dismissInitializationNotice() {
+    const db = await this.db;
+    await db.delete("kitchen", INITIALIZATION_NOTICE_KEY);
+    this.initializationNotice = null;
   }
   async reset() {
     const db = await this.db;
@@ -89,7 +122,9 @@ export class IndexedDBRepository implements KitchenRepository {
         revision: Math.max(revision, Date.now()) + 1,
       });
       await tx.store.put(next, "current");
+      await tx.store.delete(INITIALIZATION_NOTICE_KEY);
       await tx.done;
+      this.initializationNotice = null;
       return next;
     } catch (error) {
       try {

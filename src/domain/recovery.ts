@@ -1,3 +1,4 @@
+import { DATA_VERSION } from "../version";
 import { units, unitLabel, type Unit } from "./model";
 
 export interface RecoveredRecipe {
@@ -43,8 +44,6 @@ function nameFor(
   line: Record<string, unknown>,
   names: ReturnType<typeof ingredientNames>,
 ) {
-  const named = readable(line.name);
-  if (named) return named;
   const matches =
     typeof line.ingredientId === "string"
       ? names.get(line.ingredientId)
@@ -74,34 +73,18 @@ function ingredientText(
       : quantity
   }`;
 }
-function partText(value: unknown) {
-  const part = record(value);
-  if (!part) return readable(value) ?? "[Partie d’étape illisible]";
-  if (part.type === "text" || readable(part.text))
-    return field(part.text, "Texte manquant");
-  const amount = field(part.value, "Valeur manquante");
-  const unit =
-    part.type === "temperature" && (part.unit === "C" || part.unit === "F")
-      ? `°${part.unit}`
-      : field(part.unit, "Unité manquante");
-  return `${amount} ${unit}${part.type === "duration" || part.type === "temperature" ? "" : " [champ non reconnu]"}`;
-}
 function stepText(value: unknown) {
-  if (readable(value)) return readable(value)!;
   const step = record(value);
-  if (!step) return "[Étape illisible]";
-  if (Array.isArray(step.parts))
-    return step.parts.length
-      ? step.parts.map(partText).join("")
-      : "[Préparation manquante]";
-  return field(step.text, "Texte de préparation manquant");
+  return step
+    ? field(step.text, "Texte de préparation manquant")
+    : "[Étape illisible]";
 }
 
-/** Best-effort, read-only text extraction. Never validates or repairs a kitchen. */
+/** Best-effort, read-only text extraction from the current format only. Never validates or repairs a kitchen. */
 export function recoverRecipes(value: unknown): RecipeRecovery {
   const kitchen = record(value);
   const result: RecipeRecovery = { recipes: [], skipped: 0 };
-  if (!kitchen) return result;
+  if (!kitchen || kitchen.schemaVersion !== DATA_VERSION) return result;
   const names = ingredientNames(kitchen.ingredients);
   function recover(value: unknown, key: string, activeDraft = false) {
     try {
@@ -111,37 +94,18 @@ export function recoverRecipes(value: unknown): RecipeRecovery {
         return;
       }
       const ingredients = Array.isArray(r.ingredients) ? r.ingredients : [];
-      const steps = Array.isArray(r.steps)
-        ? r.steps
-        : readable(r.steps)
-          ? [r.steps]
-          : [];
+      const steps = Array.isArray(r.steps) ? r.steps : [];
       const hasContent =
         [r.title, r.portions, r.description, r.notes, r.source].some((v) =>
           readable(v),
         ) ||
-        ingredients.some((v) => {
-          const line = record(v);
-          return (
-            readable(v) ||
-            (line && (nameFor(line, names) || readable(line.amount)))
-          );
+        ingredients.some((value) => {
+          const line = record(value);
+          return line && (nameFor(line, names) || readable(line.amount));
         }) ||
-        steps.some((v) => {
-          const step = record(v);
-          return (
-            readable(v) ||
-            (step &&
-              (readable(step.text) ||
-                (Array.isArray(step.parts) &&
-                  step.parts.some((v) => {
-                    const part = record(v);
-                    return (
-                      readable(v) ||
-                      (part && (readable(part.text) || readable(part.value)))
-                    );
-                  }))))
-          );
+        steps.some((value) => {
+          const step = record(value);
+          return step && readable(step.text);
         });
       if (!hasContent) {
         result.skipped++;

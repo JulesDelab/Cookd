@@ -6,6 +6,9 @@ import { recoverRecipes } from "../domain/recovery";
 export function useKitchen() {
   const [kitchen, setKitchen] = useState<Kitchen | null>(null),
     [error, setError] = useState(""),
+    [initializationNotice, setInitializationNotice] = useState<string | null>(
+      null,
+    ),
     [pending, setPending] = useState(0);
   const current = useRef<Kitchen | null>(null),
     queue = useRef(Promise.resolve()),
@@ -19,6 +22,7 @@ export function useKitchen() {
       .load()
       .then((k) => {
         if (alive) {
+          setInitializationNotice(repo.initializationNotice);
           current.current = k;
           setKitchen(k);
         }
@@ -66,6 +70,16 @@ export function useKitchen() {
   };
   return {
     kitchen,
+    initializationNotice,
+    dismissInitializationNotice: async () => {
+      if (!repository.current) return;
+      try {
+        await repository.current.dismissInitializationNotice();
+        setInitializationNotice(null);
+      } catch (error) {
+        setError(errorMessage(error));
+      }
+    },
     error,
     pending,
     update,
@@ -82,6 +96,7 @@ export function useKitchen() {
         await queue.current;
         const saved = await repository.current.reset();
         current.current = saved;
+        setInitializationNotice(null);
         lastFailure.current = null;
         setError("");
         setKitchen(saved);

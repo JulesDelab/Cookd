@@ -12,7 +12,6 @@ import {
 } from "../src/domain/backup";
 import { emptyKitchen, newForm, recipeToForm } from "../src/domain/model";
 import { fixture, selected, stock } from "./fixtures";
-import { cookingStep } from "../src/domain/instructions";
 import { newSession, scalingToForm } from "../src/domain/sessions";
 import { shopping } from "../src/domain/shopping";
 import { recoverRecipes } from "../src/domain/recovery";
@@ -48,7 +47,7 @@ test("raw recovery is read-only and reset replaces only Cookd's current kitchen 
   raw.revision = Number.MAX_SAFE_INTEGER;
   raw.recipes.push(null, {
     title: "Recette partiellement lisible",
-    steps: ["Conserver 30 min."],
+    steps: [{ id: "partial-step", text: "Conserver 30 min." }],
   });
   await db.put("kitchen", raw, "current");
   await db.put("kitchen", "unrelated record", "other-key");
@@ -291,7 +290,7 @@ test("cleanup removes every obsolete Cookd database and preserves the current ki
   repo.close();
 });
 
-test("aligning the database version preserves v4 kitchens already saved in structure 2", async () => {
+test("upgrading the database structure preserves current kitchens already saved in structure 2", async () => {
   const name = crypto.randomUUID();
   const old = await openDB(name, 2, {
     upgrade(db) {
@@ -405,13 +404,12 @@ test("two windows cannot silently overwrite each other", async () => {
   b.close();
 });
 
-test("current structured data and unfinished session controls survive reopening without stock changes", async () => {
+test("current preparation text and unfinished session controls survive reopening without stock changes", async () => {
   const name = crypto.randomUUID(),
     repo = new IndexedDBRepository(name),
     k = fixture();
   k.draft = { form: newForm(), updatedAt: new Date().toISOString() };
-  k.draft.form.steps = [cookingStep()];
-  k.draft.form.cardInstructionStepId = k.draft.form.steps[0].id;
+  k.draft.form.steps = [{ id: "draft-step", text: "Cuire 20min à 180C." }];
   k.selection = [newSession(k.recipes[0], true)];
   k.selection[0].inputDraft = {
     ...scalingToForm(k.selection[0].scaling),
