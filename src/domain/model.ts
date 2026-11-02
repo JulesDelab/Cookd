@@ -1,43 +1,33 @@
+import { DATA_VERSION } from "../version";
+
+export const MAX_PREPARATION_TEXT_LENGTH = 20_000;
+
 export const units = [
   "g",
-  "kg",
   "ml",
-  "l",
   "piece",
-  "package",
   "cup",
   "tbsp",
   "tsp",
+  "package",
 ] as const;
 export type Unit = (typeof units)[number];
 export type BaseUnit = "g" | "ml" | "piece";
-export type Form = "as named" | "raw" | "cooked" | "dried";
-export interface PackageDefinition {
-  id: string;
-  label: string;
-  netContent: { amount: number; unit: "g" | "ml" } | null;
-  usableContent: { amount: number; unit: BaseUnit } | null;
-  basis: "usable" | "drained" | "net" | "unspecified";
+export interface IngredientRate {
+  from: Unit;
+  to: Unit;
+  factor: number;
 }
 export interface Ingredient {
   id: string;
   name: string;
-  aliases: string[];
-  form: Form;
-  pieceWeightG: number | null;
-  purchasePackage: PackageDefinition | null;
-}
-export interface ConversionSnapshot {
-  sourceUnit: "piece" | "package" | "cup" | "tbsp" | "tsp";
-  factor: number;
-  baseUnit: BaseUnit;
-  package: PackageDefinition | null;
-  pieceWeightG: number | null;
+  defaultUnit: BaseUnit;
+  packageAmount: number | null;
+  conversionRates: IngredientRate[];
 }
 export interface Quantity {
   amount: number | null;
   unit: Unit;
-  conversionSnapshot: ConversionSnapshot | null;
 }
 export interface Line extends Quantity {
   id: string;
@@ -45,15 +35,17 @@ export interface Line extends Quantity {
   kind: "amount" | "taste";
 }
 export type TemperatureUnit = "C" | "F";
-export type TemperatureDisplay = "entered" | TemperatureUnit;
-export type DurationUnit = "s" | "min" | "h";
-export type InstructionPart<T = number | null> =
-  | { id: string; type: "text"; text: string }
-  | { id: string; type: "duration"; value: T; unit: DurationUnit }
-  | { id: string; type: "temperature"; value: T; unit: TemperatureUnit };
-export type Step<T = number | null> =
-  | { id: string; kind: "text"; text: string }
-  | { id: string; kind: "structured"; parts: InstructionPart<T>[] };
+export type TemperatureDisplay = TemperatureUnit;
+export const quantityIncrements = [1, 5, 10, 25, 50] as const;
+export const temperatureIncrements = [1, 5, 10, 25] as const;
+export interface RoundingPreferences {
+  quantityIncrement: (typeof quantityIncrements)[number];
+  temperatureIncrement: (typeof temperatureIncrements)[number];
+}
+export interface Step {
+  id: string;
+  text: string;
+}
 export interface Recipe {
   id: string;
   title: string;
@@ -66,7 +58,6 @@ export interface Recipe {
   status: "draft" | "ready";
   ingredients: Line[];
   steps: Step[];
-  cardInstructionStepId: string | null;
   updatedAt: string;
 }
 export interface FormLine extends Omit<Line, "amount" | "ingredientId"> {
@@ -80,7 +71,7 @@ export interface RecipeForm extends Omit<
   portions: string;
   tags: string;
   ingredients: FormLine[];
-  steps: Step<string>[];
+  steps: Step[];
 }
 export interface Draft {
   form: RecipeForm;
@@ -99,7 +90,6 @@ export interface ScalingForm {
   ingredientId: string;
   amount: string;
   unit: Unit;
-  conversionSnapshot: ConversionSnapshot | null;
 }
 export interface CookingSession {
   recipeId: string;
@@ -108,7 +98,7 @@ export interface CookingSession {
   inputDraft: ScalingForm | null;
 }
 export interface Kitchen {
-  schemaVersion: 3;
+  schemaVersion: typeof DATA_VERSION;
   revision: number;
   ingredients: Ingredient[];
   recipes: Recipe[];
@@ -118,13 +108,20 @@ export interface Kitchen {
   checked: string[];
   preferences: {
     subtractPantry: boolean;
-    measures: { cup: number | null; tbsp: number | null; tsp: number | null };
+    measures: { cup: number; tbsp: number; tsp: number };
     temperatureDisplay: TemperatureDisplay;
+    rounding: RoundingPreferences;
   };
 }
 export const id = () => crypto.randomUUID();
+export const defaultPreferences = (): Kitchen["preferences"] => ({
+  subtractPantry: true,
+  measures: { cup: 250, tbsp: 15, tsp: 5 },
+  temperatureDisplay: "C",
+  rounding: { quantityIncrement: 5, temperatureIncrement: 5 },
+});
 export const emptyKitchen = (): Kitchen => ({
-  schemaVersion: 3,
+  schemaVersion: DATA_VERSION,
   revision: 0,
   ingredients: [],
   recipes: [],
@@ -132,11 +129,7 @@ export const emptyKitchen = (): Kitchen => ({
   pantry: [],
   selection: [],
   checked: [],
-  preferences: {
-    subtractPantry: true,
-    measures: { cup: null, tbsp: null, tsp: null },
-    temperatureDisplay: "entered",
-  },
+  preferences: defaultPreferences(),
 });
 export const newLine = (): FormLine => ({
   id: id(),
@@ -144,7 +137,6 @@ export const newLine = (): FormLine => ({
   kind: "amount",
   amount: "",
   unit: "g",
-  conversionSnapshot: null,
 });
 export const newForm = (): RecipeForm => ({
   id: id(),
@@ -156,8 +148,7 @@ export const newForm = (): RecipeForm => ({
   source: "",
   favourite: false,
   ingredients: [newLine()],
-  steps: [{ id: id(), kind: "text", text: "" }],
-  cardInstructionStepId: null,
+  steps: [{ id: id(), text: "" }],
 });
 export const positive = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n) && n > 0;
@@ -169,24 +160,12 @@ export function parseNumber(s: string): number | null {
 }
 export const parseAmount = (s: string): number | null => {
   const n = parseNumber(s);
-  return positive(n) && n <= 1e9 ? n : null;
-};
-export const parseTemperature = (s: string): number | null => {
-  const n = parseNumber(s);
-  return n !== null && Math.abs(n) <= 1e9 ? n : null;
-};
-export const formLabel: Record<Form, string> = {
-  "as named": "Non précisée",
-  raw: "crue",
-  cooked: "cuite",
-  dried: "séchée",
+  return positive(n) && n <= 1e12 ? n : null;
 };
 export function unitLabel(unit: Unit, amount = 1): string {
   const labels: Record<Unit, string> = {
     g: "g",
-    kg: "kg",
     ml: "ml",
-    l: "l",
     piece: "unité",
     package: "emballage",
     cup: "tasse",
@@ -198,8 +177,7 @@ export function unitLabel(unit: Unit, amount = 1): string {
     (["piece", "package", "cup"].includes(unit) && amount > 1 ? "s" : "")
   );
 }
-export const label = (i: Ingredient) =>
-  i.name + (i.form === "as named" ? "" : ` (forme ${formLabel[i.form]})`);
+export const label = (i: Ingredient) => i.name;
 export const displayNumber = (n: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 0.001
     ? n.toLocaleString("fr-CA", { maximumSignificantDigits: 3 })
@@ -225,18 +203,6 @@ export function recipeToForm(r: Recipe): RecipeForm {
       ingredientId: l.ingredientId || "",
       amount: l.amount === null ? "" : String(l.amount),
     })),
-    steps: r.steps.map((s) =>
-      s.kind === "text"
-        ? { ...s }
-        : {
-            ...s,
-            parts: s.parts.map((p) =>
-              p.type === "text"
-                ? { ...p }
-                : { ...p, value: p.value === null ? "" : String(p.value) },
-            ),
-          },
-    ),
   };
 }
 export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
@@ -257,40 +223,8 @@ export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
       ingredientId: l.ingredientId || null,
       amount: l.kind === "taste" ? null : parseAmount(l.amount),
     })),
-    steps: f.steps.map((s) =>
-      s.kind === "text"
-        ? { ...s }
-        : {
-            ...s,
-            parts: s.parts.map((p) =>
-              p.type === "text"
-                ? { ...p }
-                : {
-                    ...p,
-                    value:
-                      p.type === "duration"
-                        ? parseAmount(p.value)
-                        : parseTemperature(p.value),
-                  },
-            ),
-          },
-    ),
     updatedAt: new Date().toISOString(),
   };
-}
-export function stepComplete(s: Step): boolean {
-  if (s.kind === "text") return !!s.text.trim();
-  return (
-    s.parts.length > 0 &&
-    s.parts.some((p) => p.type !== "text" || !!p.text.trim()) &&
-    s.parts.every(
-      (p) =>
-        p.type === "text" ||
-        (p.type === "duration"
-          ? positive(p.value)
-          : p.value !== null && Number.isFinite(p.value)),
-    )
-  );
 }
 export function recipeErrors(
   r: Recipe,
@@ -315,14 +249,12 @@ export function recipeErrors(
   });
   if (!r.steps.length) e.steps = "Ajoutez au moins une étape de préparation.";
   r.steps.forEach((s, n) => {
-    if (!stepComplete(s))
-      e[`step-${n}`] =
-        "Complétez le texte et les valeurs de cette étape, ou retirez les champs inutilisés.";
+    if (!s.text.trim())
+      e[`step-${n}`] = "Écrivez cette étape de préparation, ou retirez-la.";
   });
   return e;
 }
 export function copyRecipe(r: Recipe): Recipe {
-  const stepIds = new Map(r.steps.map((s) => [s.id, id()]));
   return {
     ...structuredClone(r),
     id: id(),
@@ -330,18 +262,7 @@ export function copyRecipe(r: Recipe): Recipe {
       ...structuredClone(l),
       id: id(),
     })),
-    steps: r.steps.map((s) =>
-      s.kind === "text"
-        ? { ...s, id: stepIds.get(s.id)! }
-        : {
-            ...s,
-            id: stepIds.get(s.id)!,
-            parts: s.parts.map((p) => ({ ...p, id: id() })),
-          },
-    ),
-    cardInstructionStepId: r.cardInstructionStepId
-      ? stepIds.get(r.cardInstructionStepId)!
-      : null,
+    steps: r.steps.map((step) => ({ ...step, id: id() })),
     updatedAt: new Date().toISOString(),
   };
 }

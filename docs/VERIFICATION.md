@@ -1,4 +1,32 @@
-# Local Wrangler verification
+# Verification record
+
+## One source temperature unit per preparation — 2026-11-02
+
+Preparation now converts every recognized temperature only when all preparation steps use the same source unit. Mixing C and F leaves every temperature exactly literal, including original spacing and precision. Tests cover mixed units across steps, around ingredient hints and within ranges; repeated C-only/F-only values; and descriptions/notes excluded from the decision. Written shared-unit ranges (`180 à 200°C`, including et/to/and separators) convert both endpoints together. The recipe information panel retains its exactly-one-value rule.
+
+All **160 tests**, TypeScript and the production build passed (`artifacts/temperature-unit-rule-build.log`). Actual Library and InstructionView rendering are covered by server-rendered component tests. The browser checks below predate this rule; no additional browser check, storage change, migration or deployment was performed for this update.
+
+## Inline preparation temperatures and strict text limits — 2026-11-02
+
+The focused change adds a shared 20,000-character preparation limit and a shared source-span temperature recognizer for recipe information and displayed instructions. Tests cover compact/spaced C/F values, signs, comma/dot decimals, Unicode boundaries, malformed tokens, ranges, repeated/paired values, every existing rounding increment, ingredient hints, escaped HTML, and unchanged surrounding text. A storage integration check changes only display preferences and observes writes only to preferences/revision while recipes keep their original references and source text. Descriptions, notes, editing, full/individual backups and text recovery retain the source values.
+
+Boundary checks accept exactly 20,000 characters, reject 20,001 for recipe/draft saves and imports without changing stored data, verify failed loads leave oversized records intact and fully recoverable, and assert a fixed textarea limit without truncation. Existing paste input/preview rejection behavior remains unchanged. Data version 5, database structure 6, autosave and persistence APIs are unchanged. Final validation passed **158 tests**, TypeScript and the production Vite build. Browser checks on the isolated synthetic-data origin `http://127.0.0.1:4289/` verified Celsius display, changing to Fahrenheit at five-degree rounding (`200°C` → `390 °F`, `180–200°C` → `355–390 °F`), then one-degree rounding (`392 °F`, `356–392 °F`). Notes and description stayed literal. The flour hint opened with its unchanged 100 g quantity. Editing showed the exact original Celsius text and `maxlength="20000"`; the new help text was visible. Browser logs contained no warnings/errors. Screenshot: `artifacts/temperature-text-render.png`. No existing kitchen was opened/reset and no deployment occurred.
+
+## Current-format storage and delayed autosave — 2026-11-02
+
+The preceding storage cleanup passed **144 tests**, TypeScript and the production Vite build. Structure version 6 uses separate records while data/backup formats remain version 5. Storage migration and old-backup conversion code, automatic discard/reset policy, startup migration notices and obsolete-database cleanup have been removed. Current tests cover atomic fresh initialization, creation quota failures and transaction aborts, current-record persistence/order/raw inputs, failed-write rollback and retry, dependency validation/index updates, damaged metadata and recovery, cross-window/reset conflicts, and merge/replacement backup compatibility.
+
+Negative compatibility tests verify that database structures 4, 5, incompatible 6 and future 7 remain unchanged on failure, and only an explicit reset recreates them. Unsupported backup versions are rejected without conversion or current-data changes. Opening Cookd does not enumerate/delete other databases. Confirmed resets of current records remain atomic; recreating an unsupported database after explicit confirmation deletes its data before the fresh database is created.
+
+The 1,000-recipe test instruments IndexedDB operations and rejects whole-kitchen validation/cloning and unrelated recipe access during draft saves. Its observed draft operations are exactly `metadata.get(revision)`, `draft.put(current)` and `metadata.put(revision)`. A recipe save writes only its changed recipe, draft/checkmark state and revision; unchanged recipe records retain identity. Controllable-clock tests verify 600 ms debounce, the five-second continuous-typing deadline, flushing, slow-write coalescing, explicit-save timer cancellation, ordinary failure retry and conflict blocking.
+
+After removing migration code, a fresh browser check on `http://127.0.0.1:4288/` passed current-format initialization, draft editing, immediate navigation flush, reload and resume with exact saved notes. No console warnings/errors were reported. Screenshot: `artifacts/current-format-preview.png`. No existing user kitchen was reset.
+
+Earlier storage-refactor browser verification used synthetic data on the isolated local preview origin `http://127.0.0.1:4287/`; it does not open the production kitchen. Browser checks passed for ingredient creation, immediate-navigation draft flushing, reload/resume with exact latest text, explicit recipe saving before the debounce expires, export with no resurrected draft, importing a new copy through the normal file chooser, and preservation after reload. A second tab loaded an older revision; its write was rejected, it retained its editable form and rescue button, and its downloaded rescue backup contained the latest unsaved notes. Reloading the first tab recovered the newer persisted draft. Both tabs reported no console warnings/errors. Exported JSON was checked for version 5 and the expected recipe/draft text. Screenshots are saved in `artifacts/storage-refactor-preview.png` and `artifacts/storage-refactor-conflict.png` (ignored local QA files). No commit, push or deployment is part of this refactor. Physical device termination, power loss and browser storage eviction are not simulated.
+
+## Historical hosting verification
+
+The following record describes the earlier hosting checks as they were performed. Its former storage layout is historical and is not supported by the current code.
 
 Date: **2026-10-25** (America/Toronto). Windows, Node **22.22.0**, npm **11.7.0**, Wrangler **4.152.0**, and the connected in-app Chromium browser. Work stayed on **`no-pwa`**, preserving the existing local Cloudflare preparation changes. No branches were created, switched or deleted. No commit, push, Cloudflare authentication, live deployment, remote resource creation or remote settings change was performed.
 
@@ -23,7 +51,7 @@ npm install --save-dev --save-exact wrangler@4.152.0 --no-audit --no-fund
 
 Wrangler’s Node child process was blocked by the sandbox with `spawn EPERM`, so CLI verification and the existing build pipeline ran with the required execution permission. Wrangler metrics were disabled with `WRANGLER_SEND_METRICS=false`; the dry-run and server used `CI=true` and no authentication flow. The dry-run’s “Total Upload” line is a size estimate, not a publication.
 
-`src/`, tests, public assets and source HTML are unchanged. The existing IndexedDB database remains **`cookd-kitchen-v3`**, structural version **1**, store **`kitchen`**, key **`current`**, with payload/backup format **v3**. No migration or data/cache deletion code was added. Existing tests cover recipes, ingredients, pantry, planning, shopping, import/export, draft recovery, atomic commits, invalid data, concurrent-window conflicts and repository reopen.
+`src/`, tests, public assets and source HTML are unchanged. The existing IndexedDB database remains **`cookd-kitchen-v3`**, structural version **1**, store **`kitchen`**, key **`current`**, with payload/backup format **v3**. Those historical commands did not introduce data/cache deletion code. Existing tests cover recipes, ingredients, pantry, planning, shopping, import/export, draft recovery, atomic commits, invalid data, concurrent-window conflicts and repository reopen.
 
 ## Browser checks through Wrangler at `/`
 

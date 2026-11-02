@@ -1,10 +1,10 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import {
   type Kitchen,
   type Recipe,
   type ScalingForm,
   label,
-  displayNumber as num,
   parseNumber,
 } from "../domain/model";
 import {
@@ -13,30 +13,44 @@ import {
   updateSessionInput,
   resolveSession,
 } from "../domain/sessions";
-import { captureConversion, convertQuantity } from "../domain/units";
 import { calculationMessage, errorMessage } from "../messages";
 import { ErrorText, UnitSelect } from "./common";
-import { QuantityDetails, quantityText } from "./QuantityDetails";
+import { QuantityDetails } from "./QuantityDetails";
+import { decimalText as num, quantityText } from "../domain/display";
 export function SessionControls({
   recipe,
   kitchen,
   update,
   showIngredients = false,
+  onPreviewChange,
 }: {
   recipe: Recipe;
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   showIngredients?: boolean;
+  onPreviewChange?: (form: ScalingForm) => void;
 }) {
   const saved =
     kitchen.selection.find((s) => s.recipeId === recipe.id) ||
     newSession(recipe);
+  const rounding = kitchen.preferences.rounding;
   const [form, setForm] = useState<ScalingForm>(
       () => saved.inputDraft || scalingToForm(saved.scaling),
     ),
     [saveError, setSaveError] = useState("");
-  const session = updateSessionInput(recipe, saved, form),
-    result = resolveSession(recipe, session);
+  const session = updateSessionInput(
+      recipe,
+      saved,
+      form,
+      kitchen.preferences.measures,
+      kitchen.ingredients,
+    ),
+    result = resolveSession(
+      recipe,
+      session,
+      kitchen.preferences.measures,
+      kitchen.ingredients,
+    );
   const originalIds = [
     ...new Set(
       recipe.ingredients
@@ -46,15 +60,30 @@ export function SessionControls({
   ];
   function change(next: ScalingForm) {
     setForm(next);
+    onPreviewChange?.(next);
     setSaveError("");
     void update((k) => {
       const current =
         k.selection.find((s) => s.recipeId === recipe.id) || newSession(recipe);
       const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
-      k.selection = k.selection
-        .filter((s) => s.recipeId !== recipe.id)
-        .concat(updateSessionInput(currentRecipe, current, next));
-      k.checked = [];
+      return {
+        selection: {
+          put: [
+            updateSessionInput(
+              currentRecipe,
+              current,
+              next,
+              k.preferences.measures,
+              k.ingredients,
+            ),
+          ],
+          order: k.selection
+            .filter((s) => s.recipeId !== recipe.id)
+            .map((s) => s.recipeId)
+            .concat(recipe.id),
+        },
+        checked: [],
+      };
     }).catch((e) => setSaveError(errorMessage(e)));
   }
   function patch(changes: Partial<ScalingForm>) {
@@ -113,7 +142,6 @@ export function SessionControls({
                   ingredientId,
                   amount: line?.amount == null ? "" : String(line.amount),
                   unit: line?.unit || "g",
-                  conversionSnapshot: line?.conversionSnapshot || null,
                 });
               }}
             >
@@ -161,24 +189,18 @@ export function SessionControls({
               onChange={(unit) =>
                 patch({
                   unit,
-                  conversionSnapshot: captureConversion(
-                    unit,
-                    kitchen.ingredients.find((i) => i.id === form.ingredientId),
-                    kitchen.preferences.measures,
-                  ),
                 })
               }
             />
           </div>
           <QuantityDetails
+            update={update}
             kitchen={kitchen}
             ingredientId={form.ingredientId}
             quantity={{
               amount: parseNumber(form.amount),
               unit: form.unit,
-              conversionSnapshot: form.conversionSnapshot,
             }}
-            onApply={(conversionSnapshot) => patch({ conversionSnapshot })}
           />
         </>
       )}
@@ -188,7 +210,7 @@ export function SessionControls({
         ) : (
           <p className="session-result">
             {form.method === "ingredient"
-              ? `Selon ${kitchen.ingredients.find((i) => i.id === form.ingredientId)?.name} : ${quantityText({ amount: parseNumber(form.amount), unit: form.unit, conversionSnapshot: form.conversionSnapshot })} · environ `
+              ? `Selon ${kitchen.ingredients.find((i) => i.id === form.ingredientId)?.name} : ${quantityText({ amount: parseNumber(form.amount), unit: form.unit }, rounding)} · environ `
               : "Pour "}
             {num(result.portions)} portions · ×{num(result.factor)}
           </p>
@@ -204,13 +226,28 @@ export function SessionControls({
               const current =
                 k.selection.find((s) => s.recipeId === recipe.id) ||
                 newSession(recipe);
-              k.selection = k.selection
-                .filter((s) => s.recipeId !== recipe.id)
-                .concat({
-                  ...updateSessionInput(recipe, current, form),
-                  includedInShopping,
-                });
-              k.checked = [];
+              const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
+              return {
+                selection: {
+                  put: [
+                    {
+                      ...updateSessionInput(
+                        currentRecipe,
+                        current,
+                        form,
+                        k.preferences.measures,
+                        k.ingredients,
+                      ),
+                      includedInShopping,
+                    },
+                  ],
+                  order: k.selection
+                    .filter((s) => s.recipeId !== recipe.id)
+                    .map((s) => s.recipeId)
+                    .concat(recipe.id),
+                },
+                checked: [],
+              };
             }).catch((e) => setSaveError(errorMessage(e)));
           }}
         />
@@ -233,8 +270,6 @@ export function SessionControls({
                 ...l,
                 amount: l.amount === null ? null : l.amount * result.factor,
               };
-              const converted =
-                l.kind === "amount" ? convertQuantity(quantity) : null;
               return (
                 <li className="session-ingredient" key={l.id}>
                   <div className="session-ingredient-heading">
@@ -243,16 +278,14 @@ export function SessionControls({
                         ?.name || "Ingrédient non choisi"}
                     </span>
                     <strong>
-                      {l.kind === "taste" ? "Au goût" : quantityText(quantity)}
+                      {l.kind === "taste"
+                        ? "Au goût"
+                        : quantityText(quantity, rounding)}
                     </strong>
                   </div>
-                  {converted && "error" in converted && (
-                    <p className="small warning">
-                      À vérifier : {calculationMessage(converted.error, l.unit)}
-                    </p>
-                  )}
                   {l.kind === "amount" && (
                     <QuantityDetails
+                      update={update}
                       kitchen={kitchen}
                       ingredientId={l.ingredientId}
                       quantity={quantity}

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createRecipeInformationCache } from "./domain/recipeInformation";
 import { useKitchen } from "./storage/useKitchen";
 import { type RecipeForm, newForm } from "./domain/model";
 import { Library } from "./ui/Library";
@@ -6,12 +7,28 @@ import { RecipeEditor } from "./ui/RecipeEditor";
 import { Pantry } from "./ui/Pantry";
 import { Plan } from "./ui/Plan";
 import { Settings } from "./ui/Settings";
+import { KitchenRecovery } from "./ui/KitchenRecovery";
 export default function App() {
-  const { kitchen, error, pending, update, flush } = useKitchen();
+  const {
+    kitchen,
+    error,
+    pending,
+    update,
+    flush,
+    recover,
+    reset,
+    scheduleDraft,
+    cancelDraft,
+    failDraft,
+    draftSaved,
+    draftState,
+    draftError,
+  } = useKitchen();
   const [view, setView] = useState("recipes"),
     [editor, setEditor] = useState<RecipeForm | null>(null),
     [notice, setNotice] = useState(""),
     [requestedRecipe, setRequestedRecipe] = useState<string | null>(null);
+  const [informationForRecipes] = useState(createRecipeInformationCache);
   async function edit(form: RecipeForm) {
     if (kitchen?.draft) {
       setEditor(kitchen.draft.form);
@@ -23,38 +40,25 @@ export default function App() {
       return;
     }
     try {
-      await update((k) => {
-        k.draft = { form, updatedAt: new Date().toISOString() };
-      });
+      await update(() => ({
+        draft: { form, updatedAt: new Date().toISOString() },
+      }));
       setEditor(form);
       setNotice("");
     } catch {
       /* Global error shown. */
     }
   }
+  if (!kitchen && error)
+    return <KitchenRecovery error={error} recover={recover} reset={reset} />;
   if (!kitchen)
     return (
       <main className="loading">
         <a className="wordmark">
           cookd<span>✳</span>
         </a>
-        <h1>
-          {error
-            ? "Impossible d’ouvrir votre cuisine."
-            : "Ouverture de votre cuisine…"}
-        </h1>
-        <p>{error || "Vos recettes restent sur cet appareil."}</p>
-        {error && (
-          <>
-            <p>
-              Rien n’a été effacé. Fermez les autres fenêtres de Cookd et
-              réessayez. Votre navigateur doit permettre le stockage local.
-            </p>
-            <button className="primary" onClick={() => location.reload()}>
-              Réessayer
-            </button>
-          </>
-        )}
+        <h1>Ouverture de votre cuisine…</h1>
+        <p>Vos recettes restent sur cet appareil.</p>
       </main>
     );
   return (
@@ -124,7 +128,12 @@ export default function App() {
             kitchen={kitchen}
             update={update}
             flush={flush}
-            pending={pending}
+            scheduleDraft={scheduleDraft}
+            cancelDraft={cancelDraft}
+            failDraft={failDraft}
+            draftSaved={draftSaved}
+            draftState={draftState}
+            draftError={draftError}
             onClose={(message) => {
               setEditor(null);
               setView("recipes");
@@ -135,6 +144,7 @@ export default function App() {
           <Library
             key={requestedRecipe || "library"}
             initialRecipe={requestedRecipe}
+            informationForRecipes={informationForRecipes}
             kitchen={kitchen}
             update={update}
             onAdd={() => {

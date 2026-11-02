@@ -1,12 +1,18 @@
 import {
   type Kitchen,
   type Ingredient,
-  type BaseUnit,
   type Unit,
+  type Quantity,
   type PantryItem,
   label,
 } from "./model";
-import { convertQuantity, preferredPurchase, clean } from "./units";
+import {
+  calculationQuantity,
+  preferredPurchase,
+  clean,
+  type Measures,
+  conversionTo,
+} from "./units";
 import { newSession, resolveSession, type SessionIssue } from "./sessions";
 export interface CalculationIssue {
   code:
@@ -17,11 +23,14 @@ export interface CalculationIssue {
   ingredientId?: string;
   recipeId?: string;
   unit?: Unit;
+  quantity?: Quantity;
+  quantities?: Quantity[];
 }
 export interface ShoppingRow {
   key: string;
   ingredient: Ingredient;
-  unit: BaseUnit;
+  unit: Unit;
+  sources: Quantity[];
   required: number;
   available: number;
   // Uncovered by known stock. Only a confirmed shortage when stockKnown is true.
@@ -38,7 +47,12 @@ export interface ShoppingRow {
   remaining?: number;
   purchaseLabel?: string;
 }
-function stockFor(p: PantryItem | undefined, unit: BaseUnit) {
+function stockFor(
+  p: PantryItem | undefined,
+  unit: Unit,
+  measures: Measures,
+  ingredient: Ingredient,
+) {
   if (!p)
     return {
       available: 0,
@@ -58,7 +72,7 @@ function stockFor(p: PantryItem | undefined, unit: BaseUnit) {
     incompatible = false;
   for (const q of p.quantities) {
     if (q.amount === 0) continue;
-    const c = convertQuantity(q, true);
+    const c = calculationQuantity(q, measures, true, ingredient);
     if ("error" in c || c.unit !== unit) {
       known = false;
       incompatible = true;
@@ -89,7 +103,7 @@ export function shopping(
   for (const s of selected.values()) {
     if (!s.includedInShopping) continue;
     const r = k.recipes.find((r) => r.id === s.recipeId),
-      scale = resolveSession(r, s);
+      scale = resolveSession(r, s, k.preferences.measures, k.ingredients);
     if ("error" in scale || !r) {
       issues.push({
         code: "error" in scale ? scale.error : "incomplete-recipe",
@@ -107,16 +121,34 @@ export function shopping(
         taste.add(i.id);
         continue;
       }
-      const c = convertQuantity({
-        ...l,
+      const quantity: Quantity = {
         amount: l.amount === null ? null : l.amount * scale.factor,
-      });
+        unit: l.unit,
+      };
+      const c = calculationQuantity(quantity, k.preferences.measures, false, i);
+      if (quantity.unit !== i.defaultUnit) {
+        const equivalent = conversionTo(
+          quantity,
+          i.defaultUnit,
+          i,
+          k.preferences.measures,
+        );
+        if ("error" in equivalent && equivalent.error === "missing-definition")
+          issues.push({
+            code: "missing-definition",
+            ingredientId: i.id,
+            recipeId: r.id,
+            unit: quantity.unit,
+            quantity,
+          });
+      }
       if ("error" in c) {
         issues.push({
           code: c.error,
           ingredientId: i.id,
           recipeId: r.id,
           unit: l.unit,
+          quantity,
         });
         continue;
       }
@@ -130,8 +162,10 @@ export function shopping(
         shortage: 0,
         stockKnown: false,
         stockState: "unknown",
+        sources: [],
       };
       row.required = clean(row.required + c.amount);
+      row.sources.push(quantity);
       rows.set(key, row);
     }
   }
@@ -148,11 +182,14 @@ export function shopping(
       issues.push({
         code: "incompatible-requirements",
         ingredientId: row.ingredient.id,
+        quantities: row.sources,
       });
     if (subtractPantry) {
       const stock = stockFor(
         k.pantry.find((p) => p.ingredientId === row.ingredient.id),
         row.unit,
+        k.preferences.measures,
+        row.ingredient,
       );
       row.available = stock.available;
       row.stockKnown = stock.known || stock.available >= row.required;
@@ -162,6 +199,7 @@ export function shopping(
           code: "incompatible-stock",
           ingredientId: row.ingredient.id,
           unit: row.unit,
+          quantities: row.sources,
         });
     } else {
       row.stockKnown = true;
@@ -181,10 +219,7 @@ export function shopping(
           row.available + clean(row.purchaseCount * purchase.converted.amount),
         ) - row.required,
       );
-      row.purchaseLabel =
-        purchase.unit === "package"
-          ? row.ingredient.purchasePackage!.label
-          : "unité entière";
+      row.purchaseLabel = "emballage habituel";
     }
   }
   return {

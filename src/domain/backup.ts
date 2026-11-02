@@ -1,134 +1,33 @@
 import { z } from "zod";
+import { DATA_VERSION } from "../version";
 import {
   emptyKitchen,
   id,
   copyRecipe,
-  recipeErrors,
   type Kitchen,
   type Ingredient,
   type Recipe,
-  type Step,
 } from "./model";
-import { sameIdentity, names, normalizeName, matches } from "./ingredients";
-import { kitchenSchema, packageSchema } from "./schema";
-export function unique(values: string[], what: string) {
-  if (new Set(values).size !== values.length)
-    throw new Error(`Doublons dans ce fichier : ${what}.`);
-}
-function validateSteps(steps: Step<unknown>[], selected: string | null) {
-  unique(
-    steps.map((s) => s.id),
-    "identifiants d’étapes",
-  );
-  unique(
-    steps.flatMap((s) =>
-      s.kind === "structured" ? s.parts.map((p) => p.id) : [],
-    ),
-    "identifiants de champs de préparation",
-  );
-  if (selected && !steps.some((s) => s.id === selected))
-    throw new Error("L’instruction choisie pour la carte est introuvable.");
-}
-export function validateKitchen(value: unknown): Kitchen {
-  const result = kitchenSchema.safeParse(value);
-  if (!result.success)
-    throw new Error(
-      "Les données de la cuisine sont invalides : une valeur est manquante, hors limites ou dans un format non accepté.",
-    );
-  const k = result.data;
-  unique(
-    k.ingredients.map((i) => i.id),
-    "identifiants d’ingrédients",
-  );
-  unique(
-    k.recipes.map((r) => r.id),
-    "identifiants de recettes",
-  );
-  unique(
-    k.selection.map((s) => s.recipeId),
-    "recettes choisies",
-  );
-  unique(
-    k.pantry.map((p) => p.ingredientId),
-    "lignes du garde-manger",
-  );
-  unique(k.checked, "articles cochés");
-  const ingredientIds = new Set(k.ingredients.map((i) => i.id));
-  for (const i of k.ingredients) {
-    if (!normalizeName(i.name) || names(i).some((n) => !n))
-      throw new Error(
-        "Les noms d’ingrédients et leurs autres noms ne peuvent pas être vides.",
-      );
-    unique(names(i), "autres noms d’ingrédients");
-  }
-  for (const r of k.recipes) {
-    unique(
-      r.ingredients.map((l) => l.id),
-      "identifiants de lignes de recette",
-    );
-    validateSteps(r.steps, r.cardInstructionStepId);
-    for (const l of r.ingredients) {
-      if (l.ingredientId && !ingredientIds.has(l.ingredientId))
-        throw new Error(
-          `Un ingrédient de « ${r.title || "un brouillon"} » est introuvable.`,
-        );
-      if (l.kind === "taste" && l.amount !== null)
-        throw new Error(
-          "Un ingrédient « Au goût » ne peut pas avoir de quantité numérique.",
-        );
-    }
-    if (
-      r.status === "ready" &&
-      Object.keys(recipeErrors(r, k.ingredients)).length
-    )
-      throw new Error(
-        `${r.title || "La recette"} est marquée complète, mais des renseignements manquent ou un ingrédient figure plusieurs fois.`,
-      );
-  }
-  if (k.draft) {
-    unique(
-      k.draft.form.ingredients.map((l) => l.id),
-      "identifiants de lignes d’ingrédients du brouillon",
-    );
-    validateSteps(k.draft.form.steps, k.draft.form.cardInstructionStepId);
-    for (const l of k.draft.form.ingredients)
-      if (l.ingredientId && !ingredientIds.has(l.ingredientId))
-        throw new Error("Un ingrédient du brouillon en cours est introuvable.");
-  }
-  for (const p of k.pantry)
-    if (!ingredientIds.has(p.ingredientId))
-      throw new Error("Un ingrédient du garde-manger est introuvable.");
-  for (const s of k.selection) {
-    if (!k.recipes.some((r) => r.id === s.recipeId && r.status === "ready"))
-      throw new Error("Une recette choisie est introuvable ou incomplète.");
-    if (
-      s.scaling.method === "ingredient" &&
-      !ingredientIds.has(s.scaling.ingredientId)
-    )
-      throw new Error(
-        "L’ingrédient choisi pour adapter les quantités est introuvable.",
-      );
-    if (
-      s.inputDraft?.ingredientId &&
-      !ingredientIds.has(s.inputDraft.ingredientId)
-    )
-      throw new Error("L’ingrédient de la session en cours est introuvable.");
-  }
-  return k;
-}
+import { sameIdentity, normalizeName, matches } from "./ingredients";
+import { validateKitchen } from "./validation";
+export { validateKitchen, unique } from "./validation";
 export interface Backup {
   format: "cookd-kitchen" | "cookd-recipe";
-  version: 3;
+  version: typeof DATA_VERSION;
   data: Kitchen;
 }
 export function fullBackup(k: Kitchen): Backup {
-  return { format: "cookd-kitchen", version: 3, data: validateKitchen(k) };
+  return {
+    format: "cookd-kitchen",
+    version: DATA_VERSION,
+    data: validateKitchen(k),
+  };
 }
 export function recipeBackup(k: Kitchen, r: Recipe): Backup {
   const needed = new Set(r.ingredients.map((l) => l.ingredientId));
   return {
     format: "cookd-recipe",
-    version: 3,
+    version: DATA_VERSION,
     data: validateKitchen({
       ...emptyKitchen(),
       ingredients: k.ingredients.filter((i) => needed.has(i.id)),
@@ -136,6 +35,17 @@ export function recipeBackup(k: Kitchen, r: Recipe): Backup {
       preferences: structuredClone(k.preferences),
     }),
   };
+}
+export function recipeFilename(title: string): string {
+  const normalized = normalizeName(title)
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .replace(/\s+/g, "-");
+  // Keep even four-byte Unicode characters within common filename limits.
+  const stem =
+    [...normalized].slice(0, 60).join("").replace(/-+$/, "") || "recette";
+  const reserved = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(stem);
+  return `${reserved ? "recette-" : ""}${stem}.json`;
 }
 export function parseBackup(raw: string): Backup {
   if (raw.length > 20_000_000)
@@ -149,16 +59,26 @@ export function parseBackup(raw: string): Backup {
   const envelope = z
     .object({
       format: z.enum(["cookd-kitchen", "cookd-recipe"]),
-      version: z.literal(3),
+      version: z.literal(DATA_VERSION),
       data: z.unknown(),
     })
     .strict()
     .safeParse(value);
   if (!envelope.success)
     throw new Error(
-      "Format ou version non compatible. Choisissez une sauvegarde Cookd de version 3. Vos données n’ont pas changé.",
+      `Format ou version non compatible. Choisissez une sauvegarde Cookd de version ${DATA_VERSION}. Vos données n’ont pas changé.`,
     );
-  const k = validateKitchen(envelope.data.data);
+  const data = envelope.data.data;
+  if (
+    !data ||
+    typeof data !== "object" ||
+    !("schemaVersion" in data) ||
+    data.schemaVersion !== envelope.data.version
+  )
+    throw new Error(
+      "Format ou version non compatible. La version du fichier ne correspond pas à celle des données.",
+    );
+  const k = validateKitchen(data);
   if (
     envelope.data.format === "cookd-recipe" &&
     (k.recipes.length !== 1 ||
@@ -170,18 +90,14 @@ export function parseBackup(raw: string): Backup {
     throw new Error(
       "Un fichier de recette individuelle doit contenir une seule recette et les définitions de ses ingrédients.",
     );
-  return { format: envelope.data.format, version: 3, data: k };
+  return { format: envelope.data.format, version: DATA_VERSION, data: k };
 }
 export function identicalDefinition(a: Ingredient, b: Ingredient) {
-  const normalizedPackage = (i: Ingredient) =>
-    i.purchasePackage ? packageSchema.parse(i.purchasePackage) : null;
   return (
     a.name === b.name &&
-    a.form === b.form &&
-    JSON.stringify(a.aliases) === JSON.stringify(b.aliases) &&
-    a.pieceWeightG === b.pieceWeightG &&
-    JSON.stringify(normalizedPackage(a)) ===
-      JSON.stringify(normalizedPackage(b))
+    a.defaultUnit === b.defaultUnit &&
+    a.packageAmount === b.packageAmount &&
+    JSON.stringify(a.conversionRates) === JSON.stringify(b.conversionRates)
   );
 }
 export function importChoices(
@@ -195,7 +111,7 @@ export function importChoices(
       );
       const conflict =
         current.ingredients.some((e) => e.id === i.id || sameIdentity(e, i)) ||
-        matches(i.name, current.ingredients, i.form).length > 0;
+        matches(i.name, current.ingredients).length > 0;
       return [i.id, exact?.id || (conflict ? "" : "new")];
     }),
   );
@@ -239,10 +155,6 @@ export function applyImport(
     } else {
       const target = current.ingredients.find((e) => e.id === choice);
       if (!target) throw new Error("Choisissez un ingrédient existant valide.");
-      if (target.form !== i.form)
-        throw new Error(
-          "Les formes crues, cuites et séchées doivent rester distinctes. Choisissez un nouvel ingrédient.",
-        );
       mapping.set(i.id, choice);
     }
   }

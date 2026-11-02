@@ -5,8 +5,9 @@ import {
   type ScalingForm,
   parseAmount,
   positive,
+  type Ingredient,
 } from "./model";
-import { convertQuantity, clean } from "./units";
+import { calculationQuantity, clean, type Measures } from "./units";
 export type SessionIssue =
   | "incomplete-session"
   | "incomplete-recipe"
@@ -38,7 +39,6 @@ export function scalingToForm(scaling: Scaling): ScalingForm {
         ingredientId: "",
         amount: "",
         unit: "g",
-        conversionSnapshot: null,
       }
     : {
         method: "ingredient",
@@ -47,7 +47,6 @@ export function scalingToForm(scaling: Scaling): ScalingForm {
         amount:
           scaling.target.amount === null ? "" : String(scaling.target.amount),
         unit: scaling.target.unit,
-        conversionSnapshot: structuredClone(scaling.target.conversionSnapshot),
       };
 }
 export function parseScaling(form: ScalingForm): Scaling | null {
@@ -63,7 +62,6 @@ export function parseScaling(form: ScalingForm): Scaling | null {
         target: {
           amount,
           unit: form.unit,
-          conversionSnapshot: structuredClone(form.conversionSnapshot),
         },
       }
     : null;
@@ -71,15 +69,22 @@ export function parseScaling(form: ScalingForm): Scaling | null {
 export function resolveSession(
   recipe: Recipe | undefined,
   session: CookingSession,
+  measures?: Measures,
+  ingredients: Ingredient[] = [],
 ): SessionResult {
   if (session.inputDraft) {
     const scaling = parseScaling(session.inputDraft);
     if (!scaling) return { error: "incomplete-session" };
-    const result = resolveSession(recipe, {
-      ...session,
-      scaling,
-      inputDraft: null,
-    });
+    const result = resolveSession(
+      recipe,
+      {
+        ...session,
+        scaling,
+        inputDraft: null,
+      },
+      measures,
+      ingredients,
+    );
     return result;
   }
   if (!recipe || recipe.status !== "ready" || !positive(recipe.portions))
@@ -96,8 +101,9 @@ export function resolveSession(
     if (!lines.length) return { error: "missing-anchor" };
     if (lines.length > 1) return { error: "duplicate-anchor" };
     if (lines[0].kind === "taste") return { error: "qualitative-anchor" };
-    const original = convertQuantity(lines[0]),
-      target = convertQuantity(scale.target);
+    const ingredient = ingredients.find((i) => i.id === scale.ingredientId);
+    const original = calculationQuantity(lines[0], measures, false, ingredient),
+      target = calculationQuantity(scale.target, measures, false, ingredient);
     if ("error" in original) return { error: original.error };
     if ("error" in target) return { error: target.error };
     if (original.unit !== target.unit) return { error: "incompatible-target" };
@@ -117,11 +123,14 @@ export function updateSessionInput(
   recipe: Recipe,
   current: CookingSession,
   form: ScalingForm,
+  measures?: Measures,
+  ingredients: Ingredient[] = [],
 ): CookingSession {
   const scaling = parseScaling(form);
   if (scaling) {
     const candidate = { ...current, scaling, inputDraft: null };
-    if (!("error" in resolveSession(recipe, candidate))) return candidate;
+    if (!("error" in resolveSession(recipe, candidate, measures, ingredients)))
+      return candidate;
   }
   return { ...current, inputDraft: structuredClone(form) };
 }

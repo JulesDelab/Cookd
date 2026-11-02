@@ -1,26 +1,27 @@
+import type { Update } from "../storage/changes";
 import { useState } from "react";
 import { errorMessage, issueText } from "../messages";
 import {
   type Kitchen,
   type Unit,
   type Availability,
-  type ConversionSnapshot,
   type PantryItem,
+  type RoundingPreferences,
   label,
   parseNumber,
-  displayNumber as num,
-  unitLabel,
   availabilityLabel,
 } from "../domain/model";
-import { captureConversion } from "../domain/units";
 import { leftovers } from "../domain/shopping";
 import { Ingredients } from "./Ingredients";
 import { UnitSelect, ErrorText } from "./common";
-import { QuantityDetails, quantityText } from "./QuantityDetails";
-function stockText(p: PantryItem): string {
+import { QuantityDetails } from "./QuantityDetails";
+import { decimalText, quantityText } from "../domain/display";
+function stockText(p: PantryItem, rounding: RoundingPreferences): string {
   return p.mode === "availability"
     ? availabilityLabel[p.availability]
-    : p.quantities.map(quantityText).join(" + ");
+    : p.quantities
+        .map((quantity) => quantityText(quantity, rounding))
+        .join(" + ");
 }
 export function Pantry({
   kitchen,
@@ -28,14 +29,13 @@ export function Pantry({
   onRecipe,
 }: {
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   onRecipe: (id: string) => void;
 }) {
   const [manage, setManage] = useState(false),
     [selected, setSelected] = useState(""),
     [amount, setAmount] = useState(""),
     [unit, setUnit] = useState<Unit>("g"),
-    [snapshot, setSnapshot] = useState<ConversionSnapshot | null>(null),
     [mode, setMode] = useState<"measured" | "availability">("measured"),
     [availability, setAvailability] = useState<Availability>("unknown"),
     [reviewed, setReviewed] = useState(false),
@@ -44,6 +44,7 @@ export function Pantry({
     [busy, setBusy] = useState(false),
     [focus, setFocus] = useState("");
   const existing = kitchen.pantry.find((p) => p.ingredientId === selected);
+  const rounding = kitchen.preferences.rounding;
   const replacing =
     !!existing &&
     (existing.mode !== mode ||
@@ -55,8 +56,11 @@ export function Pantry({
     setMode(p?.mode || "measured");
     setAvailability(p?.mode === "availability" ? p.availability : "unknown");
     setAmount(q?.amount == null ? "" : String(q.amount));
-    setUnit(q?.unit || "g");
-    setSnapshot(q?.conversionSnapshot || null);
+    setUnit(
+      q?.unit ||
+        kitchen.ingredients.find((i) => i.id === ingredientId)?.defaultUnit ||
+        "g",
+    );
     setReviewed(false);
     setError("");
     setMessage("");
@@ -90,12 +94,18 @@ export function Pantry({
             : {
                 ingredientId: selected,
                 mode,
-                quantities: [{ amount: n, unit, conversionSnapshot: snapshot }],
+                quantities: [{ amount: n, unit }],
               };
-        k.pantry = k.pantry
-          .filter((p) => p.ingredientId !== selected)
-          .concat(next);
-        k.checked = [];
+        return {
+          pantry: {
+            put: [next],
+            order: k.pantry
+              .filter((p) => p.ingredientId !== selected)
+              .map((p) => p.ingredientId)
+              .concat(selected),
+          },
+          checked: [],
+        };
       });
       setError("");
       setMessage("Provisions enregistrées sur cet appareil.");
@@ -185,27 +195,17 @@ export function Pantry({
                     <UnitSelect
                       label="Unité des provisions"
                       value={unit}
-                      onChange={(next) => {
-                        setUnit(next);
-                        setSnapshot(
-                          captureConversion(
-                            next,
-                            kitchen.ingredients.find((i) => i.id === selected),
-                            kitchen.preferences.measures,
-                          ),
-                        );
-                      }}
+                      onChange={setUnit}
                     />
                   </div>
                   <QuantityDetails
+                    update={update}
                     kitchen={kitchen}
                     ingredientId={selected}
                     quantity={{
                       amount: parseNumber(amount),
                       unit,
-                      conversionSnapshot: snapshot,
                     }}
-                    onApply={setSnapshot}
                   />
                 </>
               ) : (
@@ -231,7 +231,7 @@ export function Pantry({
               )}
               {existing && (
                 <p className="small">
-                  Actuellement enregistré : {stockText(existing)}.
+                  Actuellement enregistré : {stockText(existing, rounding)}.
                 </p>
               )}
               {replacing && (
@@ -279,10 +279,11 @@ export function Pantry({
               <div className="stock-row" key={p.ingredientId}>
                 <div>
                   <h3>{label(i)}</h3>
-                  <p>{stockText(p)}</p>
+                  <p>{stockText(p, rounding)}</p>
                   {p.mode === "measured" &&
                     p.quantities.map((q, n) => (
                       <QuantityDetails
+                        update={update}
                         key={n}
                         kitchen={kitchen}
                         ingredientId={i.id}
@@ -308,10 +309,7 @@ export function Pantry({
                     aria-label={`Retirer le suivi de ${label(i)}`}
                     onClick={() =>
                       void update((k) => {
-                        k.pantry = k.pantry.filter(
-                          (v) => v.ingredientId !== i.id,
-                        );
-                        k.checked = [];
+                        return { pantry: { remove: [i.id] }, checked: [] };
                       })
                         .then(() => {
                           if (selected === i.id) choose("");
@@ -374,7 +372,7 @@ export function Pantry({
                 <span className="eyebrow">MÊME INGRÉDIENT</span>
                 <h2>{s.recipe.title}</h2>
                 <p>
-                  Pour {num(s.recipe.portions!)} portions.{" "}
+                  Pour {decimalText(s.recipe.portions!)} portions.{" "}
                   {s.usable
                     ? "Utilise une quantité connue de cet ingrédient."
                     : "La quantité disponible est à vérifier."}
@@ -386,9 +384,22 @@ export function Pantry({
                       {s.available.map((r) => (
                         <li key={r.key}>
                           {label(r.ingredient)} :{" "}
-                          {num(Math.min(r.required, r.available))}{" "}
-                          {unitLabel(r.unit)} sur {num(r.required)}{" "}
-                          {unitLabel(r.unit)}.
+                          {quantityText(
+                            {
+                              amount: Math.min(r.required, r.available),
+                              unit: r.unit,
+                            },
+                            rounding,
+                          )}{" "}
+                          sur{" "}
+                          {quantityText(
+                            {
+                              amount: r.required,
+                              unit: r.unit,
+                            },
+                            rounding,
+                          )}
+                          .
                         </li>
                       ))}
                     </ul>
@@ -402,8 +413,14 @@ export function Pantry({
                     <ul>
                       {s.additional.map((r) => (
                         <li key={r.key}>
-                          {label(r.ingredient)} : {num(r.shortage)}{" "}
-                          {unitLabel(r.unit)}{" "}
+                          {label(r.ingredient)} :{" "}
+                          {quantityText(
+                            {
+                              amount: r.shortage,
+                              unit: r.unit,
+                            },
+                            rounding,
+                          )}{" "}
                           {r.stockKnown
                             ? "manquants"
                             : "non couverts par un stock connu — à vérifier"}

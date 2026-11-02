@@ -70,14 +70,12 @@ export function UnitSelect({
             {
               {
                 g: "g — grammes",
-                kg: "kg — kilogrammes",
                 ml: "ml — millilitres",
-                l: "l — litres",
                 piece: "unité",
                 package: "emballage",
-                cup: "Tasse (à définir)",
-                tbsp: "C. à soupe (à définir)",
-                tsp: "C. à thé (à définir)",
+                cup: "Tasse",
+                tbsp: "C. à soupe",
+                tsp: "C. à thé",
               }[u]
             }
           </option>

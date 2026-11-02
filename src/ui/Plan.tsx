@@ -1,54 +1,34 @@
+import type { Update } from "../storage/changes";
 import {
   type Kitchen,
+  type Unit,
   label,
   displayNumber as num,
   unitLabel,
   availabilityLabel,
 } from "../domain/model";
 import { shopping } from "../domain/shopping";
-import { newSession, resolveSession } from "../domain/sessions";
+import { newSession } from "../domain/sessions";
 import { issueText } from "../messages";
 import { download } from "./common";
 import { SessionControls } from "./SessionControls";
+import { quantityText } from "../domain/display";
+import { shoppingText } from "../domain/shoppingText";
 export function Plan({
   kitchen,
   update,
   onRecipes,
 }: {
   kitchen: Kitchen;
-  update: (fn: (k: Kitchen) => void) => Promise<void>;
+  update: Update;
   onRecipes: () => void;
 }) {
   const ready = kitchen.recipes.filter((r) => r.status === "ready"),
     list = shopping(kitchen),
     included = kitchen.selection.filter((s) => s.includedInShopping);
-  const textList = () =>
-    [
-      "COOKD — LISTE D’ÉPICERIE",
-      list.issues.length
-        ? "LISTE PARTIELLE — consultez les éléments à vérifier."
-        : "Besoins pour les recettes choisies.",
-      "Cocher un article ne modifie pas le garde-manger.",
-      kitchen.preferences.subtractPantry
-        ? "Les provisions mesurées ont été soustraites une seule fois."
-        : "Les provisions ne sont pas soustraites.",
-      "",
-      ...included.map((s) => {
-        const r = kitchen.recipes.find((r) => r.id === s.recipeId),
-          result = resolveSession(r, s);
-        return `${r?.title} — ${(s.inputDraft?.method || s.scaling.method) === "ingredient" ? "par ingrédient" : "par portions"} — ${"error" in result ? "session à compléter" : `${num(result.portions)} portions`}`;
-      }),
-      "",
-      ...list.rows.map(
-        (r) =>
-          `${kitchen.checked.includes(r.key) ? "[x]" : "[ ]"} ${label(r.ingredient)} : ${Number.isFinite(r.shortage) ? num(r.shortage) : "quantité inconnue"} ${unitLabel(r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts par un stock connu — stock à vérifier"} (besoin : ${num(r.required)}, provisions comptées : ${num(r.available)})${r.purchaseCount !== undefined ? ` · ${num(r.purchaseCount)} × ${r.purchaseLabel}; reste prévu : ${num(r.remaining!)} ${unitLabel(r.unit)}${r.stockKnown ? "" : "; suggestion si aucun autre stock utilisable"}` : ""}`,
-      ),
-      ...list.taste.map((i) => {
-        const p = kitchen.pantry.find((p) => p.ingredientId === i.id);
-        return `Au goût : ${label(i)} — ${p?.mode === "availability" ? availabilityLabel[p.availability] : "à vérifier"}`;
-      }),
-      ...list.issues.map((i) => `À vérifier : ${issueText(kitchen, i)}`),
-    ].join("\n");
+  const rounding = kitchen.preferences.rounding;
+  const amount = (value: number, unit: Unit) =>
+    quantityText({ amount: value, unit }, rounding);
   return (
     <>
       <div className="page-heading">
@@ -88,10 +68,16 @@ export function Plan({
                           const current =
                             k.selection.find((s) => s.recipeId === r.id) ||
                             newSession(r);
-                          k.selection = k.selection
-                            .filter((s) => s.recipeId !== r.id)
-                            .concat({ ...current, includedInShopping });
-                          k.checked = [];
+                          return {
+                            selection: {
+                              put: [{ ...current, includedInShopping }],
+                              order: k.selection
+                                .filter((s) => s.recipeId !== r.id)
+                                .map((s) => s.recipeId)
+                                .concat(r.id),
+                            },
+                            checked: [],
+                          };
                         }).catch(() => {});
                       }}
                     />
@@ -124,8 +110,13 @@ export function Plan({
                 onChange={(e) => {
                   const subtract = e.target.checked;
                   void update((k) => {
-                    k.preferences.subtractPantry = subtract;
-                    k.checked = [];
+                    return {
+                      preferences: {
+                        ...k.preferences,
+                        subtractPantry: subtract,
+                      },
+                      checked: [],
+                    };
                   }).catch(() => {});
                 }}
               />
@@ -163,19 +154,20 @@ export function Plan({
                         onChange={(e) => {
                           const checked = e.target.checked;
                           void update((k) => {
-                            k.checked = k.checked.filter(
-                              (key) => key !== r.key,
-                            );
-                            if (checked) k.checked.push(r.key);
+                            return {
+                              checked: k.checked
+                                .filter((key) => key !== r.key)
+                                .concat(checked ? [r.key] : []),
+                            };
                           }).catch(() => {});
                         }}
                       />
                       <span>
                         <strong>{label(r.ingredient)}</strong>
                         <small>
-                          Besoin : {num(r.required)} {unitLabel(r.unit)} ·{" "}
+                          Besoin : {amount(r.required, r.unit)} ·{" "}
                           {kitchen.preferences.subtractPantry
-                            ? `provisions mesurées comptées : ${num(r.available)} ${unitLabel(r.unit)}`
+                            ? `provisions mesurées comptées : ${amount(r.available, r.unit)}`
                             : "provisions non soustraites"}
                         </small>
                       </span>
@@ -185,8 +177,22 @@ export function Plan({
                         ? "À vérifier"
                         : r.shortage === 0
                           ? "Quantité couverte"
-                          : `${num(r.shortage)} ${unitLabel(r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts"}`}
+                          : `${amount(r.shortage, r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts"}`}
                     </strong>
+                    {(r.sources.some((q) => q.unit !== r.unit) ||
+                      list.issues.some(
+                        (i) => i.ingredientId === r.ingredient.id,
+                      )) && (
+                      <p className="purchase-note">
+                        Quantités des recettes :{" "}
+                        {r.sources
+                          .map((q) => quantityText(q, rounding))
+                          .join(" + ")}
+                        .
+                        {r.sources.some((q) => q.unit !== r.unit) &&
+                          ` Équivalent : ${amount(r.required, r.unit)}.`}
+                      </p>
+                    )}
                     {!r.stockKnown && (
                       <p className="purchase-note">
                         {r.stockState === "available" || r.stockState === "low"
@@ -199,8 +205,8 @@ export function Plan({
                     {r.purchaseCount !== undefined && r.shortage > 0 && (
                       <p className="purchase-note">
                         Suggestion : {num(r.purchaseCount)} × {r.purchaseLabel}{" "}
-                        · reste prévu après les repas : {num(r.remaining!)}{" "}
-                        {unitLabel(r.unit)}.
+                        · reste prévu après les repas :{" "}
+                        {amount(r.remaining!, r.unit)}.
                         {!r.stockKnown &&
                           " Si aucun autre stock utilisable n’est disponible."}
                       </p>
@@ -237,7 +243,7 @@ export function Plan({
                   onClick={() =>
                     download(
                       "cookd-shopping-list.txt",
-                      textList(),
+                      shoppingText(kitchen),
                       "text/plain",
                     )
                   }
