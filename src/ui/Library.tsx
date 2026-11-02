@@ -8,7 +8,7 @@ import {
   recipeToForm,
 } from "../domain/model";
 import { normalizeName, names } from "../domain/ingredients";
-import { recipeBackup } from "../domain/backup";
+import { recipeBackup, recipeFilename } from "../domain/backup";
 import { Modal, download } from "./common";
 import { SessionControls } from "./SessionControls";
 import { InstructionView, CardInstruction } from "./Instructions";
@@ -195,7 +195,7 @@ export function Library({
             className="secondary"
             onClick={() =>
               download(
-                "cookd-recipe.json",
+                recipeFilename(detail.title),
                 JSON.stringify(recipeBackup(kitchen, detail), null, 2),
               )
             }

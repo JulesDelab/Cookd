@@ -20,6 +20,7 @@ import {
   parseBackup,
   fullBackup,
   recipeBackup,
+  recipeFilename,
   applyImport,
   importChoices,
 } from "../src/domain/backup";
@@ -410,4 +411,29 @@ test("all ingredient and preference fields are required instead of inferred or d
       assert.throws(() => validateKitchen(raw), /invalides/);
     }
   }
+});
+
+test("recipe export filenames use the title and remain safe across filesystems", () => {
+  assert.equal(recipeFilename("Crêpes"), "crepes.json");
+  assert.equal(recipeFilename("Quiche sans pâte"), "quiche-sans-pate.json");
+  assert.equal(
+    recipeFilename("Pâtes courgette thon"),
+    "pates-courgette-thon.json",
+  );
+  assert.equal(recipeFilename("Œufs à la crème"), "oeufs-a-la-creme.json");
+  assert.equal(
+    recipeFilename(' ../Ma recette: "test" / été\\hiver?* '),
+    "ma-recette-test-ete-hiver.json",
+  );
+  assert.equal(recipeFilename(""), "recette.json");
+  assert.equal(recipeFilename("... / *"), "recette.json");
+  assert.equal(recipeFilename("CON"), "recette-con.json");
+  assert.equal(recipeFilename("aux."), "recette-aux.json");
+  assert.equal(recipeFilename("LPT¹"), "recette-lpt1.json");
+  assert.equal(recipeFilename("寿司"), "寿司.json");
+  const long = recipeFilename("𐐨".repeat(250));
+  assert.ok(new TextEncoder().encode(long).length <= 255);
+  assert.equal([...long.slice(0, -5)].length, 60);
+  assert.ok([...long.slice(0, -5)].every((character) => character === "𐐨"));
+  assert.doesNotMatch(long, /[<>:"/\\|?*\u0000-\u001f]/);
 });

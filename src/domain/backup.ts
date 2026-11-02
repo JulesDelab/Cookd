@@ -139,6 +139,17 @@ export function recipeBackup(k: Kitchen, r: Recipe): Backup {
     }),
   };
 }
+export function recipeFilename(title: string): string {
+  const normalized = normalizeName(title)
+    .replace(/œ/g, "oe")
+    .replace(/æ/g, "ae")
+    .replace(/\s+/g, "-");
+  // Keep even four-byte Unicode characters within common filename limits.
+  const stem =
+    [...normalized].slice(0, 60).join("").replace(/-+$/, "") || "recette";
+  const reserved = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(stem);
+  return `${reserved ? "recette-" : ""}${stem}.json`;
+}
 export function parseBackup(raw: string): Backup {
   if (raw.length > 20_000_000)
     throw new Error("Choisissez une sauvegarde de moins de 20 Mo.");

@@ -28,6 +28,8 @@ Opening or reloading the website needs access to its hosted files. There is no g
 
 Import is staged for review. Nothing is committed until the user applies it.
 
+Individual recipe exports use a filesystem-safe version of the title, such as `crepes-facile.json`. Empty titles use `recette.json`; reserved device names, unsafe characters and excessive length are handled without changing the recipe's title.
+
 - **Merge:** keeps current pantry, sessions, preferences and active editor; adds recipes and ingredients. Same-ID recipes can be kept or copied with new recipe/row/step/field IDs and remapped card references. Ingredient conflicts require an explicit reuse/new choice. Reusing an ingredient keeps its local conversions and package amount; choosing a new ingredient retains the imported rates. Imported quantities retain their source units. Merge uses local household volumes. A mapping that would create duplicate ingredient rows is rejected for review.
 - **Replace:** available only for full-kitchen backups. Typing REMPLACER is required. It replaces the current kitchen in a single transaction. Export the current kitchen first if you want to retain it.
 - **Current format only:** the website accepts only v4 kitchen and recipe files. Old versions, missing required fields, kg/l quantities and obsolete metadata are rejected. There is no migration or compatibility reader. Invalid or stale previews change nothing.
