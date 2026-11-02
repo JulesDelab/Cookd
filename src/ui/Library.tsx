@@ -12,7 +12,7 @@ import { recipeBackup } from "../domain/backup";
 import { Modal, download } from "./common";
 import { SessionControls } from "./SessionControls";
 import { InstructionView, CardInstruction } from "./Instructions";
-import { decimalText, quantityText, roundingFor } from "../domain/display";
+import { decimalText, quantityText } from "../domain/display";
 export function Library({
   kitchen,
   onEdit,
@@ -34,7 +34,7 @@ export function Library({
     [deleting, setDeleting] = useState<Recipe | null>(null);
   const detail = kitchen.recipes.find((r) => r.id === selected),
     q = normalizeName(query),
-    rounding = roundingFor(kitchen.preferences);
+    rounding = kitchen.preferences.rounding;
   const recipes = kitchen.recipes
     .filter(
       (r) =>

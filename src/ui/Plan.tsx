@@ -1,6 +1,6 @@
 import {
   type Kitchen,
-  type BaseUnit,
+  type Unit,
   label,
   displayNumber as num,
   unitLabel,
@@ -11,7 +11,7 @@ import { newSession } from "../domain/sessions";
 import { issueText } from "../messages";
 import { download } from "./common";
 import { SessionControls } from "./SessionControls";
-import { quantityText, roundingFor } from "../domain/display";
+import { quantityText } from "../domain/display";
 import { shoppingText } from "../domain/shoppingText";
 export function Plan({
   kitchen,
@@ -25,9 +25,9 @@ export function Plan({
   const ready = kitchen.recipes.filter((r) => r.status === "ready"),
     list = shopping(kitchen),
     included = kitchen.selection.filter((s) => s.includedInShopping);
-  const rounding = roundingFor(kitchen.preferences);
-  const amount = (value: number, unit: BaseUnit) =>
-    quantityText({ amount: value, unit, conversionSnapshot: null }, rounding);
+  const rounding = kitchen.preferences.rounding;
+  const amount = (value: number, unit: Unit) =>
+    quantityText({ amount: value, unit }, rounding);
   return (
     <>
       <div className="page-heading">
@@ -166,6 +166,20 @@ export function Plan({
                           ? "Quantité couverte"
                           : `${amount(r.shortage, r.unit)} ${r.stockKnown ? "à prévoir" : "non couverts"}`}
                     </strong>
+                    {(r.sources.some((q) => q.unit !== r.unit) ||
+                      list.issues.some(
+                        (i) => i.ingredientId === r.ingredient.id,
+                      )) && (
+                      <p className="purchase-note">
+                        Quantités des recettes :{" "}
+                        {r.sources
+                          .map((q) => quantityText(q, rounding))
+                          .join(" + ")}
+                        .
+                        {r.sources.some((q) => q.unit !== r.unit) &&
+                          ` Équivalent : ${amount(r.required, r.unit)}.`}
+                      </p>
+                    )}
                     {!r.stockKnown && (
                       <p className="purchase-note">
                         {r.stockState === "available" || r.stockState === "low"

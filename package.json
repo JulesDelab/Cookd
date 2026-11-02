@@ -1,13 +1,13 @@
 {
   "name": "cookd",
-  "version": "1.0.0",
+  "version": "4.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src tests *.json *.jsonc *.ts index.html README.md docs/*.md",
-    "test": "tsx --test tests/domain.test.ts tests/storage.test.ts tests/evolution.test.ts tests/display.test.ts",
+    "test": "tsx --test tests/domain.test.ts tests/storage.test.ts tests/evolution.test.ts tests/display.test.ts tests/measures.test.ts tests/recovery.test.ts tests/ingredientHandling.test.ts",
     "build": "npm test && npm run typecheck && vite build",
     "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
   },

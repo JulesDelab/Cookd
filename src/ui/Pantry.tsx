@@ -4,7 +4,6 @@ import {
   type Kitchen,
   type Unit,
   type Availability,
-  type ConversionSnapshot,
   type PantryItem,
   type RoundingPreferences,
   label,
@@ -12,12 +11,11 @@ import {
   unitLabel,
   availabilityLabel,
 } from "../domain/model";
-import { captureConversion } from "../domain/units";
 import { leftovers } from "../domain/shopping";
 import { Ingredients } from "./Ingredients";
 import { UnitSelect, ErrorText } from "./common";
 import { QuantityDetails } from "./QuantityDetails";
-import { decimalText, quantityText, roundingFor } from "../domain/display";
+import { decimalText, quantityText } from "../domain/display";
 function stockText(p: PantryItem, rounding: RoundingPreferences): string {
   return p.mode === "availability"
     ? availabilityLabel[p.availability]
@@ -38,7 +36,6 @@ export function Pantry({
     [selected, setSelected] = useState(""),
     [amount, setAmount] = useState(""),
     [unit, setUnit] = useState<Unit>("g"),
-    [snapshot, setSnapshot] = useState<ConversionSnapshot | null>(null),
     [mode, setMode] = useState<"measured" | "availability">("measured"),
     [availability, setAvailability] = useState<Availability>("unknown"),
     [reviewed, setReviewed] = useState(false),
@@ -47,7 +44,7 @@ export function Pantry({
     [busy, setBusy] = useState(false),
     [focus, setFocus] = useState("");
   const existing = kitchen.pantry.find((p) => p.ingredientId === selected);
-  const rounding = roundingFor(kitchen.preferences);
+  const rounding = kitchen.preferences.rounding;
   const replacing =
     !!existing &&
     (existing.mode !== mode ||
@@ -59,8 +56,11 @@ export function Pantry({
     setMode(p?.mode || "measured");
     setAvailability(p?.mode === "availability" ? p.availability : "unknown");
     setAmount(q?.amount == null ? "" : String(q.amount));
-    setUnit(q?.unit || "g");
-    setSnapshot(q?.conversionSnapshot || null);
+    setUnit(
+      q?.unit ||
+        kitchen.ingredients.find((i) => i.id === ingredientId)?.defaultUnit ||
+        "g",
+    );
     setReviewed(false);
     setError("");
     setMessage("");
@@ -94,7 +94,7 @@ export function Pantry({
             : {
                 ingredientId: selected,
                 mode,
-                quantities: [{ amount: n, unit, conversionSnapshot: snapshot }],
+                quantities: [{ amount: n, unit }],
               };
         k.pantry = k.pantry
           .filter((p) => p.ingredientId !== selected)
@@ -189,27 +189,17 @@ export function Pantry({
                     <UnitSelect
                       label="Unité des provisions"
                       value={unit}
-                      onChange={(next) => {
-                        setUnit(next);
-                        setSnapshot(
-                          captureConversion(
-                            next,
-                            kitchen.ingredients.find((i) => i.id === selected),
-                            kitchen.preferences.measures,
-                          ),
-                        );
-                      }}
+                      onChange={setUnit}
                     />
                   </div>
                   <QuantityDetails
+                    update={update}
                     kitchen={kitchen}
                     ingredientId={selected}
                     quantity={{
                       amount: parseNumber(amount),
                       unit,
-                      conversionSnapshot: snapshot,
                     }}
-                    onApply={setSnapshot}
                   />
                 </>
               ) : (
@@ -287,6 +277,7 @@ export function Pantry({
                   {p.mode === "measured" &&
                     p.quantities.map((q, n) => (
                       <QuantityDetails
+                        update={update}
                         key={n}
                         kitchen={kitchen}
                         ingredientId={i.id}
@@ -394,7 +385,6 @@ export function Pantry({
                             {
                               amount: Math.min(r.required, r.available),
                               unit: r.unit,
-                              conversionSnapshot: null,
                             },
                             rounding,
                           )}{" "}
@@ -403,7 +393,6 @@ export function Pantry({
                             {
                               amount: r.required,
                               unit: r.unit,
-                              conversionSnapshot: null,
                             },
                             rounding,
                           )}
@@ -426,7 +415,6 @@ export function Pantry({
                             {
                               amount: r.shortage,
                               unit: r.unit,
-                              conversionSnapshot: null,
                             },
                             rounding,
                           )}{" "}

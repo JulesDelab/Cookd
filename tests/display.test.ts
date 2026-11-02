@@ -11,7 +11,6 @@ import {
   decimalText,
   quantityNumber,
   quantityText,
-  roundingFor,
   temperatureText,
 } from "../src/domain/display";
 import {
@@ -39,8 +38,6 @@ test("kitchens default to independent nearest-five increments and Celsius", () =
   const kitchen = emptyKitchen();
   assert.deepEqual(kitchen.preferences.rounding, defaults);
   assert.equal(kitchen.preferences.temperatureDisplay, "C");
-  delete kitchen.preferences.rounding;
-  assert.deepEqual(roundingFor(kitchen.preferences), defaults);
 });
 
 test("metric display rounds nearest increments and halfway ties upward", () => {
@@ -64,17 +61,6 @@ test("metric display rounds nearest increments and halfway ties upward", () => {
   );
 });
 
-test("kg and litres use equivalent gram and millilitre increments", () => {
-  for (const unit of ["kg", "l"] as const) {
-    assert.equal(quantityNumber(0.123, unit, defaults), "0,125");
-    assert.equal(
-      quantityNumber(0.123, unit, { ...defaults, quantityIncrement: 50 }),
-      "0,1",
-    );
-    assert.equal(quantityNumber(0.000001, unit, defaults), "0,000001");
-  }
-});
-
 test("counts, portions, factors and household measures share one-decimal formatting", () => {
   for (const [value, expected] of [
     [1.27, "1,3"],
@@ -91,10 +77,7 @@ test("counts, portions, factors and household measures share one-decimal formatt
       assert.equal(quantityNumber(value, unit, defaults), expected);
   }
   assert.equal(
-    quantityText(
-      { amount: 1.02, unit: "piece", conversionSnapshot: null },
-      defaults,
-    ),
+    quantityText({ amount: 1.02, unit: "piece" }, defaults),
     "1 unité",
   );
 });
@@ -105,10 +88,7 @@ test("metric zero and tiny positive amounts stay distinct from missing quantitie
   assert.equal(quantityNumber(0.003, "ml", defaults), "0,003");
   assert.notEqual(quantityNumber(1e-15, "g", defaults), "0");
   assert.equal(
-    quantityText(
-      { amount: null, unit: "g", conversionSnapshot: null },
-      defaults,
-    ),
+    quantityText({ amount: null, unit: "g" }, defaults),
     "Quantité non précisée",
   );
 });
@@ -175,27 +155,28 @@ test("new temperature fields use the kitchen unit while previews retain source p
   assert.equal(stepText(free, "F", defaults), free.text);
 });
 
-test("legacy v3 data loads with nearest-five defaults and normalizes entered to Celsius", () => {
-  const legacy = structuredClone(fixture()) as any;
-  delete legacy.preferences.rounding;
-  legacy.preferences.temperatureDisplay = "entered";
-  const loaded = validateKitchen(legacy);
-  assert.equal(loaded.preferences.temperatureDisplay, "C");
-  assert.deepEqual(roundingFor(loaded.preferences), defaults);
-  assert.deepEqual(loaded.recipes, legacy.recipes);
-  assert.equal(legacy.preferences.temperatureDisplay, "entered");
-  for (const unit of ["C", "F"]) {
-    legacy.preferences.temperatureDisplay = unit;
-    assert.equal(validateKitchen(legacy).preferences.temperatureDisplay, unit);
-  }
+test("legacy temperature settings and missing rounding are rejected", () => {
+  const raw = structuredClone(fixture()) as any;
+  raw.preferences.temperatureDisplay = "entered";
+  assert.throws(() => validateKitchen(raw), /invalides/);
+  raw.preferences.temperatureDisplay = "C";
+  delete raw.preferences.rounding;
+  assert.throws(() => validateKitchen(raw), /invalides/);
 });
 
-test("supplied rounding preferences are complete, non-null and strictly validated", () => {
-  for (const invalid of [
+test("rounding fields are required and supplied choices remain validated", () => {
+  for (const unset of [
+    undefined,
     null,
     {},
     { quantityIncrement: 5 },
-    { quantityIncrement: null, temperatureIncrement: 5 },
+    { quantityIncrement: null, temperatureIncrement: null },
+  ]) {
+    const kitchen = fixture() as any;
+    kitchen.preferences.rounding = unset;
+    assert.throws(() => validateKitchen(kitchen), /invalides/);
+  }
+  for (const invalid of [
     { quantityIncrement: 0, temperatureIncrement: 5 },
     { quantityIncrement: 5, temperatureIncrement: 50 },
     { quantityIncrement: "5", temperatureIncrement: 5 },
@@ -257,18 +238,6 @@ test("backups round-trip display preferences; merges retain local settings and r
     ).preferences,
     current.preferences,
   );
-  const legacy = structuredClone(backup) as any;
-  delete legacy.data.preferences.rounding;
-  legacy.data.preferences.temperatureDisplay = "entered";
-  const restored = applyImport(
-    current,
-    parseBackup(JSON.stringify(legacy)),
-    "replace",
-    {},
-    "keep",
-  );
-  assert.equal(restored.preferences.temperatureDisplay, "C");
-  assert.deepEqual(roundingFor(restored.preferences), defaults);
 });
 
 test("rounded grocery exports do not change scaling, coverage, shortage or purchase calculations", () => {
@@ -286,7 +255,7 @@ test("rounded grocery exports do not change scaling, coverage, shortage or purch
     text,
     /45 g à prévoir \(besoin : 125 g, provisions comptées : 80 g\)/,
   );
-  assert.match(text, /1 × Emballage; reste prévu : 155 g/);
+  assert.match(text, /1 × emballage habituel; reste prévu : 155 g/);
   assert.doesNotMatch(text, /≈|Valeur arrondie|Valeur exacte/);
   assert.deepEqual(kitchen, source);
   kitchen.preferences.rounding = {

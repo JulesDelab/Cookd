@@ -1,43 +1,31 @@
+import { DATA_VERSION } from "../version";
+
 export const units = [
   "g",
-  "kg",
   "ml",
-  "l",
   "piece",
-  "package",
   "cup",
   "tbsp",
   "tsp",
+  "package",
 ] as const;
 export type Unit = (typeof units)[number];
 export type BaseUnit = "g" | "ml" | "piece";
-export type Form = "as named" | "raw" | "cooked" | "dried";
-export interface PackageDefinition {
-  id: string;
-  label: string;
-  netContent: { amount: number; unit: "g" | "ml" } | null;
-  usableContent: { amount: number; unit: BaseUnit } | null;
-  basis: "usable" | "drained" | "net" | "unspecified";
+export interface IngredientRate {
+  from: Unit;
+  to: Unit;
+  factor: number;
 }
 export interface Ingredient {
   id: string;
   name: string;
-  aliases: string[];
-  form: Form;
-  pieceWeightG: number | null;
-  purchasePackage: PackageDefinition | null;
-}
-export interface ConversionSnapshot {
-  sourceUnit: "piece" | "package" | "cup" | "tbsp" | "tsp";
-  factor: number;
-  baseUnit: BaseUnit;
-  package: PackageDefinition | null;
-  pieceWeightG: number | null;
+  defaultUnit: BaseUnit;
+  packageAmount: number | null;
+  conversionRates: IngredientRate[];
 }
 export interface Quantity {
   amount: number | null;
   unit: Unit;
-  conversionSnapshot: ConversionSnapshot | null;
 }
 export interface Line extends Quantity {
   id: string;
@@ -105,7 +93,6 @@ export interface ScalingForm {
   ingredientId: string;
   amount: string;
   unit: Unit;
-  conversionSnapshot: ConversionSnapshot | null;
 }
 export interface CookingSession {
   recipeId: string;
@@ -114,7 +101,7 @@ export interface CookingSession {
   inputDraft: ScalingForm | null;
 }
 export interface Kitchen {
-  schemaVersion: 3;
+  schemaVersion: typeof DATA_VERSION;
   revision: number;
   ingredients: Ingredient[];
   recipes: Recipe[];
@@ -124,14 +111,20 @@ export interface Kitchen {
   checked: string[];
   preferences: {
     subtractPantry: boolean;
-    measures: { cup: number | null; tbsp: number | null; tsp: number | null };
+    measures: { cup: number; tbsp: number; tsp: number };
     temperatureDisplay: TemperatureDisplay;
-    rounding?: RoundingPreferences;
+    rounding: RoundingPreferences;
   };
 }
 export const id = () => crypto.randomUUID();
+export const defaultPreferences = (): Kitchen["preferences"] => ({
+  subtractPantry: true,
+  measures: { cup: 250, tbsp: 15, tsp: 5 },
+  temperatureDisplay: "C",
+  rounding: { quantityIncrement: 5, temperatureIncrement: 5 },
+});
 export const emptyKitchen = (): Kitchen => ({
-  schemaVersion: 3,
+  schemaVersion: DATA_VERSION,
   revision: 0,
   ingredients: [],
   recipes: [],
@@ -139,12 +132,7 @@ export const emptyKitchen = (): Kitchen => ({
   pantry: [],
   selection: [],
   checked: [],
-  preferences: {
-    subtractPantry: true,
-    measures: { cup: null, tbsp: null, tsp: null },
-    temperatureDisplay: "C",
-    rounding: { quantityIncrement: 5, temperatureIncrement: 5 },
-  },
+  preferences: defaultPreferences(),
 });
 export const newLine = (): FormLine => ({
   id: id(),
@@ -152,7 +140,6 @@ export const newLine = (): FormLine => ({
   kind: "amount",
   amount: "",
   unit: "g",
-  conversionSnapshot: null,
 });
 export const newForm = (): RecipeForm => ({
   id: id(),
@@ -177,24 +164,16 @@ export function parseNumber(s: string): number | null {
 }
 export const parseAmount = (s: string): number | null => {
   const n = parseNumber(s);
-  return positive(n) && n <= 1e9 ? n : null;
+  return positive(n) && n <= 1e12 ? n : null;
 };
 export const parseTemperature = (s: string): number | null => {
   const n = parseNumber(s);
   return n !== null && Math.abs(n) <= 1e9 ? n : null;
 };
-export const formLabel: Record<Form, string> = {
-  "as named": "Non précisée",
-  raw: "crue",
-  cooked: "cuite",
-  dried: "séchée",
-};
 export function unitLabel(unit: Unit, amount = 1): string {
   const labels: Record<Unit, string> = {
     g: "g",
-    kg: "kg",
     ml: "ml",
-    l: "l",
     piece: "unité",
     package: "emballage",
     cup: "tasse",
@@ -206,8 +185,7 @@ export function unitLabel(unit: Unit, amount = 1): string {
     (["piece", "package", "cup"].includes(unit) && amount > 1 ? "s" : "")
   );
 }
-export const label = (i: Ingredient) =>
-  i.name + (i.form === "as named" ? "" : ` (forme ${formLabel[i.form]})`);
+export const label = (i: Ingredient) => i.name;
 export const displayNumber = (n: number) =>
   Math.abs(n) > 0 && Math.abs(n) < 0.001
     ? n.toLocaleString("fr-CA", { maximumSignificantDigits: 3 })

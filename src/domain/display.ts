@@ -1,5 +1,4 @@
 import {
-  type Kitchen,
   type Quantity,
   type RoundingPreferences,
   type TemperatureUnit,
@@ -7,14 +6,6 @@ import {
   unitLabel,
 } from "./model";
 import { clean } from "./units";
-
-export function roundingFor(
-  preferences: Kitchen["preferences"],
-): RoundingPreferences {
-  return (
-    preferences.rounding ?? { quantityIncrement: 5, temperatureIncrement: 5 }
-  );
-}
 
 const normalized = (value: number) => {
   const result = clean(value);
@@ -37,15 +28,10 @@ export function quantityNumber(
   unit: Unit,
   rounding: RoundingPreferences,
 ): string {
-  if (!["g", "kg", "ml", "l"].includes(unit)) return decimalText(value);
-  const factor = unit === "kg" || unit === "l" ? 1000 : 1;
-  const exact = normalized(value * factor);
+  if (!["g", "ml"].includes(unit)) return decimalText(value);
+  const exact = normalized(value);
   const rounded = nearest(exact, rounding.quantityIncrement);
-  return numberText(
-    exact > 0 && rounded === 0
-      ? normalized(value)
-      : normalized(rounded / factor),
-  );
+  return numberText(exact > 0 && rounded === 0 ? normalized(value) : rounded);
 }
 
 export function quantityText(
@@ -53,10 +39,7 @@ export function quantityText(
   rounding: RoundingPreferences,
 ): string {
   if (quantity.amount === null) return "Quantité non précisée";
-  const unit =
-    quantity.unit === "package" && quantity.conversionSnapshot?.package
-      ? quantity.conversionSnapshot.package.label
-      : unitLabel(quantity.unit, nearest(quantity.amount, 0.1));
+  const unit = unitLabel(quantity.unit, nearest(quantity.amount, 0.1));
   return `${quantityNumber(quantity.amount, quantity.unit, rounding)} ${unit}`;
 }
 

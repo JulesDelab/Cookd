@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DATA_VERSION } from "../version";
 import {
   emptyKitchen,
   id,
@@ -9,8 +10,8 @@ import {
   type Recipe,
   type Step,
 } from "./model";
-import { sameIdentity, names, normalizeName, matches } from "./ingredients";
-import { kitchenSchema, packageSchema } from "./schema";
+import { sameIdentity, normalizeName, matches } from "./ingredients";
+import { kitchenSchema } from "./schema";
 export function unique(values: string[], what: string) {
   if (new Set(values).size !== values.length)
     throw new Error(`Doublons dans ce fichier : ${what}.`);
@@ -55,11 +56,8 @@ export function validateKitchen(value: unknown): Kitchen {
   unique(k.checked, "articles cochés");
   const ingredientIds = new Set(k.ingredients.map((i) => i.id));
   for (const i of k.ingredients) {
-    if (!normalizeName(i.name) || names(i).some((n) => !n))
-      throw new Error(
-        "Les noms d’ingrédients et leurs autres noms ne peuvent pas être vides.",
-      );
-    unique(names(i), "autres noms d’ingrédients");
+    if (!normalizeName(i.name))
+      throw new Error("Les noms d’ingrédients ne peuvent pas être vides.");
   }
   for (const r of k.recipes) {
     unique(
@@ -118,17 +116,21 @@ export function validateKitchen(value: unknown): Kitchen {
 }
 export interface Backup {
   format: "cookd-kitchen" | "cookd-recipe";
-  version: 3;
+  version: typeof DATA_VERSION;
   data: Kitchen;
 }
 export function fullBackup(k: Kitchen): Backup {
-  return { format: "cookd-kitchen", version: 3, data: validateKitchen(k) };
+  return {
+    format: "cookd-kitchen",
+    version: DATA_VERSION,
+    data: validateKitchen(k),
+  };
 }
 export function recipeBackup(k: Kitchen, r: Recipe): Backup {
   const needed = new Set(r.ingredients.map((l) => l.ingredientId));
   return {
     format: "cookd-recipe",
-    version: 3,
+    version: DATA_VERSION,
     data: validateKitchen({
       ...emptyKitchen(),
       ingredients: k.ingredients.filter((i) => needed.has(i.id)),
@@ -149,14 +151,14 @@ export function parseBackup(raw: string): Backup {
   const envelope = z
     .object({
       format: z.enum(["cookd-kitchen", "cookd-recipe"]),
-      version: z.literal(3),
+      version: z.literal(DATA_VERSION),
       data: z.unknown(),
     })
     .strict()
     .safeParse(value);
   if (!envelope.success)
     throw new Error(
-      "Format ou version non compatible. Choisissez une sauvegarde Cookd de version 3. Vos données n’ont pas changé.",
+      `Format ou version non compatible. Choisissez une sauvegarde Cookd de version ${DATA_VERSION}. Les anciennes sauvegardes ne sont pas acceptées. Vos données n’ont pas changé.`,
     );
   const k = validateKitchen(envelope.data.data);
   if (
@@ -170,18 +172,14 @@ export function parseBackup(raw: string): Backup {
     throw new Error(
       "Un fichier de recette individuelle doit contenir une seule recette et les définitions de ses ingrédients.",
     );
-  return { format: envelope.data.format, version: 3, data: k };
+  return { format: envelope.data.format, version: DATA_VERSION, data: k };
 }
 export function identicalDefinition(a: Ingredient, b: Ingredient) {
-  const normalizedPackage = (i: Ingredient) =>
-    i.purchasePackage ? packageSchema.parse(i.purchasePackage) : null;
   return (
     a.name === b.name &&
-    a.form === b.form &&
-    JSON.stringify(a.aliases) === JSON.stringify(b.aliases) &&
-    a.pieceWeightG === b.pieceWeightG &&
-    JSON.stringify(normalizedPackage(a)) ===
-      JSON.stringify(normalizedPackage(b))
+    a.defaultUnit === b.defaultUnit &&
+    a.packageAmount === b.packageAmount &&
+    JSON.stringify(a.conversionRates) === JSON.stringify(b.conversionRates)
   );
 }
 export function importChoices(
@@ -195,7 +193,7 @@ export function importChoices(
       );
       const conflict =
         current.ingredients.some((e) => e.id === i.id || sameIdentity(e, i)) ||
-        matches(i.name, current.ingredients, i.form).length > 0;
+        matches(i.name, current.ingredients).length > 0;
       return [i.id, exact?.id || (conflict ? "" : "new")];
     }),
   );
@@ -239,10 +237,6 @@ export function applyImport(
     } else {
       const target = current.ingredients.find((e) => e.id === choice);
       if (!target) throw new Error("Choisissez un ingrédient existant valide.");
-      if (target.form !== i.form)
-        throw new Error(
-          "Les formes crues, cuites et séchées doivent rester distinctes. Choisissez un nouvel ingrédient.",
-        );
       mapping.set(i.id, choice);
     }
   }

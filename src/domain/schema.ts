@@ -1,71 +1,23 @@
 import { z } from "zod";
+import { DATA_VERSION } from "../version";
 import { units, quantityIncrements, temperatureIncrements } from "./model";
 const text = z.string().max(20000),
   short = z.string().max(250),
   identifier = z.string().min(1).max(100);
 const positive = z.number().finite().positive().max(1e9);
-const stockAmount = z.number().finite().nonnegative().max(1e9);
 const baseUnit = z.enum(["g", "ml", "piece"]);
 const unit = z.enum(units);
-export const packageSchema = z
+const quantityFields = {
+  amount: z.number().finite().positive().max(1e12).nullable(),
+  unit,
+};
+const quantity = z.object(quantityFields).strict();
+const pantryQuantity = z
   .object({
-    id: identifier,
-    label: short.min(1),
-    netContent: z
-      .object({ amount: positive, unit: z.enum(["g", "ml"]) })
-      .strict()
-      .nullable(),
-    usableContent: z
-      .object({ amount: positive, unit: baseUnit })
-      .strict()
-      .nullable(),
-    basis: z.enum(["usable", "drained", "net", "unspecified"]),
+    ...quantityFields,
+    amount: z.number().finite().nonnegative().max(1e12).nullable(),
   })
   .strict();
-const snapshot = z
-  .object({
-    sourceUnit: z.enum(["piece", "package", "cup", "tbsp", "tsp"]),
-    factor: z.number().finite().positive().max(1e18),
-    baseUnit,
-    package: packageSchema.nullable(),
-    pieceWeightG: positive.nullable(),
-  })
-  .strict()
-  .superRefine((s, ctx) => {
-    let valid = true;
-    if (s.sourceUnit === "piece")
-      valid =
-        s.baseUnit === "g" && s.factor === s.pieceWeightG && s.package === null;
-    else if (s.sourceUnit === "package") {
-      const c = s.package?.usableContent;
-      valid =
-        !!c &&
-        s.baseUnit === (s.pieceWeightG ? "g" : c.unit) &&
-        s.factor === c.amount * (s.pieceWeightG || 1) &&
-        (!s.pieceWeightG || c.unit === "piece");
-    } else
-      valid =
-        s.baseUnit === "ml" && s.package === null && s.pieceWeightG === null;
-    if (!valid)
-      ctx.addIssue({
-        code: "custom",
-        message: "Définition de conversion incohérente.",
-      });
-  });
-const quantityFields = {
-  amount: positive.nullable(),
-  unit,
-  conversionSnapshot: snapshot.nullable(),
-};
-const compatibleSnapshot = (q: {
-  unit: string;
-  conversionSnapshot: { sourceUnit: string } | null;
-}) => !q.conversionSnapshot || q.unit === q.conversionSnapshot.sourceUnit;
-const quantity = z.object(quantityFields).strict().refine(compatibleSnapshot);
-const pantryQuantity = z
-  .object({ ...quantityFields, amount: stockAmount.nullable() })
-  .strict()
-  .refine(compatibleSnapshot);
 const line = z
   .object({
     ...quantityFields,
@@ -73,8 +25,7 @@ const line = z
     ingredientId: identifier.nullable(),
     kind: z.enum(["amount", "taste"]),
   })
-  .strict()
-  .refine(compatibleSnapshot);
+  .strict();
 const formLine = z
   .object({
     ...quantityFields,
@@ -83,16 +34,31 @@ const formLine = z
     kind: z.enum(["amount", "taste"]),
     amount: short,
   })
-  .strict()
-  .refine(compatibleSnapshot);
+  .strict();
 const ingredient = z
   .object({
     id: identifier,
     name: short.min(1),
-    aliases: z.array(short.min(1)).max(50),
-    form: z.enum(["as named", "raw", "cooked", "dried"]),
-    pieceWeightG: positive.nullable(),
-    purchasePackage: packageSchema.nullable(),
+    defaultUnit: baseUnit,
+    packageAmount: z.number().finite().positive().max(1e12).nullable(),
+    conversionRates: z
+      .array(
+        z
+          .object({
+            from: unit,
+            to: unit,
+            factor: z.number().finite().positive().max(1e18),
+          })
+          .strict()
+          .refine((r) => r.from !== r.to),
+      )
+      .max(100)
+      .refine(
+        (rates) =>
+          new Set(rates.map((r) => [r.from, r.to].sort().join(":"))).size ===
+          rates.length,
+        "Définitions de conversion en double.",
+      ),
   })
   .strict();
 const part = z.discriminatedUnion("type", [
@@ -202,13 +168,11 @@ const scalingForm = z
     ingredientId: z.string().max(100),
     amount: short,
     unit,
-    conversionSnapshot: snapshot.nullable(),
   })
-  .strict()
-  .refine(compatibleSnapshot);
+  .strict();
 export const kitchenSchema = z
   .object({
-    schemaVersion: z.literal(3),
+    schemaVersion: z.literal(DATA_VERSION),
     revision: z.number().int().nonnegative(),
     ingredients: z.array(ingredient).max(10000),
     recipes: z.array(recipe).max(10000),
@@ -258,22 +222,15 @@ export const kitchenSchema = z
       .object({
         subtractPantry: z.boolean(),
         measures: z
-          .object({
-            cup: positive.nullable(),
-            tbsp: positive.nullable(),
-            tsp: positive.nullable(),
-          })
+          .object({ cup: positive, tbsp: positive, tsp: positive })
           .strict(),
-        temperatureDisplay: z
-          .enum(["entered", "C", "F"])
-          .transform((value) => (value === "entered" ? "C" : value)),
+        temperatureDisplay: z.enum(["C", "F"]),
         rounding: z
           .object({
             quantityIncrement: z.literal(quantityIncrements),
             temperatureIncrement: z.literal(temperatureIncrements),
           })
-          .strict()
-          .optional(),
+          .strict(),
       })
       .strict(),
   })

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { type Kitchen } from "../domain/model";
 import { IndexedDBRepository } from "./repository";
 import { errorMessage } from "../messages";
+import { recoverRecipes } from "../domain/recovery";
 export function useKitchen() {
   const [kitchen, setKitchen] = useState<Kitchen | null>(null),
     [error, setError] = useState(""),
@@ -22,7 +23,9 @@ export function useKitchen() {
           setKitchen(k);
         }
       })
-      .catch((e) => setError(errorMessage(e)));
+      .catch((e) => {
+        if (alive) setError(errorMessage(e));
+      });
     return () => {
       alive = false;
       repo.close();
@@ -66,6 +69,26 @@ export function useKitchen() {
     error,
     pending,
     update,
+    recover: async () => {
+      if (!repository.current)
+        throw new Error("Le stockage local n’est pas accessible.");
+      return recoverRecipes(await repository.current.readRaw());
+    },
+    reset: async () => {
+      if (!repository.current)
+        throw new Error("Le stockage local n’est pas accessible.");
+      setPending((n) => n + 1);
+      try {
+        await queue.current;
+        const saved = await repository.current.reset();
+        current.current = saved;
+        lastFailure.current = null;
+        setError("");
+        setKitchen(saved);
+      } finally {
+        setPending((n) => n - 1);
+      }
+    },
     flush: async () => {
       await queue.current;
       if (lastFailure.current) throw lastFailure.current;

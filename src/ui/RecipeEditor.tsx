@@ -17,7 +17,7 @@ import {
 import { IngredientPicker } from "./IngredientPicker";
 import { ErrorText, UnitSelect, OrderButtons, move, download } from "./common";
 import { fullBackup } from "../domain/backup";
-import { captureConversion, combineQuantities } from "../domain/units";
+import { combineQuantities } from "../domain/units";
 import { cookingStep } from "../domain/instructions";
 import { InstructionEditor } from "./Instructions";
 import { QuantityDetails } from "./QuantityDetails";
@@ -133,13 +133,18 @@ export function RecipeEditor({
       );
       return;
     }
+    const ingredient =
+      created || kitchen.ingredients.find((i) => i.id === ingredientId);
+    const line = form.ingredients[index];
+    const unit =
+      ingredientId !== line.ingredientId &&
+      !line.amount.trim() &&
+      ingredient?.defaultUnit
+        ? ingredient.defaultUnit
+        : line.unit;
     row(index, {
       ingredientId,
-      conversionSnapshot: captureConversion(
-        form.ingredients[index].unit,
-        created || kitchen.ingredients.find((i) => i.id === ingredientId),
-        kitchen.preferences.measures,
-      ),
+      unit,
     });
   }
   const duplicateIds = [
@@ -294,6 +299,8 @@ export function RecipeEditor({
             const combined = lines.every((l) => l.kind === "amount")
               ? combineQuantities(
                   lines.map((l) => ({ ...l, amount: parseAmount(l.amount) })),
+                  kitchen.preferences.measures,
+                  kitchen.ingredients.find((i) => i.id === ingredientId),
                 )
               : null;
             return (
@@ -325,7 +332,6 @@ export function RecipeEditor({
                                       ...l,
                                       amount: String(combined.amount),
                                       unit: combined.unit,
-                                      conversionSnapshot: null,
                                     },
                                   ]
                                 : [],
@@ -406,13 +412,6 @@ export function RecipeEditor({
                       onChange={(unit) =>
                         row(n, {
                           unit,
-                          conversionSnapshot: captureConversion(
-                            unit,
-                            kitchen.ingredients.find(
-                              (i) => i.id === l.ingredientId,
-                            ),
-                            kitchen.preferences.measures,
-                          ),
                         })
                       }
                     />
@@ -421,22 +420,13 @@ export function RecipeEditor({
               </div>
               {l.kind === "amount" && (
                 <QuantityDetails
+                  update={update}
                   kitchen={kitchen}
                   ingredientId={l.ingredientId}
                   quantity={{ ...l, amount: parseAmount(l.amount) }}
-                  onApply={(conversionSnapshot) =>
-                    row(n, { conversionSnapshot })
-                  }
                 />
               )}
               <ErrorText>{errors[`amount-${n}`]}</ErrorText>
-              {["cup", "tbsp", "tsp"].includes(l.unit) &&
-                l.kind === "amount" && (
-                  <p className="small muted">
-                    Définissez cette mesure dans Ma cuisine avant de calculer
-                    une liste d’épicerie.
-                  </p>
-                )}
               <OrderButtons
                 index={n}
                 length={form.ingredients.length}

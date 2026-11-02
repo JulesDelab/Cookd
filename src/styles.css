@@ -723,6 +723,35 @@ small {
   gap: 25px;
   align-items: start;
 }
+.display-measures {
+  grid-column: 1 / -1;
+}
+.recovery-screen {
+  max-width: 850px;
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.loading.recovery-screen button {
+  margin-top: 0;
+}
+.recovery-screen > .paper {
+  margin: 24px 0;
+}
+.recovery-recipe {
+  padding: 16px 0;
+  border-top: 1px solid var(--line);
+}
+.recovery-recipe h3 {
+  white-space: pre-wrap;
+}
+.settings-controls {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+}
+.settings-controls > div {
+  min-width: 0;
+}
 .success {
   color: #52733e !important;
   font-size: 13px;
@@ -942,6 +971,7 @@ footer p {
     font-size: 39px;
   }
   .settings-grid,
+  .settings-controls,
   .detail-grid {
     grid-template-columns: 1fr;
   }

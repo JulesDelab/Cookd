@@ -9,6 +9,7 @@ import {
 import { matches } from "../domain/ingredients";
 import { IngredientEditor } from "./IngredientPicker";
 import { Modal } from "./common";
+import { replaceIngredient } from "../domain/ingredientUpdates";
 export function Ingredients({
   kitchen,
   update,
@@ -38,7 +39,7 @@ export function Ingredients({
       </div>
       <section className="paper form-stack">
         <label>
-          Rechercher un ingrédient ou un autre nom
+          Rechercher un ingrédient
           <input
             type="search"
             value={query}
@@ -51,14 +52,9 @@ export function Ingredients({
             <div>
               <h3>{label(i)}</h3>
               <p className="muted">
-                {i.aliases.length
-                  ? `Autres noms : ${i.aliases.join(", ")}`
-                  : "Aucun autre nom"}
-                {i.purchasePackage
-                  ? ` · ${i.purchasePackage.label} : ${i.purchasePackage.usableContent ? `${displayNumber(i.purchasePackage.usableContent.amount)} ${unitLabel(i.purchasePackage.usableContent.unit)} utilisables` : "contenu utilisable à définir"}`
-                  : ""}
-                {i.pieceWeightG
-                  ? ` · unité : ${displayNumber(i.pieceWeightG)} g`
+                Unité par défaut : {unitLabel(i.defaultUnit)}
+                {i.packageAmount != null
+                  ? ` · emballage habituel : ${displayNumber(i.packageAmount)} ${unitLabel(i.defaultUnit, i.packageAmount)}`
                   : ""}
               </p>
             </div>
@@ -75,8 +71,9 @@ export function Ingredients({
                 : "Vos ingrédients, dans vos mots."}
             </h2>
             <p>
-              Créez vos ingrédients ici ou en rédigeant une recette. Les formes
-              crues, cuites et séchées restent distinctes.
+              Créez vos ingrédients ici ou en rédigeant une recette. Chaque
+              fiche conserve son propre identifiant, même si plusieurs noms sont
+              identiques.
             </p>
           </div>
         )}
@@ -89,15 +86,13 @@ export function Ingredients({
           onClose={() => setEditing(null)}
         >
           <IngredientEditor
-            existing={kitchen.ingredients}
             initial={editing === "new" ? undefined : editing}
             onCancel={() => setEditing(null)}
             onSave={async (i) => {
               await update((k) => {
-                k.ingredients = k.ingredients
-                  .filter((v) => v.id !== i.id)
-                  .concat(i);
-                k.checked = [];
+                if (k.ingredients.some((v) => v.id === i.id))
+                  replaceIngredient(k, i);
+                else k.ingredients.push(i);
               });
               setEditing(null);
             }}

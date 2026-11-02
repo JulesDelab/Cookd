@@ -8,16 +8,14 @@ import {
   displayNumber,
   parseTemperature,
   parseAmount,
+  defaultPreferences,
 } from "./model";
 import { temperatureText } from "./display";
 export { convertTemperature } from "./display";
 export function partText(
   p: InstructionPart,
   display?: TemperatureDisplay,
-  rounding: RoundingPreferences = {
-    quantityIncrement: 5,
-    temperatureIncrement: 5,
-  },
+  rounding: RoundingPreferences = defaultPreferences().rounding,
 ): string {
   if (p.type === "text") return p.text;
   if (p.value === null)

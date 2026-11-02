@@ -6,8 +6,10 @@ import { RecipeEditor } from "./ui/RecipeEditor";
 import { Pantry } from "./ui/Pantry";
 import { Plan } from "./ui/Plan";
 import { Settings } from "./ui/Settings";
+import { KitchenRecovery } from "./ui/KitchenRecovery";
 export default function App() {
-  const { kitchen, error, pending, update, flush } = useKitchen();
+  const { kitchen, error, pending, update, flush, recover, reset } =
+    useKitchen();
   const [view, setView] = useState("recipes"),
     [editor, setEditor] = useState<RecipeForm | null>(null),
     [notice, setNotice] = useState(""),
@@ -32,29 +34,16 @@ export default function App() {
       /* Global error shown. */
     }
   }
+  if (!kitchen && error)
+    return <KitchenRecovery error={error} recover={recover} reset={reset} />;
   if (!kitchen)
     return (
       <main className="loading">
         <a className="wordmark">
           cookd<span>✳</span>
         </a>
-        <h1>
-          {error
-            ? "Impossible d’ouvrir votre cuisine."
-            : "Ouverture de votre cuisine…"}
-        </h1>
-        <p>{error || "Vos recettes restent sur cet appareil."}</p>
-        {error && (
-          <>
-            <p>
-              Rien n’a été effacé. Fermez les autres fenêtres de Cookd et
-              réessayez. Votre navigateur doit permettre le stockage local.
-            </p>
-            <button className="primary" onClick={() => location.reload()}>
-              Réessayer
-            </button>
-          </>
-        )}
+        <h1>Ouverture de votre cuisine…</h1>
+        <p>Vos recettes restent sur cet appareil.</p>
       </main>
     );
   return (

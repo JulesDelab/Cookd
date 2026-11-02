@@ -1,6 +1,7 @@
 import { type Kitchen, type Unit, label, unitLabel } from "./domain/model";
 import { type CalculationIssue } from "./domain/shopping";
 import { type SessionIssue } from "./domain/sessions";
+import { quantityText } from "./domain/display";
 export function calculationMessage(
   code: CalculationIssue["code"] | SessionIssue,
   unit?: Unit,
@@ -8,7 +9,7 @@ export function calculationMessage(
   const messages: Record<CalculationIssue["code"], string> = {
     "missing-quantity": "La quantité est manquante ou invalide.",
     "missing-definition": unit
-      ? `Définissez la conversion de « ${unitLabel(unit)} », puis appliquez-la explicitement à cette quantité.`
+      ? `Aucun équivalent compatible n’est défini pour « ${unitLabel(unit)} ». La quantité saisie est conservée.`
       : "Une définition de conversion manque. Vérifiez les unités et leurs définitions.",
     "too-large": "La quantité est trop grande pour un calcul fiable.",
     "incomplete-session":
@@ -34,10 +35,20 @@ export function calculationMessage(
 export function issueText(k: Kitchen, issue: CalculationIssue): string {
   const ingredient = k.ingredients.find((i) => i.id === issue.ingredientId),
     recipe = k.recipes.find((r) => r.id === issue.recipeId);
+  const stock =
+    issue.code === "incompatible-stock"
+      ? k.pantry.find((p) => p.ingredientId === issue.ingredientId)
+      : undefined;
+  const rounding = k.preferences.rounding;
   return [
     ingredient && label(ingredient),
     recipe?.title,
     calculationMessage(issue.code, issue.unit),
+    issue.quantity && `Quantité : ${quantityText(issue.quantity, rounding)}`,
+    issue.quantities &&
+      `Besoins des recettes : ${issue.quantities.map((q) => quantityText(q, rounding)).join(" + ")}`,
+    stock?.mode === "measured" &&
+      `Provisions saisies : ${stock.quantities.map((q) => quantityText(q, rounding)).join(" + ")}`,
   ]
     .filter(Boolean)
     .join(" — ");

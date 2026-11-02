@@ -1,10 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { errorMessage } from "../messages";
 import {
   type Kitchen,
   type Ingredient,
   label,
-  parseAmount,
   unitLabel,
   displayNumber,
 } from "../domain/model";
@@ -17,8 +16,9 @@ import {
 } from "../domain/backup";
 import { download, ErrorText } from "./common";
 import { DisplaySettings } from "./DisplaySettings";
+import { DATA_VERSION } from "../version";
 const definition = (i: Ingredient) =>
-  `${label(i)}${i.aliases.length ? ` · autres noms : ${i.aliases.join(", ")}` : ""}${i.pieceWeightG ? ` · une unité = ${displayNumber(i.pieceWeightG)} g` : ""}${i.purchasePackage ? ` · ${i.purchasePackage.label} : ${i.purchasePackage.usableContent ? `${displayNumber(i.purchasePackage.usableContent.amount)} ${unitLabel(i.purchasePackage.usableContent.unit)} utilisables (${i.purchasePackage.basis === "drained" ? "égouttés" : i.purchasePackage.basis === "net" ? "contenu net" : "contenu utilisable"})` : "contenu utilisable inconnu"}` : ""}`;
+  `${label(i)} · unité par défaut : ${unitLabel(i.defaultUnit)}${i.packageAmount != null ? ` · emballage habituel : ${displayNumber(i.packageAmount)} ${unitLabel(i.defaultUnit, i.packageAmount)}` : ""}`;
 export function Settings({
   kitchen,
   update,
@@ -35,30 +35,7 @@ export function Settings({
     [replacement, setReplacement] = useState(""),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false),
-    [measures, setMeasures] = useState(
-      Object.fromEntries(
-        Object.entries(kitchen.preferences.measures).map(([k, v]) => [
-          k,
-          v?.toString() || "",
-        ]),
-      ),
-    ),
-    [measureError, setMeasureError] = useState("");
-  useEffect(() => {
-    setMeasures(
-      Object.fromEntries(
-        Object.entries(kitchen.preferences.measures).map(([k, v]) => [
-          k,
-          v?.toString() || "",
-        ]),
-      ),
-    );
-  }, [
-    kitchen.preferences.measures.cup,
-    kitchen.preferences.measures.tbsp,
-    kitchen.preferences.measures.tsp,
-  ]);
+    [busy, setBusy] = useState(false);
   async function read(file?: File) {
     if (!file) return;
     setError("");
@@ -106,33 +83,6 @@ export function Settings({
       setBusy(false);
     }
   }
-  async function saveMeasures() {
-    setMeasureError("");
-    const values = {
-      cup: parseAmount(measures.cup),
-      tbsp: parseAmount(measures.tbsp),
-      tsp: parseAmount(measures.tsp),
-    };
-    if (
-      Object.entries(measures).some(
-        ([key, value]) => value.trim() && !values[key as keyof typeof values],
-      )
-    ) {
-      setMeasureError(
-        "Entrez des quantités en millilitres supérieures à zéro, ou laissez la mesure non définie.",
-      );
-      return;
-    }
-    try {
-      await update((k) => {
-        k.preferences.measures = values;
-        k.checked = [];
-      });
-      setMessage("Mesures enregistrées.");
-    } catch (e) {
-      setMeasureError(errorMessage(e));
-    }
-  }
   return (
     <>
       <div className="page-heading">
@@ -145,6 +95,7 @@ export function Settings({
         </div>
       </div>
       <div className="settings-grid">
+        <DisplaySettings kitchen={kitchen} update={update} />
         <section className="paper form-stack">
           <h2>Gardez une copie</h2>
           <p>
@@ -254,13 +205,11 @@ export function Settings({
                           <option value="new">
                             Un nouvel ingrédient distinct
                           </option>
-                          {kitchen.ingredients
-                            .filter((e) => e.form === i.form)
-                            .map((e) => (
-                              <option value={e.id} key={e.id}>
-                                {label(e)}
-                              </option>
-                            ))}
+                          {kitchen.ingredients.map((e) => (
+                            <option value={e.id} key={e.id}>
+                              {label(e)}
+                            </option>
+                          ))}
                         </select>
                       </label>
                       {kitchen.ingredients.find(
@@ -284,8 +233,8 @@ export function Settings({
                       onChange={(e) => setReviewed(e.target.checked)}
                     />
                     J’ai vérifié les correspondances et les conversions. Les
-                    quantités importées conserveront leurs définitions; les
-                    formats locaux restent les formats préférés.
+                    quantités importées utiliseront les conversions des
+                    ingrédients choisis.
                   </label>
                 </>
               ) : (
@@ -324,49 +273,13 @@ export function Settings({
           )}
         </section>
         <div className="form-stack">
-          <DisplaySettings kitchen={kitchen} update={update} />
-          <section className="paper form-stack">
-            <h2>Vos tasses et cuillères</h2>
-            <p>
-              La taille des tasses et des cuillères varie. Précisez les vôtres.
-              Ces mesures convertissent seulement les volumes, jamais un volume
-              en poids. Les quantités déjà enregistrées conservent leur
-              définition; appliquez explicitement une nouvelle définition à une
-              quantité pour la changer.
-            </p>
-            {(["cup", "tbsp", "tsp"] as const).map((key) => (
-              <label key={key}>
-                Volume d’une{" "}
-                {key === "cup"
-                  ? "tasse"
-                  : key === "tbsp"
-                    ? "cuillère à soupe"
-                    : "cuillère à thé"}
-                , en ml
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  min="0"
-                  step="any"
-                  placeholder="Non définie"
-                  value={measures[key]}
-                  onChange={(e) =>
-                    setMeasures({ ...measures, [key]: e.target.value })
-                  }
-                />
-              </label>
-            ))}
-            <ErrorText>{measureError}</ErrorText>
-            <button className="secondary" onClick={() => void saveMeasures()}>
-              Enregistrer les mesures
-            </button>
-          </section>
           <section className="paper">
             <h2>Un livre de recettes bien à vous</h2>
             <p className="muted">
-              Cette application utilise uniquement le format actuel, version 3.
-              Les fichiers d’autres versions ne sont pas importés ni modifiés.
-              Conservez vos exports JSON dans un endroit de votre choix.
+              Cette application utilise uniquement le format actuel, version{" "}
+              {DATA_VERSION}. Les fichiers d’autres versions ne sont pas
+              importés ni modifiés. Conservez vos exports JSON dans un endroit
+              de votre choix.
             </p>
           </section>
         </div>

@@ -1,4 +1,6 @@
-# Local Wrangler verification
+# Historical local Wrangler verification
+
+This record describes the earlier v3 build. The current release is Cookd 4.0.0, with kitchen schema, backups and IndexedDB structure aligned to v4 through `src/version.ts` and the versionless database name `cookd-kitchen`. On **2026-11-01**, the current automated suite passed **111 tests**, TypeScript and the production Vite build, including retirement of all obsolete `cookd`/`cookd-*` databases while preserving `cookd-kitchen`, preservation of unrelated databases and current data on reopening/upgrading, blocked-deletion feedback and retry, consistent package/lockfile/runtime versions, rejection of older backups, strict current fields and unchanged source quantities with live conversion rates. The browser checks below have not been repeated for v4.
 
 Date: **2026-10-25** (America/Toronto). Windows, Node **22.22.0**, npm **11.7.0**, Wrangler **4.152.0**, and the connected in-app Chromium browser. Work stayed on **`no-pwa`**, preserving the existing local Cloudflare preparation changes. No branches were created, switched or deleted. No commit, push, Cloudflare authentication, live deployment, remote resource creation or remote settings change was performed.
 

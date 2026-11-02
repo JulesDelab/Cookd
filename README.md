@@ -2,7 +2,7 @@
 
 A personal recipe book that starts empty. Add your own recipes, keep a local kitchen, and turn selected recipes into one shopping list. This beta is a regular browser website with **no backend, accounts or cross-device synchronization**. Nothing has been pushed or deployed as part of this preparation.
 
-L’interface est en français canadien (`fr-CA`). Entrez vos recettes et vos ingrédients dans vos propres mots : Cookd ne les traduit pas. Aucun service de traduction ni sélecteur de langue n’est utilisé. L’application utilise uniquement le format de données et de sauvegarde actuel, version 3.
+L’interface est en français canadien (`fr-CA`). Entrez vos recettes et vos ingrédients dans vos propres mots : Cookd ne les traduit pas. Aucun service de traduction ni sélecteur de langue n’est utilisé. L’application utilise uniquement le format de données et de sauvegarde actuel, version 4.
 
 ## Development
 
@@ -87,28 +87,30 @@ Official references: [static asset configuration](https://developers.cloudflare.
 - Create, view, search, edit, duplicate, favourite and delete your own recipes.
 - One quantity per shared ingredient in a complete recipe. Ordered free-text or structured preparation steps, with labelled duration/temperature fields, insertion at the text cursor and a sentence preview.
 - Paste preparation text or Markdown, review one sentence per line, and append editable steps. Recognizable headings are removed; quantities, times and temperatures stay in the text. Processing remains in the browser.
-- **Ma cuisine → Affichage** controls independent nearest-multiple rounding for metric quantities and structured temperatures (both default to 5), plus Celsius/Fahrenheit display (Celsius by default). Counts, portions, multipliers, cups, spoons and fractional packages show at most one decimal; very small positive values show `<0,1`. These display rules leave source values and calculations unchanged.
+- **Ma cuisine → Affichage et mesures** combines household volumes, independent nearest-multiple rounding for metric quantities and structured temperatures (both default to 5), and Celsius/Fahrenheit display (Celsius by default). Counts, portions, multipliers, cups, spoons and fractional packages show at most one decimal; very small positive values show `<0,1`. Display formatting leaves source values and calculations unchanged.
 - Explicit recipe/draft saves, field validation, continuously saved unfinished editor, recovery after navigation and protection while changes are pending.
-- Shared ingredients with editable names, aliases, distinct forms, explicit piece weights and one preferred purchase format. Usable contents and optional net contents are separate. Existing quantities retain their captured conversion definitions.
+- A three-field ingredient editor: name, default unit (g/ml/unit), and optional usable amount in a usual package. Search uses names only; equal names never merge IDs automatically. Ingredient-specific rates can be supplied inline and reused immediately without resaving recipes.
 - Full kitchen and individual recipe JSON backups, validated before an atomic merge or deliberate replacement.
+- If a kitchen cannot open, recover readable recipes and drafts individually as `.txt` files without validating or modifying the full kitchen. A separate confirmed reset clears only Cookd’s local kitchen and opens an empty one with default settings; failed reads/writes remain visible.
 - Independent cooking sessions scaled by portions or one ingredient, without changing saved recipes or cooking times/temperatures. Explicit inclusion in a combined shopping list, optional stock subtraction once, purchase rounding, checkboxes and text export.
 - Measured pantry totals (including zero or unknown) or availability-only tracking. Availability alone never proves measured coverage.
-- Explicit selection of one preparation step on each library card, and temperature display conversion that preserves entered values and distinguishes oven rounding.
 - Explicit selection of one preparation step on each library card, using the kitchen's temperature unit and rounding preference while preserving entered values.
 - Saved-recipe suggestions for a pantry ingredient, with available quantities, shortages and a plain-language ranking reason.
 
-No samples are inserted. Test fixtures are confined to `tests/` and are never imported by the website. Only v3 data is supported: there are no older-schema readers or migrations. Cookd retains the existing `cookd-kitchen-v3` IndexedDB database and never opens or erases earlier databases. Unsupported backup versions fail validation without changing the kitchen.
+No samples are inserted. Test fixtures are confined to `tests/` and are never imported by the website. This is **Cookd 4.0.0**: the kitchen schema, backup format and IndexedDB structure all use **v4**, defined by `DATA_VERSION` in `src/version.ts`. The stable database name is **`cookd-kitchen`**, with no version suffix. Before opening it, Cookd enumerates this origin's IndexedDB databases and deletes obsolete Cookd databases: `cookd` and every `cookd-*` name except `cookd-kitchen`. No records are copied, including provisional v4 records under former names. Later cleanup attempts leave the current kitchen intact. New data in `cookd-kitchen` survives reloads and structural upgrades; those upgrades never delete the kitchen store. A blocked cleanup asks the user to close other Cookd windows before retrying. Databases outside Cookd's naming namespace are untouched. Only v4 kitchen and recipe backups are accepted; v1/v2/v3 backups are rejected without changes. No legacy data is migrated, inferred or restored.
+
+New kitchens receive concrete defaults: 250/15/5 ml household volumes, nearest-5 quantity and temperature increments, Celsius and pantry subtraction enabled. Stored and imported settings must be complete and valid; missing/null fields are rejected. Ingredients contain only `id`, `name`, required `defaultUnit`, nullable `packageAmount`, and `conversionRates`. Quantities contain only `amount` and `unit` (plus recipe-line identity/kind fields). No aliases, forms, old packaging metadata or captured conversion snapshots are stored. Unknown recipe and pantry amounts remain null.
 
 ## Everyday use
 
 1. Select **Ajouter votre première recette**. Give it a title and portions.
 2. Choose or create each ingredient, enter an amount/unit or select **Au goût**, and write preparation steps. Under **Préparation**, **Coller des étapes** accepts pasted instructions: preview them, adjust the line breaks, then select **Ajouter les étapes** (with the displayed count). Each nonempty line becomes a step; “puis” clauses stay in the same sentence. Use **Source ou auteur** to keep the source. Input is limited to 20,000 characters and recipes to 500 steps; excessive text is rejected rather than truncated.
 3. Select **Enregistrer la recette** when complete, or **Garder en brouillon** to finish later. Only ready recipes appear in planning.
-4. Use **Garde-manger → Gérer les noms d’ingrédients** for aliases, distinct raw/cooked/dried forms, piece weights and purchase formats. Define household measures in **Ma cuisine**. Choose quantity or availability tracking in the pantry.
+4. Use **Garde-manger → Gérer les ingrédients** for names, default units and optional usual-package amounts. Add missing ingredient conversions beside recipe or pantry quantities. **Ma cuisine → Affichage et mesures** saves rounding, Celsius/Fahrenheit and household volumes together. Canadian defaults (250 ml/cup, 15 ml/tbsp, 5 ml/tsp) automatically serve ml-based ingredients and can be customized. Choose quantity or availability tracking in the pantry.
 5. In recipe details or **Repas et épicerie**, use **Adapter les quantités**, then **Par portions** or **Par ingrédient**. Add the session to groceries explicitly. Checking items never changes stock.
 6. Export regular backups from **Ma cuisine**. Export one recipe from its detail screen.
 
-Unknown amounts stay unknown. Cups, tablespoons and teaspoons have no assumed size. Grams/kilograms and millilitres/litres combine; mass, volume and count remain separate unless an ingredient has an explicit applicable definition.
+Unknown amounts stay unknown. Recipes and pantry entries retain their selected amounts and units; portion scaling retains those units too. For ml-based ingredients, cups/spoons use current kitchen volumes. Weight- and count-based ingredients require explicit ingredient rates; there is no density catalogue or guessed cup weight. Same-unit quantities can be added without conversions. Shopping subtracts compatible stock before calculating whole usual packages; absent package amounts never imply a purchase count. The only supported units are g, ml, piece, cup, tbsp, tsp and package. Kg/l values and legacy fields are rejected. Unfinished numeric input and all free text remain intact in the current format.
 
 ## Browser storage and backups
 
@@ -122,6 +124,6 @@ Read [sharing and backups](docs/SHARING.md), [architecture and data model](docs/
 
 ## Boundaries
 
-This version has one recoverable active editor, plus saved drafts and unfinished session inputs. Merge imports add recipes/ingredients while keeping the current pantry, sessions, preferences and active editor; full replacement restores the entire backup after a typed confirmation. Captured package and household conversions travel with quantities. There is no silent overwrite.
+This version has one recoverable active editor, plus saved drafts and unfinished session inputs. Merge imports add recipes/ingredients while keeping the current pantry, sessions, preferences and active editor; full replacement restores the entire backup after a typed confirmation. Quantities retain source units and use current ingredient rates and kitchen measures. Reusing a local ingredient during import deliberately uses its local conversions. There is no silent overwrite.
 
 Cloud sync, native builds, automatic pantry transactions, expiry reminders, substitutions, advanced optimization and nutrition tracking remain outside this beta.

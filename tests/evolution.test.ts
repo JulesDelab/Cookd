@@ -14,12 +14,7 @@ import {
   type Quantity,
   type Step,
 } from "../src/domain/model";
-import {
-  captureConversion,
-  convertQuantity,
-  combineQuantities,
-  samePackageDefinition,
-} from "../src/domain/units";
+import { convertQuantity, combineQuantities } from "../src/domain/units";
 import {
   newSession,
   resolveSession,
@@ -237,16 +232,9 @@ test("pasted preparation survives recipe and draft backup round trips in the cur
 const tuna: Ingredient = {
   id: "tuna",
   name: "Thon égoutté",
-  aliases: [],
-  form: "as named",
-  pieceWeightG: null,
-  purchasePackage: {
-    id: "can120",
-    label: "Conserve",
-    usableContent: { amount: 120, unit: "g" },
-    netContent: { amount: 170, unit: "g" },
-    basis: "drained",
-  },
+  defaultUnit: "g",
+  packageAmount: 120,
+  conversionRates: [],
 };
 const stage = (): Extract<Step, { kind: "structured" }> => ({
   id: "stage",
@@ -262,8 +250,8 @@ const stage = (): Extract<Step, { kind: "structured" }> => ({
 test("150 g for two portions scales to 300 g and four portions, independently of another session", () => {
   const k = fixture();
   k.recipes[0].ingredients[0].amount = 150;
-  k.recipes[1].ingredients[0].amount = 0.2;
-  k.ingredients[0].purchasePackage!.usableContent!.amount = 500;
+  k.recipes[1].ingredients[0].amount = 200;
+  k.ingredients[0].packageAmount = 500;
   const anchor = k.ingredients[0].id;
   k.selection = [
     {
@@ -271,7 +259,7 @@ test("150 g for two portions scales to 300 g and four portions, independently of
       scaling: {
         method: "ingredient",
         ingredientId: anchor,
-        target: { amount: 300, unit: "g", conversionSnapshot: null },
+        target: { amount: 300, unit: "g" },
       },
     },
     selected("recipe-b", 2),
@@ -298,42 +286,49 @@ test("cooking-only sessions do not enter groceries until explicitly included", (
   k.selection[0].includedInShopping = true;
   assert.equal(shopping(k).rows[0].required, 100);
 });
-test("half-can snapshots use drained contents, survive changes, and never use net weight implicitly", () => {
+test("package quantities use the current usable package amount without changing source quantities", () => {
   const i = structuredClone(tuna),
     measures = emptyKitchen().preferences.measures;
-  const q: Quantity = {
-    amount: 0.5,
-    unit: "package",
-    conversionSnapshot: captureConversion("package", i, measures),
-  };
-  assert.deepEqual(convertQuantity(q), { amount: 60, unit: "g" });
-  i.purchasePackage!.usableContent!.amount = 140;
-  assert.deepEqual(convertQuantity(q), { amount: 60, unit: "g" });
-  assert.equal(q.conversionSnapshot?.package?.netContent?.amount, 170);
-  i.purchasePackage!.usableContent = null;
-  assert.equal(captureConversion("package", i, measures), null);
-  assert.ok("error" in convertQuantity({ ...q, conversionSnapshot: null }));
+  const q: Quantity = { amount: 0.5, unit: "package" };
+  assert.deepEqual(convertQuantity(q, false, measures, i), {
+    amount: 60,
+    unit: "g",
+  });
+  i.packageAmount = 140;
+  assert.deepEqual(convertQuantity(q, false, measures, i), {
+    amount: 70,
+    unit: "g",
+  });
+  assert.deepEqual(q, { amount: 0.5, unit: "package" });
+  i.packageAmount = null;
+  assert.ok("error" in convertQuantity(q, false, measures, i));
 });
-test("piece and household definitions are captured, not looked up again", () => {
-  const i = { ...tuna, pieceWeightG: 50 },
-    measures = { cup: 240, tbsp: 15, tsp: 5 };
-  const q: Quantity = {
-    amount: 2,
-    unit: "piece",
-    conversionSnapshot: captureConversion("piece", i, measures),
+test("piece and household conversions use current ingredient rates and kitchen measures", () => {
+  const i: Ingredient = {
+    ...tuna,
+    conversionRates: [{ from: "piece", to: "g", factor: 50 }],
   };
-  const cup: Quantity = {
-    amount: 1,
-    unit: "cup",
-    conversionSnapshot: captureConversion("cup", i, measures),
-  };
-  i.pieceWeightG = 80;
+  const measures = { cup: 240, tbsp: 15, tsp: 5 };
+  const q: Quantity = { amount: 2, unit: "piece" };
+  assert.deepEqual(convertQuantity(q, false, measures, i), {
+    amount: 100,
+    unit: "g",
+  });
+  i.conversionRates[0].factor = 80;
+  assert.deepEqual(convertQuantity(q, false, measures, i), {
+    amount: 160,
+    unit: "g",
+  });
+  const milk: Ingredient = { ...i, defaultUnit: "ml", conversionRates: [] };
+  const cup: Quantity = { amount: 1, unit: "cup" };
+  assert.deepEqual(convertQuantity(cup, false, measures, milk), {
+    amount: 240,
+    unit: "ml",
+  });
   measures.cup = 250;
-  assert.deepEqual(convertQuantity(q), { amount: 100, unit: "g" });
-  assert.deepEqual(convertQuantity(cup), { amount: 240, unit: "ml" });
-  assert.deepEqual(convertQuantity({ ...q, conversionSnapshot: null }), {
-    amount: 2,
-    unit: "piece",
+  assert.deepEqual(convertQuantity(cup, false, measures, milk), {
+    amount: 250,
+    unit: "ml",
   });
 });
 test("zero, unknown and availability stock remain distinct", () => {
@@ -371,9 +366,9 @@ test("multiple measured stock entries are summed once and incompatible quantitie
       ingredientId: k.ingredients[0].id,
       mode: "measured",
       quantities: [
-        { amount: 50, unit: "g", conversionSnapshot: null },
-        { amount: 0.025, unit: "kg", conversionSnapshot: null },
-        { amount: 5, unit: "ml", conversionSnapshot: null },
+        { amount: 50, unit: "g" },
+        { amount: 25, unit: "g" },
+        { amount: 5, unit: "ml" },
       ],
     },
   ];
@@ -395,10 +390,11 @@ test("known sufficient stock covers a requirement despite unrelated unknown quan
   assert.equal(shopping(k).rows[0].stockKnown, true);
   assert.equal(shopping(k).rows[0].shortage, 0);
 });
-test("whole pieces can be suggested when explicit piece weights produce mass requirements", () => {
+test("usual packages can be suggested from an explicitly supplied counted-unit weight", () => {
   const k = fixture();
-  k.ingredients[0].purchasePackage = null;
-  k.ingredients[0].pieceWeightG = 60;
+  k.ingredients[0].defaultUnit = "piece";
+  k.ingredients[0].packageAmount = 1;
+  k.ingredients[0].conversionRates = [{ from: "piece", to: "g", factor: 60 }];
   k.selection = [selected()];
   assert.equal(shopping(k).rows[0].purchaseCount, 2);
   assert.equal(shopping(k).rows[0].remaining, 20);
@@ -423,7 +419,7 @@ test("invalid session drafts persist and suspend previous requirements instead o
     "unfinished",
   );
 });
-test("ingredient anchors reject duplicates, qualitative quantities, missing definitions and incompatible targets", () => {
+test("ingredient anchors reject invalid anchors and resolve household defaults", () => {
   const k = fixture(),
     r = k.recipes[0];
   const s = {
@@ -431,7 +427,7 @@ test("ingredient anchors reject duplicates, qualitative quantities, missing defi
     scaling: {
       method: "ingredient" as const,
       ingredientId: k.ingredients[0].id,
-      target: { amount: 300, unit: "ml" as const, conversionSnapshot: null },
+      target: { amount: 300, unit: "ml" as const },
     },
   };
   assert.deepEqual(resolveSession(r, s), { error: "incompatible-target" });
@@ -443,7 +439,7 @@ test("ingredient anchors reject duplicates, qualitative quantities, missing defi
   assert.ok(recipeErrors(r, k.ingredients)["ingredient-1"]);
   r.ingredients.pop();
   r.ingredients[0].unit = "cup";
-  assert.deepEqual(resolveSession(r, s), { error: "missing-definition" });
+  assert.deepEqual(resolveSession(r, s), { error: "incompatible-target" });
   r.ingredients = [];
   assert.deepEqual(resolveSession(r, s), { error: "missing-anchor" });
 });
@@ -454,8 +450,6 @@ test("saved recipe changes recalculate an anchor and qualitative ingredients sta
     ...k.ingredients[0],
     id: "spice",
     name: "Épice",
-    aliases: [],
-    purchasePackage: null,
   };
   k.ingredients.push(spice);
   r.ingredients.push({
@@ -464,7 +458,6 @@ test("saved recipe changes recalculate an anchor and qualitative ingredients sta
     kind: "taste",
     amount: null,
     unit: "g",
-    conversionSnapshot: null,
   });
   k.selection = [
     {
@@ -472,7 +465,7 @@ test("saved recipe changes recalculate an anchor and qualitative ingredients sta
       scaling: {
         method: "ingredient",
         ingredientId: k.ingredients[0].id,
-        target: { amount: 300, unit: "g", conversionSnapshot: null },
+        target: { amount: 300, unit: "g" },
       },
     },
   ];
@@ -488,18 +481,31 @@ test("saved recipe changes recalculate an anchor and qualitative ingredients sta
   assert.equal(shopping(k).taste.length, 1);
 });
 test("reviewed consolidation converts compatible amounts and rejects incompatible amounts", () => {
+  const measures = emptyKitchen().preferences.measures;
+  const milk: Ingredient = { ...tuna, defaultUnit: "ml", conversionRates: [] };
+  assert.deepEqual(
+    combineQuantities(
+      [
+        { amount: 1, unit: "cup" },
+        { amount: 50, unit: "ml" },
+      ],
+      measures,
+      milk,
+    ),
+    { amount: 1.2, unit: "cup" },
+  );
   assert.deepEqual(
     combineQuantities([
-      { amount: 100, unit: "g", conversionSnapshot: null },
-      { amount: 0.05, unit: "kg", conversionSnapshot: null },
+      { amount: 100, unit: "g" },
+      { amount: 50, unit: "g" },
     ]),
     { amount: 150, unit: "g" },
   );
   assert.ok(
     "error" in
       combineQuantities([
-        { amount: 100, unit: "g", conversionSnapshot: null },
-        { amount: 50, unit: "ml", conversionSnapshot: null },
+        { amount: 100, unit: "g" },
+        { amount: 50, unit: "ml" },
       ]),
   );
 });
@@ -609,7 +615,7 @@ test("free text and placeholder-looking content remain unchanged and never execu
     f.steps[0].kind === "text" ? f.steps[0].text : "",
   );
 });
-test("recipe imports preserve captured packages when reusing a conflicting local ingredient", () => {
+test("deliberate import mapping uses local ingredient conversions while a new ingredient retains its own", () => {
   const incoming = fixture();
   incoming.ingredients = [structuredClone(tuna)];
   incoming.recipes = [incoming.recipes[0]];
@@ -620,24 +626,10 @@ test("recipe imports preserve captured packages when reusing a conflicting local
       kind: "amount",
       amount: 0.5,
       unit: "package",
-      conversionSnapshot: captureConversion(
-        "package",
-        tuna,
-        incoming.preferences.measures,
-      ),
     },
   ];
   const current = emptyKitchen();
-  current.ingredients = [
-    {
-      ...structuredClone(tuna),
-      purchasePackage: {
-        ...tuna.purchasePackage!,
-        id: "can140",
-        usableContent: { amount: 140, unit: "g" },
-      },
-    },
-  ];
+  current.ingredients = [{ ...structuredClone(tuna), packageAmount: 140 }];
   const b = recipeBackup(incoming, incoming.recipes[0]);
   assert.equal(importChoices(current, b.data)[tuna.id], "");
   const merged = applyImport(
@@ -647,29 +639,49 @@ test("recipe imports preserve captured packages when reusing a conflicting local
     { [tuna.id]: tuna.id },
     "keep",
   );
-  assert.deepEqual(convertQuantity(merged.recipes[0].ingredients[0]), {
-    amount: 60,
-    unit: "g",
-  });
-  assert.equal(
-    merged.ingredients[0].purchasePackage?.usableContent?.amount,
-    140,
+  assert.deepEqual(
+    convertQuantity(
+      merged.recipes[0].ingredients[0],
+      false,
+      merged.preferences.measures,
+      merged.ingredients[0],
+    ),
+    { amount: 70, unit: "g" },
+  );
+  assert.equal(merged.ingredients[0].packageAmount, 140);
+  const distinct = applyImport(
+    current,
+    b,
+    "merge",
+    { [tuna.id]: "new" },
+    "keep",
+  );
+  assert.equal(distinct.ingredients.length, 2);
+  const target = distinct.ingredients.find(
+    (i) => i.id === distinct.recipes[0].ingredients[0].ingredientId,
+  )!;
+  assert.deepEqual(
+    convertQuantity(
+      distinct.recipes[0].ingredients[0],
+      false,
+      distinct.preferences.measures,
+      target,
+    ),
+    { amount: 60, unit: "g" },
   );
 });
-test("import rejects cross-form mapping, newly merged duplicate rows and stale previews", () => {
+test("import allows deliberate name mapping and rejects duplicate rows and stale previews", () => {
   const current = fixture(),
     b = fullBackup(fixture());
-  b.data.ingredients[0].form = "cooked";
-  assert.throws(
-    () =>
-      applyImport(
-        current,
-        b,
-        "merge",
-        { [b.data.ingredients[0].id]: current.ingredients[0].id },
-        "copy",
-      ),
-    /rester distinctes/,
+  b.data.ingredients[0].name = "Cheddar local";
+  assert.doesNotThrow(() =>
+    applyImport(
+      current,
+      b,
+      "merge",
+      { [b.data.ingredients[0].id]: current.ingredients[0].id },
+      "copy",
+    ),
   );
   assert.throws(
     () => applyImport(current, fullBackup(current), "merge", {}, "copy", 99),
@@ -680,7 +692,6 @@ test("import rejects cross-form mapping, newly merged duplicate rows and stale p
     ...source.ingredients[0],
     id: "extra",
     name: "Autre",
-    aliases: [],
   };
   source.ingredients.push(extra);
   source.recipes[0].ingredients.push({
@@ -703,7 +714,7 @@ test("import rejects cross-form mapping, newly merged duplicate rows and stale p
     /plusieurs quantités/,
   );
 });
-test("invalid summary references, inconsistent conversion snapshots and duplicate fields are rejected", () => {
+test("invalid card references and duplicate preparation IDs are rejected", () => {
   const k = fixture();
   k.recipes[0].cardInstructionStepId = "missing";
   assert.throws(() => validateKitchen(k), /carte est introuvable/);
@@ -711,21 +722,13 @@ test("invalid summary references, inconsistent conversion snapshots and duplicat
   k.recipes[0].steps = [stage(), stage()];
   assert.throws(() => validateKitchen(k), /Doublons/);
   k.recipes[0].steps = [stage()];
-  k.recipes[0].ingredients[0] = {
-    ...k.recipes[0].ingredients[0],
-    unit: "package",
-    conversionSnapshot: {
-      sourceUnit: "package",
-      factor: 170,
-      baseUnit: "g",
-      package: tuna.purchasePackage,
-      pieceWeightG: null,
-    },
-  };
-  assert.throws(() => validateKitchen(k), /invalides/);
+  const step = k.recipes[0].steps[0];
+  assert.ok(step.kind === "structured");
+  step.parts.push({ ...step.parts[0] });
+  assert.throws(() => validateKitchen(k), /Doublons/);
 });
 test("only current-format backups are accepted", () => {
-  for (const version of [1, 2, 4])
+  for (const version of [1, 2, 3, 5])
     assert.throws(
       () =>
         parseBackup(
@@ -735,7 +738,7 @@ test("only current-format backups are accepted", () => {
     );
   assert.equal(
     parseBackup(JSON.stringify(fullBackup(emptyKitchen()))).version,
-    3,
+    4,
   );
 });
 test("Canadian French decimal input preserves unknown values and distinguishes zero temperature", () => {
@@ -746,25 +749,6 @@ test("Canadian French decimal input preserves unknown values and distinguishes z
   assert.equal(parseNumber("-10,5"), -10.5);
   assert.equal(parseNumber("0x10"), null);
   assert.equal(parseNumber("1,2,3"), null);
-});
-
-test("package comparison ignores JSON property order but detects changed contents", () => {
-  const p = tuna.purchasePackage!;
-  const reordered = {
-    basis: p.basis,
-    usableContent: p.usableContent,
-    netContent: p.netContent,
-    label: p.label,
-    id: p.id,
-  };
-  assert.equal(samePackageDefinition(p, reordered), true);
-  assert.equal(
-    samePackageDefinition(p, {
-      ...reordered,
-      usableContent: { amount: 140, unit: "g" },
-    }),
-    false,
-  );
 });
 
 test("a formerly incompatible draft recalculates when the saved anchor is corrected", () => {
