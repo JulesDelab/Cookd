@@ -52,7 +52,9 @@ export function scalingToForm(scaling: Scaling): ScalingForm {
 export function parseScaling(form: ScalingForm): Scaling | null {
   if (form.method === "portions") {
     const portions = parseAmount(form.portions);
-    return portions ? { method: "portions", portions } : null;
+    return portions && portions <= 1e9
+      ? { method: "portions", portions }
+      : null;
   }
   const amount = parseAmount(form.amount);
   return amount && form.ingredientId
@@ -117,7 +119,8 @@ export function resolveSession(
     factor > 1e12
   )
     return { error: "too-large" };
-  return { factor: clean(factor), portions: clean(portions) };
+  // Rounding 1/6 before multiplying by 480 produces a false excess over 80.
+  return { factor, portions: clean(portions) };
 }
 export function updateSessionInput(
   recipe: Recipe,

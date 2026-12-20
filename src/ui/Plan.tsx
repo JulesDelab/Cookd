@@ -76,7 +76,6 @@ export function Plan({
                                 .map((s) => s.recipeId)
                                 .concat(r.id),
                             },
-                            checked: [],
                           };
                         }).catch(() => {});
                       }}
@@ -115,7 +114,6 @@ export function Plan({
                         ...k.preferences,
                         subtractPantry: subtract,
                       },
-                      checked: [],
                     };
                   }).catch(() => {});
                 }}

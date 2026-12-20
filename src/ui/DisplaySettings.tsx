@@ -196,7 +196,6 @@ export function DisplaySettings({
                   : "Volume d’une cuillère à thé, en ml"}
               <input
                 type="text"
-                inputMode="decimal"
                 maxLength={250}
                 disabled={busy}
                 value={measures[key]}

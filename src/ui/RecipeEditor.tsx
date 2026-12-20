@@ -6,7 +6,6 @@ import {
   type Kitchen,
   type Ingredient,
   type RecipeForm,
-  type Recipe,
   type FormLine,
   newLine,
   id,
@@ -17,7 +16,14 @@ import {
   unitLabel,
 } from "../domain/model";
 import { IngredientPicker } from "./IngredientPicker";
-import { ErrorText, UnitSelect, OrderButtons, move, download } from "./common";
+import {
+  ErrorText,
+  UnitSelect,
+  OrderButtons,
+  move,
+  download,
+  Modal,
+} from "./common";
 import { fullBackup } from "../domain/backup";
 import { combineQuantities } from "../domain/units";
 import { InstructionEditor } from "./Instructions";
@@ -53,6 +59,7 @@ export function RecipeEditor({
     [errors, setErrors] = useState<Record<string, string>>({}),
     [saveError, setSaveError] = useState(""),
     [saving, setSaving] = useState(false),
+    [discarding, setDiscarding] = useState(false),
     [pasting, setPasting] = useState(false),
     [pasteNotice, setPasteNotice] = useState(""),
     [editorNotice, setEditorNotice] = useState("");
@@ -137,14 +144,13 @@ export function RecipeEditor({
       form.ingredients.filter((l) => l.ingredientId === ingredientId).length >
       1,
   );
-  async function save(status: Recipe["status"]) {
-    const r = formToRecipe(latest.current, status);
-    const found =
-      status === "ready" ? recipeErrors(r, kitchen.ingredients) : {};
+  async function save() {
+    const r = formToRecipe(latest.current, "ready");
+    const found = recipeErrors(r, kitchen.ingredients);
     setErrors(found);
     if (Object.keys(found).length) {
       setSaveError(
-        "Vérifiez les champs indiqués. Vous pouvez quand même enregistrer un brouillon incomplet.",
+        "Vérifiez les champs indiqués. Vous pouvez revenir à « Mes recettes » et reprendre votre brouillon plus tard.",
       );
       requestAnimationFrame(() =>
         document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
@@ -164,18 +170,27 @@ export function RecipeEditor({
             .concat(r.id),
         },
         draft: null,
-        checked: [],
-        ...(status === "draft" ? { selection: { remove: [r.id] } } : {}),
       }));
       draftSaved();
-      onClose(
-        status === "ready"
-          ? "Recette enregistrée sur cet appareil."
-          : "Brouillon enregistré sur cet appareil. Complétez-le avant de planifier vos repas.",
-      );
+      onClose("Recette enregistrée sur cet appareil.");
     } catch (e) {
       failDraft(latest.current, e);
       setSaveError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+  async function discard() {
+    setSaving(true);
+    try {
+      await cancelDraft();
+      await update(() => ({ draft: null }));
+      draftSaved();
+      onClose("Brouillon abandonné.");
+    } catch (e) {
+      failDraft(latest.current, e);
+      setSaveError(errorMessage(e));
+      setDiscarding(false);
     } finally {
       setSaving(false);
     }
@@ -216,7 +231,7 @@ export function RecipeEditor({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void save("ready");
+          void save();
         }}
         noValidate
       >
@@ -240,11 +255,7 @@ export function RecipeEditor({
                 Nombre de portions <span className="required">obligatoire</span>
                 <input
                   type="text"
-                  inputMode="decimal"
-                  min="0"
-                  max="1000000000"
                   maxLength={250}
-                  step="any"
                   value={form.portions}
                   aria-invalid={!!errors.portions}
                   onChange={(e) => patch("portions", e.target.value)}
@@ -277,8 +288,9 @@ export function RecipeEditor({
               <div>
                 <h2>Ingrédients</h2>
                 <p>
-                  Réutilisez les mêmes ingrédients pour que les quantités
-                  s’additionnent dans votre liste d’épicerie.
+                  Réutilisez les mêmes ingrédients pour additionner les
+                  quantités dans votre liste. Exemples de quantités : 0,5, 1/2,
+                  ½ ou 1 1/2.
                 </p>
               </div>
               <span className="step-badge">01</span>
@@ -389,10 +401,7 @@ export function RecipeEditor({
                           id={`amount-${l.id}`}
                           aria-label={`Quantité de l’ingrédient ${n + 1}`}
                           type="text"
-                          inputMode="decimal"
-                          min="0"
-                          max="1000000000"
-                          step="any"
+                          maxLength={250}
                           value={l.amount}
                           aria-invalid={!!errors[`amount-${n}`]}
                           onChange={(e) => row(n, { amount: e.target.value })}
@@ -573,17 +582,17 @@ export function RecipeEditor({
                         : "Brouillon enregistré sur cet appareil"}
               </strong>
               <small>
-                Complétez les brouillons avant de les ajouter aux repas.
+                Revenez à « Mes recettes » pour continuer plus tard.
               </small>
             </div>
             <div className="actions">
               <button
                 type="button"
-                className="secondary"
+                className="text-button danger"
                 disabled={saving}
-                onClick={() => void save("draft")}
+                onClick={() => setDiscarding(true)}
               >
-                Garder en brouillon
+                Abandonner le brouillon
               </button>
               <button type="submit" className="primary" disabled={saving}>
                 Enregistrer la recette
@@ -617,6 +626,33 @@ export function RecipeEditor({
           </div>
         </fieldset>
       </form>
+      {discarding && (
+        <Modal
+          title="Abandonner le brouillon ?"
+          onClose={() => setDiscarding(false)}
+        >
+          <p>
+            Les modifications en cours seront perdues. Les recettes déjà
+            enregistrées resteront intactes.
+          </p>
+          <div className="actions">
+            <button
+              className="secondary"
+              disabled={saving}
+              onClick={() => setDiscarding(false)}
+            >
+              Continuer la rédaction
+            </button>
+            <button
+              className="danger-button"
+              disabled={saving}
+              onClick={() => void discard()}
+            >
+              Confirmer l’abandon
+            </button>
+          </div>
+        </Modal>
+      )}
       {pasting && (
         <PastedPreparation
           onClose={() => {

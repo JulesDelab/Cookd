@@ -8,6 +8,7 @@ import { kitchenSchema } from "../src/domain/schema";
 import { validateKitchen } from "../src/domain/validation";
 import {
   fullBackup,
+  readBackup,
   parseBackup,
   applyImport,
   importChoices,
@@ -16,6 +17,124 @@ import { recoverRecipes } from "../src/domain/recovery";
 import { recipeToForm, newForm, emptyKitchen } from "../src/domain/model";
 import { DATABASE_VERSION, DATA_VERSION } from "../src/version";
 import { fixture, stock, selected } from "./fixtures";
+
+test("large UTF-8 kitchen exports restore via the file reader and survive reopening", async () => {
+  const source = fixture();
+  const text = "é".repeat(20000);
+  for (const recipe of source.recipes) {
+    recipe.steps = Array.from({ length: 500 }, (_, i) => ({
+      id: String(i),
+      text,
+    }));
+  }
+  const json = JSON.stringify(fullBackup(source), null, 2);
+  const file = new Blob([json], { type: "application/json" });
+  assert.ok(json.length > 20_000_000 && file.size > json.length);
+  const backup = await readBackup(file);
+  const name = crypto.randomUUID();
+  const repo = new IndexedDBRepository(name);
+  const current = await repo.load();
+  const restored = applyImport(current, backup, "replace", {}, "keep");
+  await repo.replaceKitchen(restored, current.revision);
+  repo.close();
+  const reopened = new IndexedDBRepository(name);
+  assert.deepEqual((await reopened.load()).recipes, source.recipes);
+  reopened.close();
+});
+
+test("checked groceries survive unrelated edits, only changed or removed rows reset", async () => {
+  const k = fixture();
+  const [a, b] = k.recipes;
+  k.ingredients.push({
+    ...k.ingredients[0],
+    name: "Lait",
+    id: "milk",
+    defaultUnit: "ml",
+  });
+  b.ingredients[0] = {
+    ...b.ingredients[0],
+    ingredientId: "milk",
+    amount: 1,
+    unit: "cup",
+  };
+  k.selection = [selected()];
+  k.checked = ["cheddar-id:g"];
+  const repo = new IndexedDBRepository(crypto.randomUUID());
+  let saved = await repo.replaceKitchen(k, 0);
+  const extra = selected(b.id, 4);
+  saved = await repo.commitChanges(
+    { selection: { put: [{ ...extra, includedInShopping: false }] } },
+    saved.revision,
+  );
+  saved = await repo.commitChanges(
+    { recipes: { put: [{ ...a, notes: "Updated" }] } },
+    saved.revision,
+  );
+  saved = await repo.commitChanges(
+    { pantry: { put: [stock(5, "ml", "milk")] } },
+    saved.revision,
+  );
+  saved = await repo.commitChanges(
+    { selection: { put: [extra] } },
+    saved.revision,
+  );
+  assert.deepEqual(saved.checked, ["cheddar-id:g"]);
+  saved = await repo.commitChanges(
+    { checked: ["cheddar-id:g", "milk:ml"] },
+    saved.revision,
+  );
+  saved = await repo.commitChanges(
+    { pantry: { put: [stock(50)] } },
+    saved.revision,
+  );
+  assert.deepEqual((await repo.load()).checked, ["milk:ml"]);
+  saved = await repo.commitChanges(
+    { checked: ["cheddar-id:g", "milk:ml"] },
+    saved.revision,
+  );
+  saved = await repo.commitChanges(
+    {
+      preferences: {
+        ...saved.preferences,
+        measures: { ...saved.preferences.measures, cup: 240 },
+      },
+    },
+    saved.revision,
+  );
+  assert.deepEqual(saved.checked, ["cheddar-id:g"]);
+  saved = await repo.commitChanges(
+    { recipes: { remove: [b.id] }, selection: { remove: [b.id] } },
+    saved.revision,
+  );
+  assert.deepEqual(saved.checked, ["cheddar-id:g"]);
+  saved = await repo.commitChanges(
+    { selection: { remove: [a.id] } },
+    saved.revision,
+  );
+  assert.deepEqual((await repo.load()).checked, []);
+  repo.close();
+});
+
+test("a raw fraction survives draft saves, reload and backup without overwriting the recipe", async () => {
+  const k = fixture();
+  const form = recipeToForm(k.recipes[0]);
+  form.ingredients[0].amount = "1 1/";
+  form.portions = "1,";
+  const repo = new IndexedDBRepository(crypto.randomUUID());
+  const saved = await repo.replaceKitchen(k, 0);
+  await repo.commitChanges(
+    { draft: { form, updatedAt: k.recipes[0].updatedAt } },
+    saved.revision,
+  );
+  const loaded = await repo.load();
+  assert.deepEqual(loaded.draft?.form, form);
+  assert.deepEqual(
+    parseBackup(JSON.stringify(fullBackup(loaded))).data.draft?.form,
+    form,
+  );
+  assert.deepEqual(loaded.recipes, k.recipes);
+  repo.close();
+});
 
 test("fresh initialization creates only current stores and subsequent loads perform no writes", async () => {
   const name = crypto.randomUUID(),

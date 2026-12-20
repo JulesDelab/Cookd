@@ -68,6 +68,31 @@ test("editing a saved recipe creates a valid recoverable form and preserves fiel
   assert.deepEqual({ ...saved, updatedAt: recipeA.updatedAt }, recipeA);
 });
 
+test("scaling and pantry subtraction respect exact package boundaries and genuine excess", () => {
+  const k = fixture();
+  k.recipes[0].portions = 6;
+  k.recipes[0].ingredients[0].amount = 480;
+  k.ingredients[0].packageAmount = 25;
+  k.selection = [selected("recipe-a", 1)];
+  for (const [available, shortage, packages] of [
+    [55, 25, 1],
+    [80, 0, 0],
+    [5, 75, 3],
+  ]) {
+    k.pantry = [stock(available)];
+    const row = shopping(k).rows[0];
+    assert.equal(row.required, 80);
+    assert.equal(row.shortage, shortage);
+    assert.equal(row.purchaseCount, packages);
+    assert.equal(row.remaining, 0);
+  }
+  k.pantry = [stock(55 - 1e-10)];
+  assert.equal(shopping(k).rows[0].purchaseCount, 2);
+  k.recipes[0].ingredients[0].amount = 6e-15;
+  k.pantry = [];
+  assert.equal(shopping(k).rows[0].purchaseCount, 1);
+});
+
 test("fractional package boundaries do not overbuy and tiny quantities stay visible", () => {
   const k = fixture();
   k.ingredients[0].packageAmount = 0.1;

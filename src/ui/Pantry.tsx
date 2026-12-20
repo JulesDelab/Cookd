@@ -104,7 +104,6 @@ export function Pantry({
               .map((p) => p.ingredientId)
               .concat(selected),
           },
-          checked: [],
         };
       });
       setError("");
@@ -183,7 +182,6 @@ export function Pantry({
                       Quantité totale disponible
                       <input
                         type="text"
-                        inputMode="decimal"
                         value={amount}
                         maxLength={250}
                         placeholder="Inconnue"
@@ -309,7 +307,7 @@ export function Pantry({
                     aria-label={`Retirer le suivi de ${label(i)}`}
                     onClick={() =>
                       void update((k) => {
-                        return { pantry: { remove: [i.id] }, checked: [] };
+                        return { pantry: { remove: [i.id] } };
                       })
                         .then(() => {
                           if (selected === i.id) choose("");

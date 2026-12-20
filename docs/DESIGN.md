@@ -7,7 +7,7 @@
 - Ingredient IDs establish identity. Equal names can refer to different ingredients.
 - Keep original quantities, units and preparation text. Apply scaling, conversions and display rounding without rewriting the recipe.
 - Distinguish unknown amounts, zero stock, availability and “to taste”. Derive groceries from selected sessions and subtract measured stock once. Checking an item never consumes stock.
-- Preserve raw editor input separately from saved incomplete recipes. Keep full-kitchen export and recovery available.
+- Preserve unfinished input in one autosaved editor draft. Keep full-kitchen export and recovery available.
 
 ## Proposed defaults
 

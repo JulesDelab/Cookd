@@ -7,7 +7,7 @@ Cookd is a personal recipe book with a French Canadian interface. Scale recipes,
 ## Everyday use
 
 1. In **Recettes**, choose **Ajouter votre première recette**. Enter portions, ingredients and steps. Use **Au goût** for ingredients without a measured amount. **Coller des étapes** lets you review pasted instructions before adding one step per line.
-2. Use **Mes recettes** to leave and resume unfinished typing. **Garder en brouillon** saves an incomplete recipe and can discard unrecognized quantities such as `1/2`. Use decimals such as `0,5`. Only complete recipes appear in meal planning.
+2. Enter decimals or fractions such as `0,5`, `1/2`, `½` or `1 1/2`. Use **Mes recettes** to leave and resume the autosaved draft, including unfinished input. Finish or discard it before starting another recipe. Only complete recipes appear in meal planning.
 3. In **Garde-manger**, record quantities or availability and find recipes that use an ingredient. Set its usual package size under **Gérer les ingrédients**. Enter missing conversions beside quantities.
 4. Use **Adapter les quantités** to scale by portions or one ingredient. Tap an underlined ingredient in the instructions to see its scaled total. Adjust units, rounding and household measures in **Ma cuisine → Affichage et mesures**.
 5. In **Repas et épicerie**, select recipes, review unresolved quantities and export the list. Checking items leaves pantry stock unchanged.
@@ -19,7 +19,7 @@ Cookd is a personal recipe book with a French Canadian interface. Scale recipes,
 - **Ma cuisine → Exporter toute la cuisine** saves recipes, ingredients, pantry, plans, checks, preferences and the active draft.
 - **Exporter la recette** saves one recipe, its ingredient definitions and kitchen preferences. Review the plain JSON for private notes and source details before sharing. A website link shares only the app.
 
-In **Ma cuisine**, select a v5 JSON file and review the preview. The importer accepts up to 20,000,000 bytes. Larger exports can exceed this limit. **Verify that a backup opens in preview before removing the original data.**
+In **Ma cuisine**, select a v5 JSON file and review the preview. Large backups need enough browser memory to read the file and enough local storage to restore it. **Verify the restore before removing the original data.**
 
 - **Merge** adds recipes and ingredients while keeping local pantry, plans, preferences and active draft. Review ingredient matches. Reused ingredients keep local conversions and package sizes.
 - **Replace** restores a full kitchen. Export your current kitchen first, then type `REMPLACER` to confirm.

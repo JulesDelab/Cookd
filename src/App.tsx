@@ -35,7 +35,7 @@ export default function App() {
       setNotice(
         kitchen.draft.form.id === form.id
           ? "Vos modifications en cours ont été récupérées."
-          : "Vous avez une recette en cours. Enregistrez-la comme brouillon avant d’en commencer une autre.",
+          : "Une recette est déjà en cours. Terminez-la ou abandonnez le brouillon avant d’en commencer une autre.",
       );
       return;
     }
@@ -147,10 +147,7 @@ export default function App() {
             informationForRecipes={informationForRecipes}
             kitchen={kitchen}
             update={update}
-            onAdd={() => {
-              if (kitchen.draft) setEditor(kitchen.draft.form);
-              else void edit(newForm());
-            }}
+            onAdd={() => void edit(newForm())}
             onEdit={(f) => void edit(f)}
             onResume={() => kitchen.draft && setEditor(kitchen.draft.form)}
           />

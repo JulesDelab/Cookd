@@ -9,7 +9,7 @@ import {
   displayNumber,
 } from "../domain/model";
 import {
-  parseBackup,
+  readBackup,
   fullBackup,
   importChoices,
   applyImport,
@@ -31,7 +31,7 @@ export function Settings({
   const [backup, setBackup] = useState<Backup | null>(null),
     [previewRevision, setPreviewRevision] = useState(kitchen.revision),
     [choices, setChoices] = useState<Record<string, string>>({}),
-    [mode, setMode] = useState<"merge" | "replace">("merge"),
+    [mode, setMode] = useState<"" | "merge" | "replace">(""),
     [recipeMode, setRecipeMode] = useState<"keep" | "copy">("keep"),
     [reviewed, setReviewed] = useState(false),
     [replacement, setReplacement] = useState(""),
@@ -43,22 +43,26 @@ export function Settings({
     setError("");
     setMessage("");
     setBackup(null);
+    setBusy(true);
     try {
-      if (file.size > 20_000_000)
-        throw new Error("Choisissez une sauvegarde de moins de 20 Mo.");
-      const b = parseBackup(await file.text());
+      const b = await readBackup(file);
       setBackup(b);
       setPreviewRevision(kitchen.revision);
-      setChoices(importChoices(kitchen, b.data));
-      setMode("merge");
+      // A full restore doesn't need a comparison of every pair of ingredients.
+      const single = b.format === "cookd-recipe";
+      setChoices(single ? importChoices(kitchen, b.data) : {});
+      setMode(single ? "merge" : "");
+      setRecipeMode("keep");
       setReviewed(false);
       setReplacement("");
     } catch (e) {
       setError(errorMessage(e));
+    } finally {
+      setBusy(false);
     }
   }
   async function apply() {
-    if (!backup) return;
+    if (!backup || !mode) return;
     setError("");
     if (mode === "replace" && replacement !== "REMPLACER") {
       setError("Tapez REMPLACER pour confirmer la restauration complète.");
@@ -137,6 +141,7 @@ export function Settings({
               <span aria-hidden="true">Choisir un fichier JSON</span>
               <input
                 type="file"
+                disabled={busy}
                 accept=".json,application/json"
                 onChange={(e) => {
                   void read(e.target.files?.[0]);
@@ -147,7 +152,7 @@ export function Settings({
           </label>
           <ErrorText>{error}</ErrorText>
           <p role="status" className="success">
-            {message}
+            {busy && !backup ? "Lecture de la sauvegarde…" : message}
           </p>
           {backup && (
             <div className="import-preview form-stack">
@@ -161,8 +166,20 @@ export function Settings({
                 Mode d’importation
                 <select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as typeof mode)}
+                  onChange={(e) => {
+                    const next = e.target.value as typeof mode;
+                    if (next === "merge")
+                      setChoices(importChoices(kitchen, backup.data));
+                    setMode(next);
+                    setReviewed(false);
+                    setReplacement("");
+                  }}
                 >
+                  {!mode && (
+                    <option value="" disabled>
+                      Choisir une action
+                    </option>
+                  )}
                   <option value="merge">
                     Fusionner les recettes avec ma cuisine
                   </option>
@@ -247,7 +264,7 @@ export function Settings({
                     ingrédients choisis.
                   </label>
                 </>
-              ) : (
+              ) : mode === "replace" ? (
                 <div className="notice warning">
                   <p>
                     Cette opération remplace vos recettes, ingrédients,
@@ -262,7 +279,7 @@ export function Settings({
                     />
                   </label>
                 </div>
-              )}
+              ) : null}
               <div className="actions">
                 <button
                   className="secondary"
@@ -273,7 +290,7 @@ export function Settings({
                 </button>
                 <button
                   className="primary"
-                  disabled={busy}
+                  disabled={busy || !mode}
                   onClick={() => void apply()}
                 >
                   {busy ? "Importation…" : "Importer"}

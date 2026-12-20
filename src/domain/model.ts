@@ -152,8 +152,30 @@ export const newForm = (): RecipeForm => ({
 });
 export const positive = (n: unknown): n is number =>
   typeof n === "number" && Number.isFinite(n) && n > 0;
+// Expand just the fraction glyph so "1½" doesn't normalize to "11⁄2".
+function expandFraction(value: string) {
+  const glyph = /^([+-]?)(\d*)\s*([¼½¾⅐-⅞])$/u.exec(value);
+  if (!glyph) return value;
+  const [, sign, whole, part] = glyph;
+  return sign + (whole ? whole + " " : "") + part.normalize("NFKC");
+}
 export function parseNumber(s: string): number | null {
   const text = s.trim().replace(",", ".");
+  const fraction = /^([+-]?)(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)$/u.exec(
+    expandFraction(text),
+  );
+  if (fraction) {
+    const whole = Number(fraction[2] ?? 0);
+    const numerator = Number(fraction[3]);
+    const denominator = Number(fraction[4]);
+    if (
+      !denominator ||
+      ![whole, numerator, denominator].every(Number.isSafeInteger)
+    )
+      return null;
+    if (fraction[2] && numerator >= denominator) return null;
+    return (fraction[1] === "-" ? -1 : 1) * (whole + numerator / denominator);
+  }
   if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text)) return null;
   const n = Number(text);
   return Number.isFinite(n) ? n : null;
@@ -205,10 +227,15 @@ export function recipeToForm(r: Recipe): RecipeForm {
     })),
   };
 }
+// A trailing decimal separator is useful while typing, but a final save
+// would silently strip it when replacing the raw editor with numbers.
+function completedAmount(input: string) {
+  return /[.,]$/.test(input.trim()) ? null : parseAmount(input);
+}
 export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
   return {
     ...structuredClone(f),
-    portions: parseAmount(f.portions),
+    portions: completedAmount(f.portions),
     tags: [
       ...new Set(
         f.tags
@@ -221,7 +248,7 @@ export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
     ingredients: f.ingredients.map((l) => ({
       ...structuredClone(l),
       ingredientId: l.ingredientId || null,
-      amount: l.kind === "taste" ? null : parseAmount(l.amount),
+      amount: l.kind === "taste" ? null : completedAmount(l.amount),
     })),
     updatedAt: new Date().toISOString(),
   };
@@ -232,8 +259,8 @@ export function recipeErrors(
 ): Record<string, string> {
   const e: Record<string, string> = {};
   if (!r.title.trim()) e.title = "Donnez un nom à votre recette.";
-  if (!positive(r.portions))
-    e.portions = "Entrez un nombre de portions supérieur à zéro.";
+  if (!positive(r.portions) || r.portions > 1e9)
+    e.portions = "Entrez un nombre de portions positif, jusqu’à 1 000 000 000.";
   if (!r.ingredients.length) e.ingredients = "Ajoutez au moins un ingrédient.";
   const seen = new Set<string>();
   r.ingredients.forEach((l, n) => {

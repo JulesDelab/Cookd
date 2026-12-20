@@ -82,7 +82,6 @@ export function SessionControls({
             .map((s) => s.recipeId)
             .concat(recipe.id),
         },
-        checked: [],
       };
     }).catch((e) => setSaveError(errorMessage(e)));
   }
@@ -117,7 +116,6 @@ export function SessionControls({
           Portions souhaitées
           <input
             type="text"
-            inputMode="decimal"
             maxLength={250}
             value={form.portions}
             aria-label={`Portions souhaitées pour ${recipe.title}`}
@@ -174,7 +172,6 @@ export function SessionControls({
               Quantité à utiliser
               <input
                 type="text"
-                inputMode="decimal"
                 maxLength={250}
                 aria-label={`Quantité à utiliser pour ${recipe.title}`}
                 value={form.amount}
@@ -246,7 +243,6 @@ export function SessionControls({
                     .map((s) => s.recipeId)
                     .concat(recipe.id),
                 },
-                checked: [],
               };
             }).catch((e) => setSaveError(errorMessage(e)));
           }}

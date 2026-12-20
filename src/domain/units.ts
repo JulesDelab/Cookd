@@ -97,7 +97,7 @@ export function conversionTo(
   const amount = start.amount * factor;
   return !Number.isFinite(amount) || amount > 1e12
     ? { error: "too-large", unit: q.unit }
-    : { amount: clean(amount), unit: target };
+    : { amount, unit: target };
 }
 function targetUnit(
   ingredient: Ingredient | undefined,

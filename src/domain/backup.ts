@@ -47,9 +47,20 @@ export function recipeFilename(title: string): string {
   const reserved = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(stem);
   return `${reserved ? "recette-" : ""}${stem}.json`;
 }
+// Export and import share the same schema bounds, including per-step text limits.
+// A valid kitchen can span many recipes and exceed 20 MB in UTF-8.
+export async function readBackup(file: Blob): Promise<Backup> {
+  let text: string;
+  try {
+    text = await file.text();
+  } catch {
+    throw new Error(
+      "Impossible de lire cette sauvegarde. Vérifiez le fichier et la mémoire disponible.",
+    );
+  }
+  return parseBackup(text);
+}
 export function parseBackup(raw: string): Backup {
-  if (raw.length > 20_000_000)
-    throw new Error("Choisissez une sauvegarde de moins de 20 Mo.");
   let value: unknown;
   try {
     value = JSON.parse(raw.replace(/^\uFEFF/, ""));
@@ -134,10 +145,7 @@ export function applyImport(
       throw new Error(
         "Seule une sauvegarde complète peut remplacer votre cuisine.",
       );
-    return validateKitchen({
-      ...structuredClone(incoming),
-      revision: current.revision,
-    });
+    return { ...incoming, revision: current.revision };
   }
   const next = structuredClone(current),
     mapping = new Map<string, string>();

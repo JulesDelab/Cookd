@@ -9,7 +9,6 @@ import {
 import {
   calculationQuantity,
   preferredPurchase,
-  clean,
   type Measures,
   conversionTo,
 } from "./units";
@@ -47,6 +46,28 @@ export interface ShoppingRow {
   remaining?: number;
   purchaseLabel?: string;
 }
+// Sum the unrounded conversions before comparing totals. Compensate for
+// small terms that would otherwise be lost when added to a much larger one.
+function total(values: number[]) {
+  let sum = 0,
+    correction = 0;
+  for (const value of values) {
+    const term = value - correction;
+    const next = sum + term;
+    correction = next - sum - term;
+    sum = next;
+  }
+  return sum;
+}
+
+// Compare at the scale of the actual operands, without a fixed minimum amount.
+function difference(a: number, b: number) {
+  const delta = a - b;
+  return Math.abs(delta) <= 8 * Number.EPSILON * Math.max(a, b)
+    ? 0
+    : Number(delta.toPrecision(15));
+}
+
 function stockFor(
   p: PantryItem | undefined,
   unit: Unit,
@@ -67,8 +88,8 @@ function stockFor(
       state: p.availability,
       incompatible: false,
     };
-  let available = 0,
-    known = true,
+  const amounts: number[] = [];
+  let known = true,
     incompatible = false;
   for (const q of p.quantities) {
     if (q.amount === 0) continue;
@@ -76,8 +97,9 @@ function stockFor(
     if ("error" in c || c.unit !== unit) {
       known = false;
       incompatible = true;
-    } else available += c.amount;
+    } else amounts.push(c.amount);
   }
+  const available = total(amounts);
   if (!Number.isFinite(available) || available > 1e12)
     return {
       available: 0,
@@ -86,7 +108,7 @@ function stockFor(
       incompatible: true,
     };
   return {
-    available: clean(available),
+    available,
     known,
     state: "measured" as const,
     incompatible,
@@ -97,6 +119,9 @@ export function shopping(
   subtractPantry = k.preferences.subtractPantry,
 ) {
   const rows = new Map<string, ShoppingRow>(),
+    requirements = new Map<string, number[]>(),
+    multipleUnits = new Set<string>(),
+    seenIngredients = new Set<string>(),
     issues: CalculationIssue[] = [],
     taste = new Set<string>();
   const selected = new Map(k.selection.map((s) => [s.recipeId, s]));
@@ -164,21 +189,24 @@ export function shopping(
         stockState: "unknown",
         sources: [],
       };
-      row.required = clean(row.required + c.amount);
+      if (!requirements.has(key)) {
+        requirements.set(key, []);
+        if (seenIngredients.has(i.id)) multipleUnits.add(i.id);
+        seenIngredients.add(i.id);
+      }
+      requirements.get(key)!.push(c.amount);
       row.sources.push(quantity);
       rows.set(key, row);
     }
   }
   for (const row of rows.values()) {
+    row.required = total(requirements.get(row.key)!);
     if (!Number.isFinite(row.required) || row.required > 1e12) {
       issues.push({ code: "too-large", ingredientId: row.ingredient.id });
       row.shortage = NaN;
       continue;
     }
-    if (
-      [...rows.values()].filter((r) => r.ingredient.id === row.ingredient.id)
-        .length > 1
-    )
+    if (multipleUnits.has(row.ingredient.id))
       issues.push({
         code: "incompatible-requirements",
         ingredientId: row.ingredient.id,
@@ -192,7 +220,8 @@ export function shopping(
         row.ingredient,
       );
       row.available = stock.available;
-      row.stockKnown = stock.known || stock.available >= row.required;
+      row.stockKnown =
+        stock.known || difference(row.required, stock.available) <= 0;
       row.stockState = stock.state;
       if (stock.incompatible)
         issues.push({
@@ -205,19 +234,21 @@ export function shopping(
       row.stockKnown = true;
       row.stockState = "not-subtracted";
     }
-    row.shortage = Math.max(0, clean(row.required - row.available));
+    row.shortage = Math.max(0, difference(row.required, row.available));
     const purchase = preferredPurchase(row.ingredient, k.preferences.measures);
     if (
       !("error" in purchase.converted) &&
       purchase.converted.unit === row.unit
     ) {
-      row.purchaseCount = Math.ceil(
-        clean(row.shortage / purchase.converted.amount),
-      );
-      row.remaining = clean(
-        clean(
-          row.available + clean(row.purchaseCount * purchase.converted.amount),
-        ) - row.required,
+      const size = purchase.converted.amount;
+      const whole = Math.floor(row.shortage / size);
+      // Compare against total coverage, including stock, to avoid magnifying
+      // a subtraction error when only a small part of the need is missing.
+      const gap = difference(row.required, row.available + whole * size);
+      row.purchaseCount = whole + (gap > 0 ? 1 : 0);
+      row.remaining = Math.max(
+        0,
+        difference(row.available + row.purchaseCount * size, row.required),
       );
       row.purchaseLabel = "emballage habituel";
     }

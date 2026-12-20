@@ -80,7 +80,6 @@ export function IngredientEditor({
         Quantité dans un emballage habituel
         <input
           type="text"
-          inputMode="decimal"
           value={pack}
           maxLength={250}
           placeholder="Facultatif"

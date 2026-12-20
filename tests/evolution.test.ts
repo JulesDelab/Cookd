@@ -375,6 +375,91 @@ test("usual packages can be suggested from an explicitly supplied counted-unit w
   assert.equal(shopping(k).rows[0].remaining, 20);
   assert.equal(k.recipes[0].ingredients[0].amount, 100);
 });
+test("fractions and mixed numbers are complete tokens and share the decimal quantity rules", () => {
+  for (const value of ["1/2", "½", "1 ⁄ 2", "0,5"])
+    assert.equal(parseAmount(value), 0.5);
+  for (const value of ["1 1/2", "1½", "1 ½", "3/2"])
+    assert.equal(parseAmount(value), 1.5);
+  for (const value of [
+    "1/",
+    "1 1/",
+    "/2",
+    "1/0",
+    "1/2/3",
+    "½2",
+    "1/½",
+    "1/2 g",
+    "1 3/2",
+    "-1/2",
+    "0/2",
+  ]) {
+    assert.equal(parseAmount(value), null, value);
+  }
+  assert.equal(parseNumber("0/2"), 0);
+});
+
+test("a final save requires completing a trailing decimal separator", () => {
+  const k = fixture();
+  const form = recipeToForm(k.recipes[0]);
+  form.portions = "1,";
+  form.ingredients[0].amount = "3.";
+  const errors = recipeErrors(formToRecipe(form, "ready"), k.ingredients);
+  assert.ok(errors.portions && errors["amount-0"]);
+  assert.equal(form.portions, "1,");
+  assert.equal(form.ingredients[0].amount, "3.");
+});
+
+test("recipe and scaling forms use parsed fractions with ingredient conversions", () => {
+  const k = fixture();
+  const form = recipeToForm(k.recipes[0]);
+  form.ingredients[0].unit = "cup";
+  form.ingredients[0].amount = "1 1/";
+  assert.ok(
+    recipeErrors(formToRecipe(form, "ready"), k.ingredients)["amount-0"],
+  );
+  assert.equal(form.ingredients[0].amount, "1 1/");
+  form.ingredients[0].amount = "½";
+  const recipe = formToRecipe(form, "ready");
+  k.recipes = [recipe];
+  k.ingredients[0].conversionRates = [{ from: "cup", to: "g", factor: 120 }];
+  assert.equal(recipe.ingredients[0].amount, 0.5);
+  assert.deepEqual(
+    convertQuantity(
+      recipe.ingredients[0],
+      false,
+      k.preferences.measures,
+      k.ingredients[0],
+    ),
+    { amount: 60, unit: "g" },
+  );
+  const scale = (amount: string) =>
+    updateSessionInput(
+      recipe,
+      selected(),
+      {
+        method: "ingredient",
+        ingredientId: k.ingredients[0].id,
+        portions: "",
+        amount,
+        unit: "cup",
+      },
+      k.preferences.measures,
+      k.ingredients,
+    );
+  k.selection = [scale("1/")];
+  assert.equal(shopping(k).issues[0].code, "incomplete-session");
+  assert.equal(k.selection[0].inputDraft?.amount, "1/");
+  k.selection = [scale("1 1/2")];
+  assert.equal(shopping(k).rows[0].required, 180);
+  k.selection = [
+    updateSessionInput(recipe, selected(), {
+      ...scalingToForm(selected().scaling),
+      portions: "1/2",
+    }),
+  ];
+  assert.equal(shopping(k).rows[0].required, 15);
+});
+
 test("invalid session drafts persist and suspend previous requirements instead of retaining stale totals", () => {
   const k = fixture(),
     initial = selected(),

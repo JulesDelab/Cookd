@@ -150,10 +150,17 @@ test("duration and temperature visibility remain independent across the whole re
     minutes: null,
     temperature: null,
   });
-  assert.doesNotMatch(panel(["10min", "20min à 180C"]), /Cuisson/);
-  assert.match(panel(["10min", "20min à 180C"]), /Four/);
-  assert.match(panel(["20min à 180C", "350F"]), /Cuisson/);
-  assert.doesNotMatch(panel(["20min à 180C", "350F"]), />Four</);
+  assert.doesNotMatch(panel(["10min", "20min à 180C"]), /Durée/);
+  assert.match(panel(["10min", "20min à 180C"]), /Température/);
+  assert.match(panel(["20min à 180C", "350F"]), /Durée/);
+  assert.doesNotMatch(panel(["20min à 180C", "350F"]), />Température</);
+});
+
+test("a detected rest and chilling temperature carry neutral labels", () => {
+  const html = panel(["Laisser reposer 20 minutes à 5 °C."]);
+  assert.match(html, /Durée/);
+  assert.match(html, /Température/);
+  assert.doesNotMatch(html, /Cuisson|Four/);
 });
 
 test("recognized temperatures use preferred C/F conversion and existing rounding increments", () => {

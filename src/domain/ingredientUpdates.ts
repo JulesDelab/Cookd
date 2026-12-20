@@ -15,6 +15,7 @@ export function replaceIngredient(kitchen: Kitchen, ingredient: Ingredient) {
     const nextKeys = shopping(kitchen)
       .rows.filter((r) => r.ingredient.id === ingredient.id)
       .map((r) => r.key);
-    kitchen.checked = [...new Set([...kitchen.checked, ...nextKeys])];
+    if (nextKeys.some((key) => !kitchen.checked.includes(key)))
+      kitchen.checked = [...new Set([...kitchen.checked, ...nextKeys])];
   }
 }

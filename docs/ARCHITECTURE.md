@@ -19,7 +19,7 @@ See the [README](../README.md) for setup, backup instructions and verification. 
 
 - **Ingredients** have stable IDs, a name, a default unit (`g`, `ml` or `piece`), an optional usual package amount in that unit and ingredient-specific conversion rates. Name matches suggest candidates. Equal names can refer to different IDs.
 - **Ready recipes** require a title, positive portions, at least one ingredient and at least one nonempty step. Each ingredient appears once with a positive amount or “to taste”. Copies get new recipe, line and step IDs and keep ingredient references.
-- **Drafts** have two representations. The single active editor keeps raw strings. Saved incomplete recipes use parsed numbers or null and can contain duplicate lines pending review.
+- **Draft** autosaves the single active editor with raw strings. Completed recipes store parsed numeric quantities. Existing v5 incomplete recipes remain editable.
 - **Pantry** records hold measured entries or an availability state per ingredient. Zero means known empty, null means unknown and a missing record means untracked.
 - **Sessions** keep one scaling choice per recipe, an optional unfinished input and explicit shopping inclusion. Invalid input suspends calculation. A preview can update ingredient hints before persistence finishes.
 
@@ -31,7 +31,7 @@ See the [README](../README.md) for setup, backup instructions and verification. 
 
 [shopping.ts](../src/domain/shopping.ts) groups compatible requirements by ingredient and unit, then optionally subtracts measured stock once. Unknown stock makes suggestions conditional. Missing conversions and incompatible quantities remain visible in partial lists and exports.
 
-Purchase counts round uncovered amounts up to whole packages when a usual size is defined. Intermediate rounding to 12 significant digits can produce an extra package at an exact boundary. Shopping totals are derived. Checkmarks persist separately and never consume pantry stock.
+Purchase counts round up to whole packages after comparing total coverage with the requirement at floating-point precision. Unrelated edits keep shopping checks. Changed requirements, shortages or purchase counts reset affected checks. Checking a row never consumes pantry stock.
 
 ## Preparation and display
 

@@ -1,6 +1,7 @@
 import type { Kitchen } from "../domain/model";
 import { kitchenSchema } from "../domain/schema";
 import { normalizeName } from "../domain/ingredients";
+import { shopping } from "../domain/shopping";
 import {
   unique,
   validateRecipe,
@@ -116,6 +117,25 @@ export function changesBetween(
 }
 
 type RecordMaps = { [P in Collection]: Map<string, Kitchen[P][number]> };
+// Checkmarks describe the shopping result. Compare both snapshots so that
+// unrelated edits, including edits to excluded recipes, leave progress alone.
+function unchangedChecks(current: Kitchen, next: Kitchen) {
+  const before = new Map(shopping(current).rows.map((row) => [row.key, row]));
+  const after = new Map(shopping(next).rows.map((row) => [row.key, row]));
+  return current.checked.filter((key) => {
+    const old = before.get(key),
+      row = after.get(key);
+    return (
+      old &&
+      row &&
+      old.required === row.required &&
+      old.shortage === row.shortage &&
+      old.stockKnown === row.stockKnown &&
+      old.purchaseCount === row.purchaseCount
+    );
+  });
+}
+
 /** Indexes are built on load, then changed incrementally only after durable commits. */
 export class KitchenIndex {
   readonly records: RecordMaps;
@@ -250,6 +270,21 @@ export class KitchenIndex {
       const value = get("selection", id);
       if (value)
         validateSession(value, (key) => get("recipes", key), ingredient);
+    }
+    if (
+      current.checked.length &&
+      !changes.checked &&
+      (changes.recipes ||
+        changes.selection ||
+        changes.pantry ||
+        changes.ingredients ||
+        changes.preferences)
+    ) {
+      const checked = unchangedChecks(current, next);
+      if (checked.length !== current.checked.length) {
+        changes.checked = checked;
+        next.checked = checked;
+      }
     }
     return { next, changes };
   }

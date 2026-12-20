@@ -106,7 +106,6 @@ export function QuantityDetails({
             {unitLabel(spec.to)}
             <input
               type="text"
-              inputMode="decimal"
               maxLength={250}
               value={value}
               aria-invalid={!!error}

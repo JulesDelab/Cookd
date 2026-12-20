@@ -58,8 +58,6 @@ export function Library({
     .filter(
       (r) =>
         (filter !== "favourites" || r.favourite) &&
-        (filter !== "drafts" || r.status === "draft") &&
-        (filter !== "ready" || r.status === "ready") &&
         normalizeName(
           [
             r.title,
@@ -105,7 +103,7 @@ export function Library({
           <div>
             <span className="eyebrow">
               {detail.status === "draft"
-                ? "BROUILLON · À COMPLÉTER"
+                ? "RECETTE À COMPLÉTER"
                 : "DE VOTRE LIVRE DE RECETTES"}
             </span>
             <h1>{detail.title || "Brouillon sans nom"}</h1>
@@ -220,9 +218,14 @@ export function Library({
           </div>
         </div>
         <div className="actions detail-actions">
-          <button className="secondary" onClick={() => void duplicate(detail)}>
-            Dupliquer la recette
-          </button>
+          {detail.status === "ready" && (
+            <button
+              className="secondary"
+              onClick={() => void duplicate(detail)}
+            >
+              Dupliquer la recette
+            </button>
+          )}
           <button
             className="secondary"
             onClick={() =>
@@ -267,7 +270,6 @@ export function Library({
                       ...(k.draft?.form.id === deleting.id
                         ? { draft: null }
                         : {}),
-                      checked: [],
                     };
                   })
                     .then(() => {
@@ -360,8 +362,6 @@ export function Library({
               {[
                 ["all", "Toutes"],
                 ["favourites", "Favoris"],
-                ["ready", "Complètes"],
-                ["drafts", "Brouillons"],
               ].map(([key, text]) => (
                 <button
                   key={key}
@@ -382,7 +382,7 @@ export function Library({
                 onClick={() => selectRecipe(r.id)}
               >
                 <span className="card-top">
-                  {r.status === "draft" ? "BROUILLON" : "VOTRE RECETTE"}
+                  {r.status === "draft" ? "À COMPLÉTER" : "VOTRE RECETTE"}
                   <span>{r.favourite ? "♥" : "↗"}</span>
                 </span>
                 <span className="recipe-card-body">
