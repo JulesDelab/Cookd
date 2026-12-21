@@ -7,9 +7,10 @@
     "dev": "vite --host 127.0.0.1",
     "typecheck": "tsc --noEmit",
     "format": "prettier --write src tests *.json *.jsonc *.ts index.html README.md docs/*.md",
-    "test": "tsx --test tests/domain.test.ts tests/storage.test.ts tests/evolution.test.ts tests/display.test.ts tests/measures.test.ts tests/recovery.test.ts tests/ingredientHandling.test.ts tests/ingredientMentions.test.ts tests/recipeInformation.test.ts tests/autosave.test.ts tests/recordStorage.test.ts tests/temperatures.test.ts tests/preparationLimits.test.ts",
+    "test": "tsx --test tests/domain.test.ts tests/storage.test.ts tests/evolution.test.ts tests/display.test.ts tests/measures.test.ts tests/recovery.test.ts tests/ingredientHandling.test.ts tests/ingredientMentions.test.ts tests/recipeInformation.test.ts tests/autosave.test.ts tests/recordStorage.test.ts tests/temperatures.test.ts tests/preparationLimits.test.ts tests/cloud.test.ts",
     "build": "npm test && npm run typecheck && vite build",
-    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort"
+    "preview": "vite preview --host 127.0.0.1 --port 4173 --strictPort",
+    "test:postgres": "tsx --test tests/postgres.test.ts"
   },
   "dependencies": {
     "idb": "8.0.4",
@@ -23,6 +24,7 @@
     "@types/react-dom": "^19.0.0",
     "fake-indexeddb": "^6.0.0",
     "prettier": "^3.9.10",
+    "supabase": "^3.7.0",
     "tsx": "^4.0.0",
     "typescript": "^5.9.0",
     "vite": "8.3.4",

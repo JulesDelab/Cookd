@@ -8,8 +8,13 @@ import {
   parseAmount,
   unitLabel,
 } from "../domain/model";
-import { ingredientErrors, matches } from "../domain/ingredients";
+import {
+  ingredientErrors,
+  matches,
+  normalizeName,
+} from "../domain/ingredients";
 import { Modal, ErrorText } from "./common";
+import { ingredientSuggestions } from "../cloud/suggestions";
 export function IngredientEditor({
   initial,
   name = "",
@@ -124,6 +129,7 @@ export function IngredientPicker({
   value,
   onChange,
   onCreate,
+  showTemplates = false,
   index,
 }: {
   buttonId?: string;
@@ -132,19 +138,54 @@ export function IngredientPicker({
   onChange: (id: string, created?: Ingredient) => void;
   onCreate: (ingredient: Ingredient) => Promise<void>;
   index: number;
+  showTemplates?: boolean;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
     [create, setCreate] = useState(false),
+    [savingTemplate, setSavingTemplate] = useState(false),
+    [templateError, setTemplateError] = useState(""),
     [candidate, setCandidate] = useState<Ingredient | null>(null);
   const selected = ingredients.find((i) => i.id === value);
   const suggestions = query.trim()
     ? matches(query, ingredients)
     : ingredients.map((ingredient) => ({ ingredient, score: 1, exact: true }));
+  const templates = showTemplates
+    ? ingredientSuggestions.filter(
+        ({ name }) =>
+          normalizeName(name).includes(normalizeName(query)) &&
+          !ingredients.some(
+            (ingredient) =>
+              normalizeName(ingredient.name) === normalizeName(name),
+          ),
+      )
+    : [];
+  async function selectTemplate(
+    template: (typeof ingredientSuggestions)[number],
+  ) {
+    setSavingTemplate(true);
+    setTemplateError("");
+    try {
+      const ingredient = {
+        ...template,
+        id: id(),
+        packageAmount: null,
+        conversionRates: [],
+      };
+      await onCreate(ingredient);
+      onChange(ingredient.id, ingredient);
+      close();
+    } catch (error) {
+      setTemplateError(errorMessage(error));
+    } finally {
+      setSavingTemplate(false);
+    }
+  }
   const close = () => {
     setOpen(false);
     setCreate(false);
     setCandidate(null);
+    setTemplateError("");
   };
   return (
     <div>
@@ -215,6 +256,23 @@ export function IngredientPicker({
                   </button>
                 ))}
               </div>
+              {templates.length > 0 && (
+                <div className="match-list">
+                  {templates.map((template) => (
+                    <button
+                      type="button"
+                      className="match"
+                      key={template.name}
+                      disabled={savingTemplate}
+                      onClick={() => void selectTemplate(template)}
+                    >
+                      <strong>{template.name}</strong>
+                      <small>Ajouter · {unitLabel(template.defaultUnit)}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <ErrorText>{templateError}</ErrorText>
               {candidate && (
                 <div className="notice">
                   <p>
@@ -234,7 +292,7 @@ export function IngredientPicker({
                   </button>
                 </div>
               )}
-              {!suggestions.length && (
+              {!suggestions.length && !templates.length && (
                 <p className="muted">
                   Aucun ingrédient correspondant pour le moment.
                 </p>

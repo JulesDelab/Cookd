@@ -30,6 +30,11 @@ import { InstructionEditor } from "./Instructions";
 import { QuantityDetails } from "./QuantityDetails";
 import { appendPreparationSteps } from "../domain/pastedPreparation";
 import { PastedPreparation } from "./PastedPreparation";
+import {
+  parseSavedForm,
+  rawTagsLimit,
+  recipeDraftSchema,
+} from "../cloud/schema";
 export function RecipeEditor({
   initial,
   kitchen,
@@ -42,6 +47,7 @@ export function RecipeEditor({
   draftSaved,
   draftState,
   draftError,
+  cloud,
 }: {
   initial: RecipeForm;
   kitchen: Kitchen;
@@ -54,6 +60,11 @@ export function RecipeEditor({
   draftSaved: () => void;
   draftState: AutosaveState;
   draftError: string;
+  cloud?: {
+    editing: boolean;
+    save: (form: RecipeForm) => Promise<void>;
+    discard: () => Promise<void>;
+  };
 }) {
   const [form, setForm] = useState(initial),
     [errors, setErrors] = useState<Record<string, string>>({}),
@@ -99,22 +110,25 @@ export function RecipeEditor({
     );
   }
   function chooseIngredient(
-    index: number,
+    lineId: string,
     ingredientId: string,
     created?: Ingredient,
   ) {
-    const duplicate = form.ingredients.find(
+    const current = latest.current;
+    const index = current.ingredients.findIndex((line) => line.id === lineId);
+    if (index < 0) return;
+    const duplicate = current.ingredients.find(
       (l, n) => n !== index && l.ingredientId === ingredientId,
     );
     if (duplicate) {
       if (
-        !form.ingredients[index].ingredientId &&
-        !form.ingredients[index].amount.trim()
+        !current.ingredients[index].ingredientId &&
+        !current.ingredients[index].amount.trim()
       )
-        patch(
-          "ingredients",
-          form.ingredients.filter((_, n) => n !== index),
-        );
+        change({
+          ...current,
+          ingredients: current.ingredients.filter((_, n) => n !== index),
+        });
       setEditorNotice(
         "Cet ingrédient est déjà présent. Modifiez sa quantité dans la ligne existante.",
       );
@@ -125,16 +139,18 @@ export function RecipeEditor({
     }
     const ingredient =
       created || kitchen.ingredients.find((i) => i.id === ingredientId);
-    const line = form.ingredients[index];
+    const line = current.ingredients[index];
     const unit =
       ingredientId !== line.ingredientId &&
       !line.amount.trim() &&
       ingredient?.defaultUnit
         ? ingredient.defaultUnit
         : line.unit;
-    row(index, {
-      ingredientId,
-      unit,
+    change({
+      ...current,
+      ingredients: current.ingredients.map((line, n) =>
+        n === index ? { ...line, ingredientId, unit } : line,
+      ),
     });
   }
   const duplicateIds = [
@@ -157,22 +173,46 @@ export function RecipeEditor({
       );
       return;
     }
+    if (cloud) {
+      const raw = recipeDraftSchema.safeParse({
+        form: latest.current,
+        base: null,
+      });
+      const parsed = raw.success ? parseSavedForm(raw.data.form) : raw;
+      if (!parsed.success) {
+        const invalidTags = parsed.error.issues.some(
+          ({ path }) => path[0] === "tags" || path[1] === "tags",
+        );
+        setSaveError(
+          invalidTags
+            ? "Utilisez au plus 100 mots-clés de 250 caractères chacun."
+            : "Vérifiez le contenu et les limites du formulaire.",
+        );
+        return;
+      }
+    }
     setSaving(true);
     setSaveError("");
     try {
       await cancelDraft();
-      await update((k) => ({
-        recipes: {
-          put: [r],
-          order: k.recipes
-            .filter((v) => v.id !== r.id)
-            .map((v) => v.id)
-            .concat(r.id),
-        },
-        draft: null,
-      }));
+      if (cloud) await cloud.save(latest.current);
+      else
+        await update((k) => ({
+          recipes: {
+            put: [r],
+            order: k.recipes
+              .filter((v) => v.id !== r.id)
+              .map((v) => v.id)
+              .concat(r.id),
+          },
+          draft: null,
+        }));
       draftSaved();
-      onClose("Recette enregistrée sur cet appareil.");
+      onClose(
+        cloud
+          ? "Recette enregistrée."
+          : "Recette enregistrée sur cet appareil.",
+      );
     } catch (e) {
       failDraft(latest.current, e);
       setSaveError(errorMessage(e));
@@ -184,7 +224,8 @@ export function RecipeEditor({
     setSaving(true);
     try {
       await cancelDraft();
-      await update(() => ({ draft: null }));
+      if (cloud) await cloud.discard();
+      else await update(() => ({ draft: null }));
       draftSaved();
       onClose("Brouillon abandonné.");
     } catch (e) {
@@ -199,7 +240,11 @@ export function RecipeEditor({
     setSaving(true);
     try {
       await flush();
-      onClose("Votre brouillon en cours est conservé sur cet appareil.");
+      onClose(
+        cloud
+          ? "Votre brouillon est enregistré."
+          : "Votre brouillon en cours est conservé sur cet appareil.",
+      );
     } catch (e) {
       setSaveError(errorMessage(e));
     } finally {
@@ -212,7 +257,7 @@ export function RecipeEditor({
         <div>
           <span className="eyebrow">VOTRE RECETTE, DANS VOS MOTS</span>
           <h1>
-            {kitchen.recipes.some((r) => r.id === form.id)
+            {(cloud?.editing ?? kitchen.recipes.some((r) => r.id === form.id))
               ? "Modifier la recette"
               : "Votre prochaine recette préférée."}
           </h1>
@@ -288,9 +333,10 @@ export function RecipeEditor({
               <div>
                 <h2>Ingrédients</h2>
                 <p>
-                  Réutilisez les mêmes ingrédients pour additionner les
-                  quantités dans votre liste. Exemples de quantités : 0,5, 1/2,
-                  ½ ou 1 1/2.
+                  {cloud
+                    ? "Réutilisez les ingrédients de votre cuisine. "
+                    : "Réutilisez les mêmes ingrédients pour additionner les quantités dans votre liste. "}
+                  Exemples de quantités : 0,5, 1/2, ½ ou 1 1/2.
                 </p>
               </div>
               <span className="step-badge">01</span>
@@ -371,8 +417,9 @@ export function RecipeEditor({
                   index={n}
                   ingredients={kitchen.ingredients}
                   value={l.ingredientId}
+                  showTemplates={!!cloud}
                   onChange={(ingredientId, created) =>
-                    chooseIngredient(n, ingredientId, created)
+                    chooseIngredient(l.id, ingredientId, created)
                   }
                   onCreate={(i) =>
                     update(() => ({ ingredients: { put: [i] } }))
@@ -552,7 +599,7 @@ export function RecipeEditor({
               Mots-clés{" "}
               <span className="optional">séparés par des virgules</span>
               <input
-                maxLength={2000}
+                maxLength={cloud ? rawTagsLimit : 2000}
                 value={form.tags}
                 onChange={(e) => patch("tags", e.target.value)}
                 placeholder="Soir de semaine, recette familiale"
@@ -579,7 +626,9 @@ export function RecipeEditor({
                       ? "Modifications non enregistrées"
                       : draftState === "error"
                         ? "Impossible d’enregistrer le brouillon"
-                        : "Brouillon enregistré sur cet appareil"}
+                        : cloud
+                          ? "Brouillon enregistré"
+                          : "Brouillon enregistré sur cet appareil"}
               </strong>
               <small>
                 Revenez à « Mes recettes » pour continuer plus tard.

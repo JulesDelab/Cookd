@@ -1,0 +1,836 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import { before, test, type TestContext } from "node:test";
+import type { Env } from "../src/worker/auth";
+import { handle } from "../src/worker";
+import {
+  defaultPreferences,
+  newForm,
+  type RecipeForm,
+} from "../src/domain/model";
+import { ingredientSuggestions } from "../src/cloud/suggestions";
+import {
+  parseSavedForm,
+  recipeDraftSchema,
+  type DraftState,
+  type Ingredient,
+  type StoredRecipe,
+} from "../src/cloud/schema";
+
+const origin = "https://cookd.test";
+const provider = "https://auth.test";
+const alice = {
+  id: "00000000-0000-4000-8000-000000000001",
+  email: "alice@example.test",
+};
+const bob = {
+  id: "00000000-0000-4000-8000-000000000002",
+  email: "bob@example.test",
+};
+const baseUrl = process.env.COOKD_TEST_POSTGRES_URL;
+const admin = baseUrl && new URL(baseUrl);
+
+function psql(url: URL, sql: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      process.env.COOKD_PSQL || "psql",
+      [
+        "-X",
+        "-qAt",
+        "--no-password",
+        "--set=ON_ERROR_STOP=1",
+        "--set=VERBOSITY=verbose",
+        "--dbname",
+        url.href,
+      ],
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        windowsHide: true,
+        env: { ...process.env, PGCLIENTENCODING: "UTF8" },
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", (data) => {
+      stdout += data;
+    });
+    child.stderr.setEncoding("utf8").on("data", (data) => {
+      stderr += data;
+    });
+    child.once("error", reject);
+    child.stdin.on("error", reject);
+    child.once("close", (code) =>
+      code === 0 ? resolve(stdout.trim()) : reject(new Error(stderr.trim())),
+    );
+    child.stdin.end(sql + "\n", "utf8");
+  });
+}
+
+before(async () => {
+  assert.ok(
+    admin &&
+      ["postgresql:", "postgres:"].includes(admin.protocol) &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(admin.hostname) &&
+      !admin.search,
+    "Set COOKD_TEST_POSTGRES_URL to an isolated local Postgres admin URL with no query parameters.",
+  );
+  await psql(
+    admin,
+    `
+    do $$
+    begin
+      if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
+      if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+    end;
+    $$;
+  `,
+  );
+});
+
+function parameter(key: string, value: unknown) {
+  if (value === null) return "null";
+  if (typeof value === "number" && Number.isSafeInteger(value))
+    return String(value);
+  const uuid = key === "p_id" || key === "p_recipe_id";
+  const text = uuid ? String(value) : JSON.stringify(value);
+  return (
+    "convert_from(decode('" +
+    Buffer.from(text).toString("hex") +
+    "', 'hex'), 'UTF8')::" +
+    (uuid ? "uuid" : "jsonb")
+  );
+}
+
+async function fixture(t: TestContext, initialize = true) {
+  assert.ok(admin);
+  const database = "cookd_test_" + crypto.randomUUID().replaceAll("-", "");
+  await psql(
+    admin,
+    "create database " + database + " template template0 encoding 'UTF8';",
+  );
+  t.after(() => psql(admin, "drop database " + database + ";"));
+  const url = new URL(admin);
+  url.pathname = "/" + database;
+  const sql = (statement: string) => psql(url, statement);
+
+  // Model the Supabase-owned roles, auth.users and JWT claims which PostgREST
+  // sets on each request. Run the application migrations unmodified.
+  await sql(`
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    insert into auth.users values ('${alice.id}'), ('${bob.id}');
+    create function auth.uid() returns uuid language sql stable as $$
+      select (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid;
+    $$;
+    grant usage on schema auth to anon, authenticated;
+    grant execute on function auth.uid() to anon, authenticated;
+  `);
+  const migrations = new URL("../supabase/migrations/", import.meta.url);
+  for (const filename of readdirSync(migrations)
+    .filter((file) => file.endsWith(".sql"))
+    .sort())
+    await sql(readFileSync(new URL(filename, migrations), "utf8"));
+
+  const env: Env = {
+    ASSETS: { fetch: async () => new Response("assets") },
+    SUPABASE_URL: provider,
+    SUPABASE_PUBLISHABLE_KEY: "test-public-key",
+  };
+
+  function asUser(user: typeof alice | null, statement: string) {
+    const claims = user
+      ? JSON.stringify({ sub: user.id, role: "authenticated" })
+      : "{}";
+    return sql(
+      "set role " +
+        (user ? "authenticated" : "anon") +
+        "; set request.jwt.claims = '" +
+        claims +
+        "'; " +
+        statement,
+    );
+  }
+
+  function direct(
+    user: typeof alice | null,
+    name: string,
+    args: Record<string, unknown> = {},
+  ) {
+    assert.match(name, /^[a-z_]+$/);
+    const argumentsSql = Object.entries(args).map(([key, value]) => {
+      assert.match(key, /^p_[a-z_]+$/);
+      return key + " => " + parameter(key, value);
+    });
+    return asUser(
+      user,
+      "select to_jsonb(public.cookd_" +
+        name +
+        "(" +
+        argumentsSql.join(", ") +
+        "));",
+    );
+  }
+
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(new URL(url).origin, provider);
+    assert.equal(init.redirect, "manual");
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get("apikey"), "test-public-key");
+    const payload = init.body ? JSON.parse(String(init.body)) : undefined;
+    const access = headers.get("Authorization");
+    const user =
+      access === "Bearer alice_access" ||
+      access === "Bearer alice_second_device"
+        ? alice
+        : access === "Bearer bob_access"
+          ? bob
+          : null;
+    if (url.startsWith(provider + "/rest/v1/rpc/cookd_")) {
+      assert.equal(init.method, "POST");
+      assert.ok(user, "Each RPC uses the signed-in user's access token");
+      try {
+        const data = await direct(user, url.split("/rpc/cookd_")[1], payload);
+        return Response.json(JSON.parse(data));
+      } catch (error) {
+        const message = String(error);
+        const failure = /ERROR:\s+([0-9A-Z]{5}): (.*)/.exec(message);
+        if (!failure) throw error;
+        const [, code, description] = failure;
+        const status = code.startsWith("PT")
+          ? Number(code.slice(2))
+          : code.startsWith("22")
+            ? 400
+            : 500;
+        if (status === 500) t.diagnostic(message);
+        return Response.json({ code, message: description }, { status });
+      }
+    }
+
+    assert.ok(url.startsWith(provider + "/auth/v1/"));
+    if (url.endsWith("/otp")) {
+      assert.equal(payload.create_user, true);
+      return Response.json({});
+    }
+    if (url.endsWith("/verify") || url.endsWith("grant_type=refresh_token")) {
+      const identity =
+        payload.email === alice.email ||
+        payload.refresh_token === "alice_refresh"
+          ? alice
+          : bob;
+      if (
+        url.endsWith("/verify") &&
+        (payload.token !== "123456" || payload.type !== "email")
+      )
+        return new Response(null, { status: 403 });
+      return Response.json({
+        access_token: identity === alice ? "alice_access" : "bob_access",
+        refresh_token: identity === alice ? "alice_refresh" : "bob_refresh",
+        expires_in: 3600,
+      });
+    }
+    if (url.endsWith("/logout?scope=local"))
+      return new Response(null, { status: 204 });
+    assert.ok(url.endsWith("/user"));
+    return user ? Response.json(user) : new Response(null, { status: 401 });
+  });
+
+  async function response(
+    path: string,
+    cookie: string,
+    method = "GET",
+    body?: unknown,
+    from = origin,
+  ) {
+    const headers = new Headers({ Cookie: cookie, Origin: from });
+    if (body !== undefined) headers.set("Content-Type", "application/json");
+    return handle(
+      new Request(origin + "/api/" + path, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env,
+    );
+  }
+
+  async function api<T>(
+    path: string,
+    cookie: string,
+    method = "GET",
+    body?: unknown,
+    status = 200,
+  ): Promise<T> {
+    const result = await response(path, cookie, method, body);
+    assert.equal(result.status, status, await result.clone().text());
+    assert.equal(result.headers.get("Cache-Control"), "no-store");
+    return result.json() as Promise<T>;
+  }
+
+  if (initialize) await Promise.all([api("me", a), api("me", b)]);
+  return { api, response, sql, direct, asUser };
+}
+
+const a = "cookd_access=alice_access";
+const b = "cookd_access=bob_access";
+const custom = (name = "Safran") => ({
+  id: crypto.randomUUID(),
+  name,
+  defaultUnit: "g",
+  packageAmount: null,
+  conversionRates: [],
+});
+function ready(ingredientId: string, title = "Crêpes"): RecipeForm {
+  const form = newForm();
+  return {
+    ...form,
+    title,
+    portions: "4",
+    ingredients: [
+      {
+        ...form.ingredients[0],
+        ingredientId,
+        amount: "1/2",
+        unit: "g" as const,
+      },
+    ],
+    steps: [{ ...form.steps[0], text: "Mélanger." }],
+  };
+}
+
+test("email code sessions initialize one private empty account per provider identity", async (t) => {
+  const { api, response, sql } = await fixture(t, false);
+  assert.equal(await sql("select count(*) from cookd_private.accounts"), "0");
+  await api("me", "", "GET", undefined, 401);
+  await api("me", "cookd_access=forged", "GET", undefined, 401);
+  const otp = await response("auth/send-code", "", "POST", {
+    email: alice.email,
+  });
+  assert.equal(otp.status, 204);
+  await api(
+    "auth/verify-code",
+    "",
+    "POST",
+    { email: alice.email, token: "000000" },
+    401,
+  );
+  const signedIn = await response("auth/verify-code", "", "POST", {
+    email: alice.email,
+    token: "123456",
+  });
+  assert.equal(signedIn.status, 204);
+  assert.equal(await sql("select id from cookd_private.accounts"), alice.id);
+  const cookies = signedIn.headers.getSetCookie();
+  assert.equal(cookies.length, 2);
+  assert.ok(
+    cookies.every(
+      (cookie) => cookie.includes("HttpOnly") && cookie.includes("Secure"),
+    ),
+  );
+  assert.equal(
+    (await response("auth/refresh", "cookd_refresh=alice_refresh", "POST", {}))
+      .status,
+    204,
+  );
+  assert.equal((await response("auth/sign-out", a, "POST", {})).status, 204);
+  const first = await api<{ id: string }>("me", a);
+  assert.equal(first.id, alice.id);
+  assert.deepEqual(await api("me", a), first);
+  assert.notDeepEqual(await api("me", b), first);
+  assert.equal(await sql("select count(*) from cookd_private.accounts"), "2");
+  assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
+  assert.deepEqual(await api("ingredients", a), []);
+  assert.deepEqual(await api("draft", a), { revision: 0, draft: null });
+  assert.deepEqual(await api("preferences", a), {
+    version: 1,
+    preferences: defaultPreferences(),
+  });
+  const crossOrigin = await response(
+    "ingredients",
+    a,
+    "POST",
+    custom(),
+    "https://unrelated.test",
+  );
+  assert.equal(crossOrigin.status, 403);
+});
+
+test("raw draft resumes across devices and discard keeps ingredients and advances the revision", async (t) => {
+  const { api } = await fixture(t);
+  const flour = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    { ...custom(), ...ingredientSuggestions[0] },
+    201,
+  );
+  const other = await api<Ingredient>("ingredients", a, "POST", custom(), 201);
+  const form = ready(flour.id);
+  form.ingredients[0].amount = "1/";
+  form.ingredients.push({
+    ...newForm().ingredients[0],
+    ingredientId: other.id,
+  });
+  form.ingredients.push(newForm().ingredients[0]);
+  form.portions = "";
+  form.steps[0].text = "";
+  form.tags = "Pâte, ";
+  const draft = { form, base: null };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  assert.deepEqual(await api("draft", "cookd_access=alice_second_device"), {
+    revision: 1,
+    draft,
+  });
+  assert.deepEqual(await api("draft", a, "DELETE", { revision: 1 }), {
+    revision: 2,
+    draft: null,
+  });
+  await api("draft", a, "PUT", { revision: 1, draft }, 409);
+  assert.deepEqual(
+    (await api<Ingredient[]>("ingredients", a)).map(({ id }) => id).sort(),
+    [flour.id, other.id].sort(),
+  );
+});
+
+test("final saves enforce shared validation, preserve order and prevent late autosaves", async (t) => {
+  const { api, response } = await fixture(t);
+  const first = await api<Ingredient>("ingredients", a, "POST", custom(), 201);
+  const second = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Sel"),
+    201,
+  );
+  const form = newForm();
+  Object.assign(form, ready(first.id));
+  form.ingredients.push({
+    ...newForm().ingredients[0],
+    ingredientId: second.id,
+    kind: "taste",
+  });
+  form.steps.push({ id: crypto.randomUUID(), text: "Servir." });
+  const draft = { form, base: null };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  for (const invalid of [
+    { tags: "x".repeat(251) },
+    {
+      tags: Array.from({ length: 101 }, (_, index) => "mot " + index).join(","),
+    },
+    { ingredients: [{ ...form.ingredients[0], amount: "1/" }] },
+    { ingredients: [{ ...form.ingredients[0], unit: "" }] },
+    { steps: [{ ...form.steps[0], text: "  " }] },
+  ]) {
+    await api(
+      "recipes",
+      a,
+      "POST",
+      { revision: 1, draft: { ...draft, form: { ...form, ...invalid } } },
+      422,
+    );
+    assert.deepEqual(await api("draft", "cookd_access=alice_second_device"), {
+      revision: 1,
+      draft,
+    });
+  }
+  assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
+  const result = await api<{ recipe: StoredRecipe; revision: number }>(
+    "recipes",
+    a,
+    "POST",
+    { revision: 1, draft },
+    201,
+  );
+  assert.equal(result.revision, 2);
+  assert.deepEqual(await api("draft", a), { revision: 2, draft: null });
+  await api("draft", a, "PUT", { revision: 1, draft }, 409);
+  assert.deepEqual(await api("recipes/" + form.id, a), result.recipe);
+  assert.equal(result.recipe.ingredients[0].amount, 0.5);
+  assert.deepEqual(result.recipe.ingredients[1], {
+    id: form.ingredients[1].id,
+    ingredientId: second.id,
+    kind: "taste",
+    amount: null,
+    unit: null,
+  });
+  const list = await api<{ items: Record<string, unknown>[] }>("recipes", a);
+  assert.equal(list.items[0].steps, undefined);
+  assert.equal(list.items[0].ingredients, undefined);
+  const secondDraft = { form: ready(first.id, "Pain"), base: null };
+  await api("draft", a, "PUT", { revision: 2, draft: secondDraft });
+  await api("recipes", a, "POST", { revision: 3, draft: secondDraft }, 201);
+  const page = await api<{
+    items: Record<string, unknown>[];
+    nextCursor: string;
+  }>("recipes?limit=1", a);
+  assert.equal(page.items.length, 1);
+  const next = await api<typeof page>(
+    "recipes?limit=1&cursor=" + encodeURIComponent(page.nextCursor),
+    a,
+  );
+  assert.equal(next.items.length, 1);
+  assert.notEqual(next.items[0].id, page.items[0].id);
+  assert.equal(next.nextCursor, null);
+
+  const path = "recipes/" + form.id;
+  const editing = {
+    form: {
+      ...form,
+      title: "Recette modifiée",
+      steps: [...form.steps].reverse(),
+    },
+    base: { recipeId: form.id, version: 1 },
+  };
+  await api("draft", a, "PUT", { revision: 4, draft: editing });
+  const writes = await Promise.all([
+    response(path, a, "PUT", { revision: 5, draft: editing }),
+    response(path, "cookd_access=alice_second_device", "PUT", {
+      revision: 5,
+      draft: editing,
+    }),
+  ]);
+  assert.deepEqual(writes.map(({ status }) => status).sort(), [200, 409]);
+  const updated = await api<StoredRecipe>(path, a);
+  assert.equal(updated.title, editing.form.title);
+  assert.equal(updated.version, 2);
+  assert.deepEqual(updated.steps, editing.form.steps);
+  assert.deepEqual(await api("draft", a), { revision: 6, draft: null });
+  await api("draft", a, "PUT", { revision: 5, draft: editing }, 409);
+});
+
+test("version races, rollback and cross-account references leave both kitchens intact", async (t) => {
+  const { api, response, sql } = await fixture(t);
+  const flour = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Farine"),
+    201,
+  );
+  const bobIngredient = await api<Ingredient>(
+    "ingredients",
+    b,
+    "POST",
+    custom(),
+    201,
+  );
+  const bobDraft = { form: ready(bobIngredient.id, "Bob"), base: null };
+  await api("draft", b, "PUT", { revision: 0, draft: bobDraft });
+  await api("recipes", b, "POST", { revision: 1, draft: bobDraft }, 201);
+  const fresh = { form: ready(flour.id), base: null };
+  await api("draft", a, "PUT", { revision: 0, draft: fresh });
+  const saved = await api<{ recipe: StoredRecipe }>(
+    "recipes",
+    a,
+    "POST",
+    { revision: 1, draft: fresh },
+    201,
+  );
+  const path = "recipes/" + saved.recipe.id;
+  const editing = {
+    form: { ...fresh.form, title: "Nouveau titre" },
+    base: { recipeId: fresh.form.id, version: 1 },
+  };
+  await api(path, b, "GET", undefined, 404);
+  await api(path, b, "PUT", { revision: 2, draft: editing }, 404);
+  await api(path, b, "DELETE", { version: 1 }, 404);
+  await api(
+    "ingredients/" + flour.id,
+    b,
+    "PATCH",
+    { version: 1, changes: { name: "Intrus" } },
+    404,
+  );
+  await api("draft", b, "PUT", { revision: 2, draft: editing }, 404);
+  await api(
+    "draft",
+    a,
+    "PUT",
+    { revision: 2, draft: { ...fresh, form: ready(bobIngredient.id) } },
+    404,
+  );
+
+  const writes = await Promise.all([
+    response("draft", a, "PUT", { revision: 2, draft: editing }),
+    response("draft", a, "PUT", {
+      revision: 2,
+      draft: { ...editing, form: { ...editing.form, title: "Course" } },
+    }),
+  ]);
+  assert.deepEqual(writes.map(({ status }) => status).sort(), [200, 409]);
+  const current = await api<DraftState>("draft", a);
+  const foreignLine = {
+    ...editing.form.ingredients[0],
+    ingredientId: bobIngredient.id,
+  };
+  // The FK fails after the parent update and child deletes have executed in the transaction.
+  await api(
+    path,
+    a,
+    "PUT",
+    {
+      revision: 3,
+      draft: {
+        ...editing,
+        form: { ...editing.form, ingredients: [foreignLine] },
+      },
+    },
+    404,
+  );
+  assert.deepEqual(await api(path, a), saved.recipe);
+  assert.deepEqual(await api("draft", a), current);
+  const unrelated = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Beurre"),
+    201,
+  );
+  await api("ingredients/" + unrelated.id, a, "PATCH", {
+    version: 1,
+    changes: { name: "Beurre salé" },
+  });
+  await api(
+    "ingredients/" + unrelated.id,
+    a,
+    "PATCH",
+    { version: 1, changes: { name: "Ancien" } },
+    409,
+  );
+  for (const conversionRates of [
+    [
+      { from: "g", to: "ml", factor: 2 },
+      { from: "ml", to: "piece", factor: 3 },
+      { from: "g", to: "piece", factor: 5 },
+    ],
+    [
+      { from: "package", to: "g", factor: 10 },
+      { from: "g", to: "package", factor: 0.2 },
+    ],
+  ])
+    await api(
+      "ingredients/" + unrelated.id,
+      a,
+      "PATCH",
+      { version: 2, changes: { conversionRates } },
+      422,
+    );
+
+  const before = await api<{ items: { id: string }[] }>("recipes", b);
+  assert.deepEqual(
+    before.items.map(({ id }) => id),
+    [bobDraft.form.id],
+  );
+  assert.deepEqual(
+    (await api<typeof before>("recipes", a)).items.map(({ id }) => id),
+    [fresh.form.id],
+  );
+
+  await sql(
+    "update cookd_private.recipes set version = 2 where id = " +
+      parameter("p_id", fresh.form.id),
+  );
+  await api(path, a, "PUT", { revision: 3, draft: editing }, 409);
+  assert.deepEqual(await api("draft", a), current);
+  await api("draft", a, "DELETE", { revision: 3 });
+  await api(path, a, "DELETE", { version: 1 }, 409);
+  await api(path, a, "DELETE", { version: 2 });
+  await api(path, a, "GET", undefined, 404);
+  assert.deepEqual(await api("recipes", b), before);
+  assert.equal(recipeDraftSchema.safeParse(editing).success, true);
+});
+
+test("RLS and RPC grants prevent direct table writes and enforce the same ownership and validation", async (t) => {
+  const { api, sql, asUser, direct } = await fixture(t);
+  assert.equal(
+    await sql(`
+    select count(*) from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'cookd_private' and relkind = 'r' and relrowsecurity
+      and not has_table_privilege('authenticated', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
+      and not has_table_privilege('anon', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
+  `),
+    "10",
+  );
+  await assert.rejects(direct(null, "list_ingredients"), /42501/);
+  await assert.rejects(direct(null, "account"), /42501/);
+  await assert.rejects(
+    direct(null, "discard_draft", { p_revision: 0 }),
+    /42501/,
+  );
+  await assert.rejects(
+    asUser(alice, "update cookd_private.drafts set revision = 999;"),
+    /42501/,
+  );
+  await assert.rejects(
+    asUser(
+      alice,
+      "insert into cookd_private.ingredients(account_id, id) values (auth.uid(), gen_random_uuid());",
+    ),
+    /42501/,
+  );
+  await assert.rejects(
+    asUser(bob, "delete from cookd_private.accounts where id = auth.uid();"),
+    /42501/,
+  );
+  await assert.rejects(
+    asUser(alice, "select cookd_private.clear_draft(auth.uid());"),
+    /42501/,
+  );
+
+  // Exercise RLS independently of the baseline schema/table grant protections.
+  await sql(
+    "grant usage on schema cookd_private to authenticated; grant select, update on cookd_private.drafts to authenticated;",
+  );
+  assert.equal(
+    await asUser(alice, "select account_id from cookd_private.drafts;"),
+    alice.id,
+  );
+  assert.equal(
+    await asUser(bob, "select account_id from cookd_private.drafts;"),
+    bob.id,
+  );
+  assert.equal(
+    await asUser(
+      alice,
+      "update cookd_private.drafts set revision = 999 returning revision;",
+    ),
+    "",
+  );
+  assert.equal(
+    await sql("select max(revision) from cookd_private.drafts;"),
+    "0",
+  );
+  await sql(
+    "revoke usage on schema cookd_private from authenticated; revoke select, update on cookd_private.drafts from authenticated;",
+  );
+
+  const ingredient = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom(),
+    201,
+  );
+  const foreign = await api<Ingredient>(
+    "ingredients",
+    b,
+    "POST",
+    custom(),
+    201,
+  );
+  const form = ready(ingredient.id);
+  const maybeDraft = recipeDraftSchema.parse({ form, base: null });
+  const parsed = parseSavedForm(maybeDraft.form);
+  assert.ok(parsed.success);
+  const plan = { p_revision: 0, p_recipe_id: null, p_base_version: null };
+  await assert.rejects(
+    direct(alice, "put_draft", {
+      ...plan,
+      p_form: { ...form, account_id: bob.id },
+    }),
+    /PT422/,
+  );
+  await direct(alice, "put_draft", { ...plan, p_form: form });
+  const save = { ...plan, p_revision: 1 };
+  for (const invalid of [
+    { portions: 0 },
+    { tags: ["😀".repeat(126)] },
+    { tags: Array(101).fill("x") },
+    { ingredients: [{ ...parsed.data.ingredients[0], unit: null }] },
+    { ingredients: [{ ...parsed.data.ingredients[0], amount: null }] },
+    { ingredients: [{ ...parsed.data.ingredients[0], kind: "taste" }] },
+    { steps: [{ ...form.steps[0], text: "\u00a0" }] },
+    { steps: [] },
+  ])
+    await assert.rejects(
+      direct(alice, "save_recipe", {
+        ...save,
+        p_recipe: { ...parsed.data, ...invalid },
+      }),
+      /PT422/,
+    );
+  await assert.rejects(
+    direct(alice, "save_recipe", {
+      ...save,
+      p_recipe: {
+        ...parsed.data,
+        ingredients: [
+          { ...parsed.data.ingredients[0], ingredientId: foreign.id },
+        ],
+      },
+    }),
+    /PT404/,
+  );
+  await assert.rejects(
+    direct(alice, "discard_draft", { p_revision: null }),
+    /PT422/,
+  );
+  await assert.rejects(
+    direct(alice, "discard_draft", { p_revision: 0 }),
+    /PT409/,
+  );
+  await assert.rejects(
+    direct(bob, "write_ingredient", {
+      p_id: ingredient.id,
+      p_version: 1,
+      p_fields: { name: "Renamed" },
+    }),
+    /PT404/,
+  );
+  assert.deepEqual(await api("draft", a), { revision: 1, draft: maybeDraft });
+  assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
+  await direct(alice, "save_recipe", { ...save, p_recipe: parsed.data });
+  await assert.rejects(direct(bob, "get_recipe", { p_id: form.id }), /PT404/);
+  await assert.rejects(
+    direct(bob, "delete_recipe", { p_id: form.id, p_version: 1 }),
+    /PT404/,
+  );
+});
+
+test("Postgres validates household conversions and serializes preferences with ingredient updates", async (t) => {
+  const { api, response, direct } = await fixture(t);
+  const milk = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    { ...custom("Lait"), defaultUnit: "ml" },
+    201,
+  );
+  const initial = defaultPreferences();
+  const revised = { ...initial, measures: { ...initial.measures, cup: 240 } };
+  const edits = await Promise.all([
+    response("ingredients/" + milk.id, a, "PATCH", {
+      version: 1,
+      changes: { conversionRates: [{ from: "cup", to: "ml", factor: 250 }] },
+    }),
+    response("preferences", a, "PUT", { version: 1, preferences: revised }),
+  ]);
+  assert.deepEqual(edits.map(({ status }) => status).sort(), [200, 422]);
+  const saved = await api<{ version: number; preferences: typeof initial }>(
+    "preferences",
+    a,
+  );
+  assert.deepEqual(saved.preferences, edits[1].ok ? revised : initial);
+  if (edits[1].ok)
+    await assert.rejects(
+      direct(alice, "write_ingredient", {
+        p_id: milk.id,
+        p_version: 1,
+        p_fields: { conversionRates: [{ from: "cup", to: "ml", factor: 250 }] },
+      }),
+      /PT422/,
+    );
+  else
+    await assert.rejects(
+      direct(alice, "put_preferences", { p_version: 1, p_settings: revised }),
+      /PT422/,
+    );
+  await assert.rejects(
+    direct(alice, "put_preferences", { p_version: 0, p_settings: initial }),
+    /PT422/,
+  );
+  assert.deepEqual(await api("preferences", b), {
+    version: 1,
+    preferences: initial,
+  });
+});

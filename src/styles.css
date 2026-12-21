@@ -1552,3 +1552,15 @@ textarea {
     font-size: 16px;
   }
 }
+
+.cloud-sign-in {
+  max-width: 32rem;
+  margin: clamp(1rem, 6vw, 4rem) auto;
+}
+
+dialog .cloud-sign-in {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}

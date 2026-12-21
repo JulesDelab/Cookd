@@ -5,3 +5,7 @@ Thumbs.db
 *.log
 artifacts/
 dist/
+.dev.vars
+.dev.vars.*
+supabase/.branches/
+supabase/.temp/

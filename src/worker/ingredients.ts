@@ -1,0 +1,42 @@
+import { z } from "zod";
+import {
+  ingredientSchema,
+  preferencesSchema,
+  version,
+  type Ingredient,
+  type Preferences,
+} from "../cloud/schema";
+import type { Store } from "./database";
+
+type PreferenceState = { version: number; preferences: Preferences };
+const ingredientChanges = z.strictObject({
+  version,
+  changes: ingredientSchema.omit({ id: true }).partial(),
+});
+
+export function listIngredients(store: Store) {
+  return store.call<Ingredient[]>("list_ingredients");
+}
+
+export function saveIngredient(store: Store, payload: unknown, id?: string) {
+  const update = id ? ingredientChanges.parse(payload) : null;
+  return store.call<Ingredient>("write_ingredient", {
+    p_id: id ?? null,
+    p_version: update?.version ?? null,
+    p_fields: update ? update.changes : ingredientSchema.parse(payload),
+  });
+}
+
+export function getPreferences(store: Store) {
+  return store.call<PreferenceState>("get_preferences");
+}
+
+export function putPreferences(store: Store, payload: unknown) {
+  const { version: expected, preferences } = z
+    .strictObject({ version, preferences: preferencesSchema })
+    .parse(payload);
+  return store.call<PreferenceState>("put_preferences", {
+    p_version: expected,
+    p_settings: preferences,
+  });
+}

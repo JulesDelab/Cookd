@@ -1,70 +1,47 @@
 # Cookd
 
-Cookd is a personal recipe book with a French Canadian interface. Scale recipes, track pantry stock and combine selected meals into a shopping list. Each kitchen starts empty and stays in the browser. There are no accounts, uploads or automatic backups.
+Cookd is a private recipe book with a French Canadian interface. Sign in with a code sent to your email. Recipes, ingredients, display settings and one unfinished recipe are available on every device signed in to your account.
 
-[Architecture](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Design proposals](docs/DESIGN.md)
+- **Recettes** lists saved recipes and lets you create or edit one. **Mes recettes** leaves the editor after saving the latest draft. **Reprendre le brouillon** loads the current draft, including unfinished amounts such as `1/`.
+- The picker offers ingredient templates and lets you create custom ingredients. **Ingrédients** lets you edit the ingredients you saved. They survive draft discard.
+- **Ma cuisine** stores temperature, household measure and rounding preferences. Pantry stock, meal planning and shopping are scheduled for Milestone 2.
 
-## Everyday use
+See the [release plan](https://chatgpt.com/space/page_36dcb918842c81919e6fccde20879207) for the cloud milestones. The [architecture notes](docs/ARCHITECTURE.md) describe the earlier browser-storage release.
 
-1. In **Recettes**, choose **Ajouter votre première recette**. Enter portions, ingredients and steps. Use **Au goût** for ingredients without a measured amount. **Coller des étapes** lets you review pasted instructions before adding one step per line.
-2. Enter decimals or fractions such as `0,5`, `1/2`, `½` or `1 1/2`. Use **Mes recettes** to leave and resume the autosaved draft, including unfinished input. Finish or discard it before starting another recipe. Only complete recipes appear in meal planning.
-3. In **Garde-manger**, record quantities or availability and find recipes that use an ingredient. Set its usual package size under **Gérer les ingrédients**. Enter missing conversions beside quantities.
-4. Use **Adapter les quantités** to scale by portions or one ingredient. Tap an underlined ingredient in the instructions to see its scaled total. Adjust units, rounding and household measures in **Ma cuisine → Affichage et mesures**.
-5. In **Repas et épicerie**, select recipes, review unresolved quantities and export the list. Checking items leaves pantry stock unchanged.
+## Local development
 
-## Browser storage and backups
+Use Node.js 22.12+, npm, Docker and Supabase CLI 2.108.0 or newer. On Windows, use `npm.cmd` if PowerShell blocks `npm`. [Supabase CLI installation](https://supabase.com/docs/guides/local-development/cli/getting-started) · [CLI configuration](https://supabase.com/docs/guides/local-development/cli/config)
 
-**Clearing site data deletes the kitchen.** Wait for saves to finish and export regularly, especially before changing devices, browsers, profiles or addresses. Each scheme, hostname and port has separate storage. Private browsing and storage eviction can also lose data. Reopening offline is not guaranteed.
+1. Run `supabase start` from the repo. The local Supabase stack applies the [versioned Postgres migrations](supabase/migrations) and starts Auth, the Data API and Mailpit. When the stack is already running, apply pending migrations with `supabase migration up --local`. [Supabase local migrations](https://supabase.com/docs/guides/local-development/overview)
+2. Create an ignored `.dev.vars` file at the repo root. Copy the local publishable key shown by `supabase status`. The Worker uses the publishable key and the signed-in user's access token.
 
-- **Ma cuisine → Exporter toute la cuisine** saves recipes, ingredients, pantry, plans, checks, preferences and the active draft.
-- **Exporter la recette** saves one recipe, its ingredient definitions and kitchen preferences. Review the plain JSON for private notes and source details before sharing. A website link shares only the app.
+   ```dotenv
+   SUPABASE_URL=http://127.0.0.1:54321
+   SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+   ```
 
-In **Ma cuisine**, select a v5 JSON file and review the preview. Large backups need enough browser memory to read the file and enough local storage to restore it. **Verify the restore before removing the original data.**
+3. Install dependencies, build the client and run the Worker locally.
 
-- **Merge** adds recipes and ingredients while keeping local pantry, plans, preferences and active draft. Review ingredient matches. Reused ingredients keep local conversions and package sizes.
-- **Replace** restores a full kitchen. Export your current kitchen first, then type `REMPLACER` to confirm.
+   ```sh
+   npm ci
+   npm run build
+   npm exec -- wrangler dev --local --ip 127.0.0.1 --port 4217
+   ```
 
-If the kitchen fails to open, try **Récupérer mes recettes** to download readable recipes and drafts as text. **Réinitialiser ma cuisine** erases the local kitchen after confirmation. Cookd never automatically clears or migrates incompatible storage.
+Open [Cookd](http://127.0.0.1:4217/) and request an email code. Open [Mailpit](http://127.0.0.1:54324/) to retrieve it. Confirmations are enabled and both signup and returning sign-in use the [six-digit code template](supabase/templates/email-code.html). With Wrangler running, `npm run dev` can also serve the UI on [Vite](http://127.0.0.1:5173/) and proxy API requests to the Worker.
 
-## Development
+Hosted email delivery can be configured separately with custom SMTP, email confirmations, and `{{ .Token }}` in the signup confirmation and magic link templates. Use a six-digit OTP to match the Cookd form. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates) · [Supabase SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp)
 
-Use Node.js 22.12+ (`.node-version` selects 22.22.0) and npm. On Windows, use `npm.cmd` if PowerShell blocks `npm`.
+## Local verification
 
-```sh
-npm ci
-npm run dev
-```
-
-Open [the development server](http://127.0.0.1:5173/). For a production preview, run these commands in a separate terminal.
-
-```sh
-npm run build
-npm run preview
-```
-
-The build runs `npm test`, `npm run typecheck` and Vite, in order. [Preview](http://127.0.0.1:4173/) serves `dist/` over HTTP. Its kitchen is separate from development. `npm run format` runs Prettier across the project.
-
-### Local verification
-
-Use synthetic data on a dedicated port. To check the Cloudflare configuration and serve a completed build locally without publishing, use the installed Wrangler CLI.
+`npm run build` runs the unit tests, TypeScript checking and the Vite build. `npm run test:postgres` runs the application migrations and tests against a loopback PostgreSQL 16+ instance with ICU support and `psql` on the path. Use an isolated test server and a local admin URL in `COOKD_TEST_POSTGRES_URL`. The suite creates temporary databases and uses synthetic Auth identities with the same claims and database roles used by Supabase. Set `COOKD_PSQL` to the full `psql` path if needed. It checks permissions, account isolation, rollback, stale edits and raw draft resume.
 
 ```sh
-npm exec -- wrangler deploy --dry-run
-npm exec -- wrangler dev --local --ip 127.0.0.1 --port 4217
+COOKD_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:55437/postgres npm run test:postgres
 ```
 
-At [the local Wrangler server](http://127.0.0.1:4217/), check draft recovery after reload, scaling with pantry subtraction, shopping export and a backup round trip. Open two tabs and verify that a stale save preserves the newer data. Local checks do not exercise hosted builds or routing.
+With the local Supabase stack running, sign in as two users and verify separate empty books. Use a second browser profile for one account, resume a draft containing `1/`, and save or discard in one profile. Edit in the older profile to verify that Cookd shows the local input and offers to load the latest copy.
 
-## Cloudflare Workers Static Assets setup
+## Cloud architecture
 
-Connect the private `JulesDelab/Cookd` repository to Workers Builds, granting access to Cookd only. Use the repository root and keep development dependencies enabled for the build.
-
-| Setting                      | Value                                               |
-| ---------------------------- | --------------------------------------------------- |
-| Worker and production branch | `cookd` on `main`                                   |
-| Build variables              | `NODE_VERSION=22.22.0`, `SKIP_DEPENDENCY_INSTALL=1` |
-| Build                        | `npm ci && npm run build`                           |
-| Deploy                       | `npm exec -- wrangler deploy`                       |
-| Pull request previews        | `npm exec -- wrangler preview`                      |
-
-[`wrangler.jsonc`](wrangler.jsonc) serves only `./dist` at `/`. Keep credentials out of the repository and `VITE_*` variables. Moving from `workers.dev` to a custom domain requires exporting at the old address and importing at the new one.
+Cloudflare Workers serves `/api/*` and Static Assets serves the React client. The browser uses HttpOnly session cookies and the Worker verifies the Supabase session. The verified Supabase user UUID owns each Cookd row. Postgres tables live in a private schema with row-level security and owner-scoped foreign keys. Authenticated clients call the public Cookd RPCs, which derive ownership from `auth.uid()` and apply database validation and version checks. Final save updates the recipe, its lines and steps, and clears the draft in one Postgres transaction. [Supabase database functions](https://supabase.com/docs/guides/database/functions)

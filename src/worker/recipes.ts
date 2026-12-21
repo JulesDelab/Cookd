@@ -1,0 +1,93 @@
+import { z } from "zod";
+import {
+  draftWrite,
+  parseSavedForm,
+  recipeId,
+  revision,
+  version,
+  type DraftState,
+  type RecipeSummary,
+  type StoredRecipe,
+} from "../cloud/schema";
+import { HttpError, type Store } from "./database";
+
+export async function listRecipes(store: Store, search: URLSearchParams) {
+  const limit = z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .parse(search.get("limit") ?? 25);
+  const cursor = search.get("cursor");
+  const bound = cursor
+    ? z.tuple([revision, recipeId]).parse(decodeCursor(cursor))
+    : null;
+  const results = await store.call<RecipeSummary[]>("list_recipes", {
+    p_limit: limit + 1,
+    p_updated_at: bound?.[0] ?? null,
+    p_id: bound?.[1] ?? null,
+  });
+  const items = results.slice(0, limit);
+  const last = items.at(-1);
+  return {
+    items,
+    nextCursor:
+      results.length > limit && last
+        ? btoa(JSON.stringify([last.updatedAt, last.id]))
+        : null,
+  };
+}
+
+function decodeCursor(cursor: string): unknown {
+  try {
+    return JSON.parse(atob(cursor));
+  } catch {
+    throw new HttpError(400, "Le curseur de pagination est invalide.");
+  }
+}
+
+export function getRecipe(store: Store, id: string) {
+  return store.call<StoredRecipe>("get_recipe", { p_id: id });
+}
+
+export function getDraft(store: Store) {
+  return store.call<DraftState>("get_draft");
+}
+
+export function putDraft(store: Store, payload: unknown) {
+  const { revision: expected, draft } = draftWrite.parse(payload);
+  return store.call<DraftState>("put_draft", {
+    p_revision: expected,
+    p_recipe_id: draft.base?.recipeId ?? null,
+    p_base_version: draft.base?.version ?? null,
+    p_form: draft.form,
+  });
+}
+
+export function discardDraft(store: Store, payload: unknown) {
+  const { revision: expected } = z.strictObject({ revision }).parse(payload);
+  return store.call<DraftState>("discard_draft", { p_revision: expected });
+}
+
+export function saveRecipe(store: Store, payload: unknown, id?: string) {
+  const { revision: expected, draft } = draftWrite.parse(payload);
+  const base = draft.base;
+  if ((id === undefined && base) || (id !== undefined && base?.recipeId !== id))
+    throw new HttpError(400, "La recette ne correspond pas à ce brouillon.");
+  const recipe = parseSavedForm(draft.form);
+  if (!recipe.success) throw recipe.error;
+  return store.call<{ recipe: StoredRecipe; revision: number }>("save_recipe", {
+    p_revision: expected,
+    p_recipe_id: base?.recipeId ?? null,
+    p_base_version: base?.version ?? null,
+    p_recipe: recipe.data,
+  });
+}
+
+export function deleteRecipe(store: Store, id: string, payload: unknown) {
+  const { version: expected } = z.strictObject({ version }).parse(payload);
+  return store.call<{ deleted: true }>("delete_recipe", {
+    p_id: id,
+    p_version: expected,
+  });
+}
