@@ -14,11 +14,12 @@ Proposed order of work. See [Design](DESIGN.md) for constraints and open decisio
 - Add on-device text recognition (OCR) for photos and screenshots. Test French Canadian and English recipes, including fractions and decimal commas.
 - Try optional AI-assisted instructions from confirmed cooking facts. Keep manual writing available.
 
-## 3. Private accounts and sync
+## 3. Account reliability and recovery
 
-- Keep guest mode. Offer a reviewed transfer of an existing kitchen into an account.
-- Sync saved records across devices. Show pending changes and let cooks resolve conflicting edits.
-- Verify interrupted transfers, offline edits, retries, account switching and restoration before adding sharing.
+The public homepage introduces Cookd in a few lines. Email-code sign-in opens the private kitchen, and saved records are already available across devices.
+
+- Make pending saves visible and improve recovery when edits conflict across devices.
+- Test expired sessions, retries, account switching and draft restoration before adding sharing.
 
 ## 4. Family and group sharing
 

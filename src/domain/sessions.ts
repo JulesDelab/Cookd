@@ -20,8 +20,12 @@ export type SessionIssue =
   | "missing-quantity";
 export type SessionResult =
   { factor: number; portions: number } | { error: SessionIssue };
+export type CookingRecipe = Pick<
+  Recipe,
+  "id" | "title" | "status" | "portions" | "ingredients"
+>;
 export function newSession(
-  recipe: Recipe,
+  recipe: Pick<CookingRecipe, "id" | "portions">,
   includedInShopping = false,
 ): CookingSession {
   return {
@@ -69,13 +73,14 @@ export function parseScaling(form: ScalingForm): Scaling | null {
     : null;
 }
 export function resolveSession(
-  recipe: Recipe | undefined,
+  recipe: CookingRecipe | undefined,
   session: CookingSession,
   measures?: Measures,
   ingredients: Ingredient[] = [],
+  previewDraft = true,
 ): SessionResult {
   if (session.inputDraft) {
-    const scaling = parseScaling(session.inputDraft);
+    const scaling = previewDraft && parseScaling(session.inputDraft);
     if (!scaling) return { error: "incomplete-session" };
     const result = resolveSession(
       recipe,
@@ -123,7 +128,7 @@ export function resolveSession(
   return { factor, portions: clean(portions) };
 }
 export function updateSessionInput(
-  recipe: Recipe,
+  recipe: CookingRecipe,
   current: CookingSession,
   form: ScalingForm,
   measures?: Measures,

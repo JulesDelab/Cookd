@@ -9,14 +9,21 @@ import {
   newForm,
   type RecipeForm,
 } from "../src/domain/model";
-import { ingredientSuggestions } from "../src/cloud/suggestions";
+import { ingredientSuggestions } from "../src/app/suggestions";
+import {
+  checkResult,
+  shoppingPlan,
+  type ShoppingSnapshot,
+  type StoredPantryItem,
+  type StoredSession,
+} from "../src/app/planning";
 import {
   parseSavedForm,
   recipeDraftSchema,
   type DraftState,
   type Ingredient,
   type StoredRecipe,
-} from "../src/cloud/schema";
+} from "../src/app/schema";
 
 const origin = "https://cookd.test";
 const provider = "https://auth.test";
@@ -90,15 +97,21 @@ before(async () => {
 
 function parameter(key: string, value: unknown) {
   if (value === null) return "null";
+  if (typeof value === "boolean") return String(value);
   if (typeof value === "number" && Number.isSafeInteger(value))
     return String(value);
   const uuid = key === "p_id" || key === "p_recipe_id";
-  const text = uuid ? String(value) : JSON.stringify(value);
+  const cast = uuid
+    ? "uuid"
+    : ["p_unit", "p_query"].includes(key)
+      ? "text"
+      : "jsonb";
+  const text = cast === "jsonb" ? JSON.stringify(value) : String(value);
   return (
     "convert_from(decode('" +
     Buffer.from(text).toString("hex") +
     "', 'hex'), 'UTF8')::" +
-    (uuid ? "uuid" : "jsonb")
+    cast
   );
 }
 
@@ -120,8 +133,11 @@ async function fixture(t: TestContext, initialize = true) {
     create schema auth;
     create table auth.users (id uuid primary key);
     insert into auth.users values ('${alice.id}'), ('${bob.id}');
+    create function auth.jwt() returns jsonb language sql stable as $$
+      select nullif(current_setting('request.jwt.claims', true), '')::jsonb;
+    $$;
     create function auth.uid() returns uuid language sql stable as $$
-      select (nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid;
+      select (auth.jwt()->>'sub')::uuid;
     $$;
     grant usage on schema auth to anon, authenticated;
     grant execute on function auth.uid() to anon, authenticated;
@@ -138,9 +154,17 @@ async function fixture(t: TestContext, initialize = true) {
     SUPABASE_PUBLISHABLE_KEY: "test-public-key",
   };
 
-  function asUser(user: typeof alice | null, statement: string) {
+  function asUser(
+    user: typeof alice | null,
+    statement: string,
+    isAnonymous = false,
+  ) {
     const claims = user
-      ? JSON.stringify({ sub: user.id, role: "authenticated" })
+      ? JSON.stringify({
+          sub: user.id,
+          role: "authenticated",
+          is_anonymous: isAnonymous,
+        })
       : "{}";
     return sql(
       "set role " +
@@ -222,17 +246,20 @@ async function fixture(t: TestContext, initialize = true) {
         url.endsWith("/verify") &&
         (payload.token !== "123456" || payload.type !== "email")
       )
-        return new Response(null, { status: 403 });
+        return Response.json({ code: "otp_expired" }, { status: 403 });
       return Response.json({
         access_token: identity === alice ? "alice_access" : "bob_access",
         refresh_token: identity === alice ? "alice_refresh" : "bob_refresh",
         expires_in: 3600,
+        user: { ...identity, is_anonymous: false },
       });
     }
     if (url.endsWith("/logout?scope=local"))
       return new Response(null, { status: 204 });
     assert.ok(url.endsWith("/user"));
-    return user ? Response.json(user) : new Response(null, { status: 401 });
+    return user
+      ? Response.json({ ...user, is_anonymous: false })
+      : Response.json({ code: "bad_jwt" }, { status: 401 });
   });
 
   async function response(
@@ -271,8 +298,14 @@ async function fixture(t: TestContext, initialize = true) {
   return { api, response, sql, direct, asUser };
 }
 
-const a = "cookd_access=alice_access";
-const b = "cookd_access=bob_access";
+function sessionCookies(access: string) {
+  const session = crypto.randomUUID();
+  return `cookd_session=${session}; cookd_access_${session}=${access}`;
+}
+
+const a = sessionCookies("alice_access");
+const b = sessionCookies("bob_access");
+const aliceSecondDevice = sessionCookies("alice_second_device");
 const custom = (name = "Safran") => ({
   id: crypto.randomUUID(),
   name,
@@ -298,11 +331,267 @@ function ready(ingredientId: string, title = "Crêpes"): RecipeForm {
   };
 }
 
+test("pantry state and shopping sessions survive across devices and stay account scoped", async (t) => {
+  const { api, direct, asUser, sql } = await fixture(t);
+  const anotherDevice = aliceSecondDevice;
+  const flour = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Farine"),
+    201,
+  );
+  const bobIngredient = await api<Ingredient>(
+    "ingredients",
+    b,
+    "POST",
+    custom(),
+    201,
+  );
+  const pantry = `pantry/${flour.id}`;
+  const measured = (amount: number | null) => ({
+    mode: "measured",
+    quantities: [{ amount, unit: "g" }],
+  });
+
+  assert.deepEqual(await api("pantry", a), []);
+  const unknown = await api<StoredPantryItem>(pantry, a, "PUT", {
+    version: null,
+    stock: measured(null),
+  });
+  assert.deepEqual(await api("pantry", anotherDevice), [unknown]);
+  const zero = await api<StoredPantryItem>(pantry, a, "PUT", {
+    version: unknown.version,
+    stock: measured(0),
+  });
+  assert.deepEqual(zero, {
+    ingredientId: flour.id,
+    version: zero.version,
+    ...measured(0),
+  });
+  await api(pantry, anotherDevice, "DELETE", { version: unknown.version }, 409);
+  const qualitative = await api<StoredPantryItem>(pantry, a, "PUT", {
+    version: zero.version,
+    stock: { mode: "availability", availability: "low" },
+  });
+  assert.deepEqual(await api("pantry", a), [qualitative]);
+  await api(pantry, a, "DELETE", { version: qualitative.version });
+  assert.deepEqual(await api("pantry", a), []);
+  assert.deepEqual(await api("ingredients", a), [flour]);
+  const stock = await api<StoredPantryItem>(pantry, a, "PUT", {
+    version: null,
+    stock: measured(150),
+  });
+  await api(
+    pantry,
+    anotherDevice,
+    "PUT",
+    { version: zero.version, stock: measured(75) },
+    409,
+  );
+
+  const first = ready(flour.id);
+  first.ingredients[0].amount = "100";
+  const second = ready(flour.id, "Pain");
+  second.ingredients[0].amount = "100";
+  for (const [index, form] of [first, second].entries()) {
+    const draft = { form, base: null };
+    const started = await api<DraftState>("draft", a, "PUT", {
+      revision: index * 2,
+      draft,
+    });
+    await api("recipes", a, "POST", { revision: started.revision, draft }, 201);
+  }
+  const firstSession = `shopping/${first.id}`;
+  const secondSession = `shopping/${second.id}`;
+  assert.equal(await api(firstSession, a), null);
+  const portionScale = {
+    includedInShopping: true,
+    scaling: { method: "portions", portions: 8 },
+    inputDraft: null,
+  };
+  const firstSaved = await api<StoredSession>(firstSession, a, "PUT", {
+    version: null,
+    ...portionScale,
+  });
+  assert.deepEqual(await api(firstSession, anotherDevice), firstSaved);
+  assert.equal(await api(firstSession, b), null);
+  const scaled = (ingredientId: string, amount: number | null) => ({
+    includedInShopping: true,
+    scaling: {
+      method: "ingredient",
+      ingredientId,
+      target: { amount, unit: "g" },
+    },
+    inputDraft: null,
+  });
+  await api(
+    secondSession,
+    a,
+    "PUT",
+    { version: null, ...scaled(flour.id, null) },
+    422,
+  );
+  await assert.rejects(
+    direct(alice, "put_cooking_session", {
+      p_id: second.id,
+      p_version: null,
+      p_session: scaled(flour.id, 0),
+    }),
+    /PT422/,
+  );
+  const secondSaved = await api<StoredSession>(secondSession, a, "PUT", {
+    version: null,
+    ...scaled(flour.id, 50),
+  });
+
+  const loadList = async () => {
+    const snapshot = await api<ShoppingSnapshot>("shopping", anotherDevice);
+    return { snapshot, ...shoppingPlan(snapshot) };
+  };
+  const combined = (await loadList()).list.rows[0];
+  assert.deepEqual(
+    [combined.required, combined.available, combined.shortage],
+    [250, 150, 100],
+  );
+
+  const unfinished = {
+    method: "ingredient",
+    ingredientId: flour.id,
+    portions: "",
+    unit: "g",
+    amount: "1/",
+  };
+  await api(secondSession, a, "PUT", {
+    version: secondSaved.version,
+    ...scaled(flour.id, 50),
+    inputDraft: unfinished,
+  });
+  assert.deepEqual(
+    (await api<StoredSession>(secondSession, anotherDevice)).inputDraft,
+    unfinished,
+  );
+  const { kitchen, list } = await loadList();
+  assert.deepEqual(
+    kitchen.selection.find((session) => session.recipeId === second.id)
+      ?.inputDraft,
+    unfinished,
+  );
+  assert.deepEqual([list.rows[0].required, list.rows[0].shortage], [200, 50]);
+  assert.ok(
+    list.issues.some(
+      (issue) =>
+        issue.code === "incomplete-session" && issue.recipeId === second.id,
+    ),
+  );
+  await api(
+    secondSession,
+    anotherDevice,
+    "PUT",
+    { version: secondSaved.version, ...scaled(flour.id, 80) },
+    409,
+  );
+
+  await sql(`insert into cookd_private.shopping_checks (account_id, ingredient_id, unit)
+    values ('${alice.id}', '${flour.id}', 'g');`);
+  assert.deepEqual((await loadList()).snapshot.checks, []);
+
+  const check = {
+    ingredientId: flour.id,
+    unit: "g",
+    result: checkResult(list.rows[0]),
+  };
+  await api("shopping/checks", a, "PUT", check);
+  await api("shopping/checks", a, "PUT", { ...check, unit: "ml" });
+  assert.deepEqual((await loadList()).kitchen.checked, [`${flour.id}:g`]);
+  const activeSession = await api<StoredSession>(secondSession, anotherDevice);
+  await api(secondSession, anotherDevice, "PUT", {
+    version: activeSession.version,
+    ...scaled(flour.id, 80),
+  });
+  const changed = await loadList();
+  assert.deepEqual(
+    [changed.list.rows[0].required, changed.list.rows[0].shortage],
+    [280, 130],
+  );
+  assert.deepEqual(changed.kitchen.checked, []);
+  await api("shopping/checks", a, "PUT", {
+    ...check,
+    result: checkResult(changed.list.rows[0]),
+  });
+  assert.deepEqual((await loadList()).kitchen.checked, [`${flour.id}:g`]);
+  assert.deepEqual(await api("pantry", a), [stock]);
+  const restocked = await api<StoredPantryItem>(pantry, anotherDevice, "PUT", {
+    version: stock.version,
+    stock: measured(160),
+  });
+  const restockedList = await loadList();
+  assert.equal(restockedList.list.rows[0].required, 280);
+  assert.equal(restockedList.list.rows[0].shortage, 120);
+  assert.deepEqual(restockedList.kitchen.checked, []);
+  await api("shopping/checks", anotherDevice, "PUT", {
+    ...check,
+    result: null,
+  });
+  assert.deepEqual((await loadList()).kitchen.checked, []);
+  assert.deepEqual((await loadList()).snapshot.checks, [
+    { ...check, unit: "ml" },
+  ]);
+  assert.deepEqual(await api("pantry", a), [restocked]);
+
+  await api(pantry, b, "PUT", { version: null, stock: measured(10) }, 404);
+  await api(firstSession, b, "PUT", { version: null, ...portionScale }, 404);
+  await api("shopping/checks", b, "PUT", check, 404);
+  await api(
+    firstSession,
+    a,
+    "PUT",
+    { version: firstSaved.version, ...scaled(bobIngredient.id, 10) },
+    422,
+  );
+  await api(
+    firstSession,
+    a,
+    "PUT",
+    {
+      version: firstSaved.version,
+      ...portionScale,
+      inputDraft: { ...unfinished, ingredientId: bobIngredient.id },
+    },
+    404,
+  );
+  assert.deepEqual(await api("pantry", b), []);
+  const bSnapshot = await api<ShoppingSnapshot>("shopping", b);
+  assert.deepEqual(
+    [bSnapshot.sessions, bSnapshot.recipes, bSnapshot.checks],
+    [[], [], []],
+  );
+  assert.deepEqual(bSnapshot.ingredients, [bobIngredient]);
+  await assert.rejects(direct(null, "get_shopping"), /42501/);
+  for (const table of [
+    "pantry_items",
+    "pantry_quantities",
+    "cooking_sessions",
+    "shopping_checks",
+  ]) {
+    await assert.rejects(
+      asUser(alice, `delete from cookd_private.${table}`),
+      /42501/,
+    );
+  }
+  await api(`recipes/${first.id}`, a, "DELETE", { version: 1 });
+  assert.deepEqual(
+    (await loadList()).kitchen.selection.map((session) => session.recipeId),
+    [second.id],
+  );
+});
+
 test("email code sessions initialize one private empty account per provider identity", async (t) => {
   const { api, response, sql } = await fixture(t, false);
   assert.equal(await sql("select count(*) from cookd_private.accounts"), "0");
   await api("me", "", "GET", undefined, 401);
-  await api("me", "cookd_access=forged", "GET", undefined, 401);
+  await api("me", "cookd_access=alice_access", "GET", undefined, 401);
+  await api("me", sessionCookies("forged"), "GET", undefined, 401);
   const otp = await response("auth/send-code", "", "POST", {
     email: alice.email,
   });
@@ -321,24 +610,25 @@ test("email code sessions initialize one private empty account per provider iden
   assert.equal(signedIn.status, 204);
   assert.equal(await sql("select id from cookd_private.accounts"), alice.id);
   const cookies = signedIn.headers.getSetCookie();
-  assert.equal(cookies.length, 2);
+  assert.equal(cookies.length, 3);
   assert.ok(
     cookies.every(
       (cookie) => cookie.includes("HttpOnly") && cookie.includes("Secure"),
     ),
   );
-  assert.equal(
-    (await response("auth/refresh", "cookd_refresh=alice_refresh", "POST", {}))
-      .status,
-    204,
-  );
-  assert.equal((await response("auth/sign-out", a, "POST", {})).status, 204);
-  const first = await api<{ id: string }>("me", a);
+  const session = cookies.map((cookie) => cookie.split(";")[0]).join("; ");
+  assert.equal((await response("auth/refresh", session, "POST", {})).status, 204);
+  assert.equal((await response("auth/sign-out", session, "POST", {})).status, 204);
+  const first = await api<{ id: string }>("me", session);
   assert.equal(first.id, alice.id);
   assert.deepEqual(await api("me", a), first);
   assert.notDeepEqual(await api("me", b), first);
   assert.equal(await sql("select count(*) from cookd_private.accounts"), "2");
   assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
+  assert.equal(
+    await sql("select to_regprocedure('public.cookd_list_recipes(integer,bigint,uuid)') is null"),
+    "t",
+  );
   assert.deepEqual(await api("ingredients", a), []);
   assert.deepEqual(await api("draft", a), { revision: 0, draft: null });
   assert.deepEqual(await api("preferences", a), {
@@ -377,7 +667,7 @@ test("raw draft resumes across devices and discard keeps ingredients and advance
   form.tags = "Pâte, ";
   const draft = { form, base: null };
   await api("draft", a, "PUT", { revision: 0, draft });
-  assert.deepEqual(await api("draft", "cookd_access=alice_second_device"), {
+  assert.deepEqual(await api("draft", aliceSecondDevice), {
     revision: 1,
     draft,
   });
@@ -404,6 +694,9 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   );
   const form = newForm();
   Object.assign(form, ready(first.id));
+  form.description = "Une pâte légère";
+  form.tags = "Déjeuner";
+  form.favourite = true;
   form.ingredients.push({
     ...newForm().ingredients[0],
     ingredientId: second.id,
@@ -428,7 +721,7 @@ test("final saves enforce shared validation, preserve order and prevent late aut
       { revision: 1, draft: { ...draft, form: { ...form, ...invalid } } },
       422,
     );
-    assert.deepEqual(await api("draft", "cookd_access=alice_second_device"), {
+  assert.deepEqual(await api("draft", aliceSecondDevice), {
       revision: 1,
       draft,
     });
@@ -456,6 +749,8 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   const list = await api<{ items: Record<string, unknown>[] }>("recipes", a);
   assert.equal(list.items[0].steps, undefined);
   assert.equal(list.items[0].ingredients, undefined);
+  assert.equal(list.items[0].ingredientCount, 2);
+  assert.deepEqual(list.items[0].ingredientPreview, [first.id, second.id]);
   const secondDraft = { form: ready(first.id, "Pain"), base: null };
   await api("draft", a, "PUT", { revision: 2, draft: secondDraft });
   await api("recipes", a, "POST", { revision: 3, draft: secondDraft }, 201);
@@ -472,6 +767,35 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.notEqual(next.items[0].id, page.items[0].id);
   assert.equal(next.nextCursor, null);
 
+  // The matching recipe is older than the first unfiltered page.
+  for (const query of ["crepes", "PATE LEGERE", "dejeuner", "sel"]) {
+    const result = await api<typeof page>(
+      `recipes?limit=1&q=${encodeURIComponent(query)}`,
+      a,
+    );
+    assert.deepEqual(
+      result.items.map((item) => item.id),
+      [form.id],
+    );
+    assert.equal(result.nextCursor, null);
+  }
+  const favourites = await api<typeof page>(
+    "recipes?limit=1&favourites=true",
+    a,
+  );
+  assert.deepEqual(
+    favourites.items.map((item) => item.id),
+    [form.id],
+  );
+  assert.deepEqual(await api("recipes?q=pain&favourites=true", a), {
+    items: [],
+    nextCursor: null,
+  });
+  assert.deepEqual(await api("recipes?q=sel&favourites=true", b), {
+    items: [],
+    nextCursor: null,
+  });
+
   const path = "recipes/" + form.id;
   const editing = {
     form: {
@@ -484,7 +808,7 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   await api("draft", a, "PUT", { revision: 4, draft: editing });
   const writes = await Promise.all([
     response(path, a, "PUT", { revision: 5, draft: editing }),
-    response(path, "cookd_access=alice_second_device", "PUT", {
+    response(path, aliceSecondDevice, "PUT", {
       revision: 5,
       draft: editing,
     }),
@@ -649,10 +973,16 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
       and not has_table_privilege('authenticated', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
       and not has_table_privilege('anon', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
   `),
-    "10",
+    "14",
   );
   await assert.rejects(direct(null, "list_ingredients"), /42501/);
   await assert.rejects(direct(null, "account"), /42501/);
+  for (const name of ["account", "get_draft", "get_shopping"]) {
+    await assert.rejects(
+      asUser(alice, `select public.cookd_${name}();`, true),
+      /PT401.*session_required/,
+    );
+  }
   await assert.rejects(
     direct(null, "discard_draft", { p_revision: 0 }),
     /42501/,

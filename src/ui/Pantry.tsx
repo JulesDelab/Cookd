@@ -1,6 +1,6 @@
 import type { Update } from "../storage/changes";
 import { useState } from "react";
-import { errorMessage, issueText } from "../messages";
+import { errorMessage } from "../messages";
 import {
   type Kitchen,
   type Unit,
@@ -11,11 +11,9 @@ import {
   parseNumber,
   availabilityLabel,
 } from "../domain/model";
-import { leftovers } from "../domain/shopping";
-import { Ingredients } from "./Ingredients";
 import { UnitSelect, ErrorText } from "./common";
 import { QuantityDetails } from "./QuantityDetails";
-import { decimalText, quantityText } from "../domain/display";
+import { quantityText } from "../domain/display";
 function stockText(p: PantryItem, rounding: RoundingPreferences): string {
   return p.mode === "availability"
     ? availabilityLabel[p.availability]
@@ -26,14 +24,19 @@ function stockText(p: PantryItem, rounding: RoundingPreferences): string {
 export function Pantry({
   kitchen,
   update,
-  onRecipe,
+  onManage,
+  onRefresh,
+  refreshing,
+  refreshError,
 }: {
   kitchen: Kitchen;
   update: Update;
-  onRecipe: (id: string) => void;
+  onManage: () => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  refreshError: string;
 }) {
-  const [manage, setManage] = useState(false),
-    [selected, setSelected] = useState(""),
+  const [selected, setSelected] = useState(""),
     [amount, setAmount] = useState(""),
     [unit, setUnit] = useState<Unit>("g"),
     [mode, setMode] = useState<"measured" | "availability">("measured"),
@@ -41,8 +44,8 @@ export function Pantry({
     [reviewed, setReviewed] = useState(false),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false),
-    [focus, setFocus] = useState("");
+    [writing, setWriting] = useState(false);
+  const busy = refreshing || writing;
   const existing = kitchen.pantry.find((p) => p.ingredientId === selected);
   const rounding = kitchen.preferences.rounding;
   const replacing =
@@ -85,9 +88,9 @@ export function Pantry({
       setError("Vérifiez les renseignements remplacés avant d’enregistrer.");
       return;
     }
-    setBusy(true);
+    setWriting(true);
     try {
-      await update((k) => {
+      await update(() => {
         const next: PantryItem =
           mode === "availability"
             ? { ingredientId: selected, mode, availability }
@@ -96,62 +99,53 @@ export function Pantry({
                 mode,
                 quantities: [{ amount: n, unit }],
               };
-        return {
-          pantry: {
-            put: [next],
-            order: k.pantry
-              .filter((p) => p.ingredientId !== selected)
-              .map((p) => p.ingredientId)
-              .concat(selected),
-          },
-        };
+        return { pantry: { put: [next] } };
       });
       setError("");
-      setMessage("Provisions enregistrées sur cet appareil.");
-      setFocus(selected);
+      setMessage("Provisions enregistrées.");
       setReviewed(false);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
-      setBusy(false);
+      setWriting(false);
     }
   }
-  if (manage)
-    return (
-      <>
-        <button className="text-button back" onClick={() => setManage(false)}>
-          ← Retour au garde-manger
-        </button>
-        <Ingredients kitchen={kitchen} update={update} />
-      </>
-    );
-  const suggestions = focus ? leftovers(kitchen, focus) : [];
+  async function remove(ingredientId: string) {
+    setWriting(true);
+    setError("");
+    setMessage("");
+    try {
+      await update(() => ({ pantry: { remove: [ingredientId] } }));
+      if (selected === ingredientId) choose("");
+      setMessage("Suivi retiré.");
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setWriting(false);
+    }
+  }
   return (
     <>
-      <div className="page-heading">
-        <div>
-          <span className="eyebrow">PROFITEZ DE CE QUE VOUS AVEZ</span>
-          <h1>Un peu moins de gaspillage.</h1>
-          <p>Gardez vos provisions à jour, un ingrédient à la fois.</p>
+      <PantryHeading manage={onManage} refresh={onRefresh} busy={busy} />
+      {refreshError && (
+        <div className="notice warning" role="alert">
+          {refreshError}
         </div>
-        <button className="secondary" onClick={() => setManage(true)}>
-          Gérer les ingrédients
-        </button>
-      </div>
+      )}
       <div className="pantry-grid">
         <section className="paper form-stack">
-          <h2>Qu’avez-vous sous la main?</h2>
-          <p>
-            Planifier, adapter une recette ou cocher l’épicerie ne modifie
-            jamais vos provisions. Une quantité vide reste inconnue; zéro
-            signifie que vous n’en avez plus.
-          </p>
+          <h2>Suivre les provisions</h2>
           {kitchen.ingredients.length ? (
             <>
+              <p>
+                Une quantité vide reste inconnue. Entrez zéro si vous n’en avez
+                plus.
+              </p>
               <label>
                 Ingrédient du garde-manger
                 <select
                   value={selected}
+                  disabled={busy}
                   onChange={(e) => choose(e.target.value)}
                 >
                   <option value="">Choisir un ingrédient</option>
@@ -258,21 +252,15 @@ export function Pantry({
               </p>
             </>
           ) : (
-            <button className="secondary" onClick={() => setManage(true)}>
-              + Ajouter un ingrédient
-            </button>
+            <p>Ajoutez un ingrédient pour commencer le suivi.</p>
           )}
         </section>
         <section className="paper form-stack">
           <h2>Vos provisions</h2>
-          {!kitchen.pantry.length && (
-            <p className="muted">
-              Aucun suivi enregistré. Les quantités disponibles restent
-              inconnues.
-            </p>
-          )}
+          {!kitchen.pantry.length && <p>Aucun ingrédient suivi.</p>}
           {kitchen.pantry.map((p) => {
-            const i = kitchen.ingredients.find((i) => i.id === p.ingredientId)!;
+            const i = kitchen.ingredients.find((i) => i.id === p.ingredientId);
+            if (!i) return null;
             return (
               <div className="stock-row" key={p.ingredientId}>
                 <div>
@@ -292,6 +280,7 @@ export function Pantry({
                 <div className="actions">
                   <button
                     className="secondary"
+                    disabled={busy}
                     onClick={() => {
                       choose(i.id);
                       document.getElementById("main")?.scrollIntoView();
@@ -304,16 +293,9 @@ export function Pantry({
                   </button>
                   <button
                     className="text-button"
+                    disabled={busy}
                     aria-label={`Retirer le suivi de ${label(i)}`}
-                    onClick={() =>
-                      void update((k) => {
-                        return { pantry: { remove: [i.id] } };
-                      })
-                        .then(() => {
-                          if (selected === i.id) choose("");
-                        })
-                        .catch(() => {})
-                    }
+                    onClick={() => void remove(i.id)}
                   >
                     Retirer le suivi
                   </button>
@@ -327,138 +309,30 @@ export function Pantry({
           </p>
         </section>
       </div>
-      <section className="leftovers">
-        <div className="page-heading">
-          <div>
-            <span className="eyebrow">PARTEZ DE CE QUE VOUS AVEZ</span>
-            <h2>Quoi cuisiner?</h2>
-            <p>
-              Vos recettes, avec les ingrédients exacts. Aucun remplacement
-              n’est présumé.
-            </p>
-          </div>
-        </div>
-        <label className="focus-select">
-          Ingrédient à utiliser
-          <select value={focus} onChange={(e) => setFocus(e.target.value)}>
-            <option value="">Choisir un ingrédient du garde-manger</option>
-            {kitchen.ingredients
-              .filter((i) =>
-                kitchen.pantry.some((p) => p.ingredientId === i.id),
-              )
-              .map((i) => (
-                <option key={i.id} value={i.id}>
-                  {label(i)}
-                </option>
-              ))}
-          </select>
-        </label>
-        {!focus ? (
-          <div className="empty">
-            <p>Choisissez un ingrédient pour voir vos recettes.</p>
-          </div>
-        ) : !suggestions.length ? (
-          <div className="empty paper">
-            <h2>
-              Aucune recette complète n’utilise cet ingrédient pour le moment.
-            </h2>
-          </div>
-        ) : (
-          <div className="suggestion-grid">
-            {suggestions.map((s) => (
-              <article className="paper form-stack" key={s.recipe.id}>
-                <span className="eyebrow">MÊME INGRÉDIENT</span>
-                <h2>{s.recipe.title}</h2>
-                <p>
-                  Pour {decimalText(s.recipe.portions!)} portions.{" "}
-                  {s.usable
-                    ? "Utilise une quantité connue de cet ingrédient."
-                    : "La quantité disponible est à vérifier."}
-                </p>
-                <div>
-                  <h3>Déjà disponible</h3>
-                  {s.available.length ? (
-                    <ul>
-                      {s.available.map((r) => (
-                        <li key={r.key}>
-                          {label(r.ingredient)} :{" "}
-                          {quantityText(
-                            {
-                              amount: Math.min(r.required, r.available),
-                              unit: r.unit,
-                            },
-                            rounding,
-                          )}{" "}
-                          sur{" "}
-                          {quantityText(
-                            {
-                              amount: r.required,
-                              unit: r.unit,
-                            },
-                            rounding,
-                          )}
-                          .
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p>Aucune quantité compatible connue.</p>
-                  )}
-                </div>
-                <div>
-                  <h3>À prévoir</h3>
-                  {s.additional.length ? (
-                    <ul>
-                      {s.additional.map((r) => (
-                        <li key={r.key}>
-                          {label(r.ingredient)} :{" "}
-                          {quantityText(
-                            {
-                              amount: r.shortage,
-                              unit: r.unit,
-                            },
-                            rounding,
-                          )}{" "}
-                          {r.stockKnown
-                            ? "manquants"
-                            : "non couverts par un stock connu — à vérifier"}
-                          .
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p>
-                      {s.complete
-                        ? "Les quantités mesurées sont couvertes."
-                        : "Vérifiez aussi les éléments ci-dessous."}
-                    </p>
-                  )}
-                </div>
-                {s.taste.length > 0 && (
-                  <p>Au goût — à vérifier : {s.taste.map(label).join(", ")}.</p>
-                )}
-                {s.issues.length > 0 && (
-                  <div className="notice warning">
-                    {s.issues.map((issue, n) => (
-                      <p key={n}>{issueText(kitchen, issue)}</p>
-                    ))}
-                  </div>
-                )}
-                <p className="small muted">
-                  Les recettes utilisant un stock mesuré passent en premier,
-                  puis celles demandant moins d’ingrédients à prévoir.
-                </p>
-                <button
-                  className="secondary"
-                  onClick={() => onRecipe(s.recipe.id)}
-                >
-                  Voir la recette →
-                </button>
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
     </>
+  );
+}
+
+export function PantryHeading({
+  manage,
+  refresh,
+  busy,
+}: {
+  manage: () => void;
+  refresh: () => void;
+  busy: boolean;
+}) {
+  return (
+    <div className="page-heading">
+      <h1>Garde-manger</h1>
+      <div className="actions">
+        <button className="secondary" onClick={manage} disabled={busy}>
+          Gérer les ingrédients
+        </button>
+        <button className="secondary" onClick={refresh} disabled={busy}>
+          Actualiser les provisions
+        </button>
+      </div>
+    </div>
   );
 }

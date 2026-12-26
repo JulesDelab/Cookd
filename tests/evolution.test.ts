@@ -6,7 +6,6 @@ import {
   recipeToForm,
   formToRecipe,
   recipeErrors,
-  copyRecipe,
   parseAmount,
   parseNumber,
   type Ingredient,
@@ -19,15 +18,9 @@ import {
   scalingToForm,
   updateSessionInput,
 } from "../src/domain/sessions";
-import { shopping, leftovers } from "../src/domain/shopping";
-import {
-  fullBackup,
-  recipeBackup,
-  parseBackup,
-  validateKitchen,
-  applyImport,
-  importChoices,
-} from "../src/domain/backup";
+import { shopping } from "../src/domain/shopping";
+import { fullBackup } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
 import { fixture, selected, stock } from "./fixtures";
 import {
   parsePreparationText,
@@ -195,7 +188,7 @@ test("invalid previews and excessive combined step counts leave the recipe uncha
   assert.equal(appendPreparationSteps(form, "Servir.").form.steps.length, 500);
 });
 
-test("pasted preparation survives recipe and draft backup round trips in the current format", () => {
+test("pasted preparation survives the recipe and draft rescue export", () => {
   const kitchen = fixture();
   const result = appendPreparationSteps(
     recipeToForm(kitchen.recipes[0]),
@@ -203,13 +196,13 @@ test("pasted preparation survives recipe and draft backup round trips in the cur
   );
   kitchen.draft = { form: result.form, updatedAt: new Date().toISOString() };
   assert.deepEqual(
-    parseBackup(JSON.stringify(fullBackup(kitchen))).data.draft?.form,
+    JSON.parse(JSON.stringify(fullBackup(kitchen))).data.draft?.form,
     result.form,
   );
   const recipe = formToRecipe(result.form, "ready");
   kitchen.recipes[0] = recipe;
   assert.deepEqual(
-    parseBackup(JSON.stringify(recipeBackup(kitchen, recipe))).data.recipes[0],
+    JSON.parse(JSON.stringify(fullBackup(kitchen))).data.recipes[0],
     recipe,
   );
 });
@@ -315,7 +308,6 @@ test("zero, unknown and availability stock remain distinct", () => {
     ];
     assert.equal(shopping(k).rows[0].stockKnown, false);
     assert.equal(shopping(k).rows[0].shortage, 100);
-    assert.equal(leftovers(k, k.ingredients[0].id)[0].complete, false);
   }
   k.pantry = [stock(null)];
   assert.equal(shopping(k).rows[0].stockKnown, false);
@@ -474,8 +466,7 @@ test("invalid session drafts persist and suspend previous requirements instead o
   assert.equal(shopping(k).rows.length, 0);
   assert.equal(shopping(k).issues[0].code, "incomplete-session");
   assert.equal(
-    parseBackup(JSON.stringify(fullBackup(k))).data.selection[0].inputDraft
-      ?.portions,
+    fullBackup(k).data.selection[0].inputDraft?.portions,
     "unfinished",
   );
 });
@@ -579,119 +570,6 @@ test("free text and placeholder-looking content remain unchanged and never execu
   ];
   assert.equal(formToRecipe(f, "draft").steps[0].text, f.steps[0].text);
 });
-test("deliberate import mapping uses local ingredient conversions while a new ingredient retains its own", () => {
-  const incoming = fixture();
-  incoming.ingredients = [structuredClone(tuna)];
-  incoming.recipes = [incoming.recipes[0]];
-  incoming.recipes[0].ingredients = [
-    {
-      id: "half",
-      ingredientId: tuna.id,
-      kind: "amount",
-      amount: 0.5,
-      unit: "package",
-    },
-  ];
-  const current = emptyKitchen();
-  current.ingredients = [{ ...structuredClone(tuna), packageAmount: 140 }];
-  const b = recipeBackup(incoming, incoming.recipes[0]);
-  assert.equal(importChoices(current, b.data)[tuna.id], "");
-  const merged = applyImport(
-    current,
-    b,
-    "merge",
-    { [tuna.id]: tuna.id },
-    "keep",
-  );
-  assert.deepEqual(
-    convertQuantity(
-      merged.recipes[0].ingredients[0],
-      false,
-      merged.preferences.measures,
-      merged.ingredients[0],
-    ),
-    { amount: 70, unit: "g" },
-  );
-  assert.equal(merged.ingredients[0].packageAmount, 140);
-  const distinct = applyImport(
-    current,
-    b,
-    "merge",
-    { [tuna.id]: "new" },
-    "keep",
-  );
-  assert.equal(distinct.ingredients.length, 2);
-  const target = distinct.ingredients.find(
-    (i) => i.id === distinct.recipes[0].ingredients[0].ingredientId,
-  )!;
-  assert.deepEqual(
-    convertQuantity(
-      distinct.recipes[0].ingredients[0],
-      false,
-      distinct.preferences.measures,
-      target,
-    ),
-    { amount: 60, unit: "g" },
-  );
-});
-test("import allows deliberate name mapping and rejects duplicate rows and stale previews", () => {
-  const current = fixture(),
-    b = fullBackup(fixture());
-  b.data.ingredients[0].name = "Cheddar local";
-  assert.doesNotThrow(() =>
-    applyImport(
-      current,
-      b,
-      "merge",
-      { [b.data.ingredients[0].id]: current.ingredients[0].id },
-      "copy",
-    ),
-  );
-  assert.throws(
-    () => applyImport(current, fullBackup(current), "merge", {}, "copy", 99),
-    /depuis l’aperçu/,
-  );
-  const source = fixture();
-  const extra = {
-    ...source.ingredients[0],
-    id: "extra",
-    name: "Autre",
-  };
-  source.ingredients.push(extra);
-  source.recipes[0].ingredients.push({
-    ...source.recipes[0].ingredients[0],
-    id: "extra-row",
-    ingredientId: extra.id,
-  });
-  assert.throws(
-    () =>
-      applyImport(
-        current,
-        fullBackup(source),
-        "merge",
-        {
-          [extra.id]: current.ingredients[0].id,
-          [current.ingredients[0].id]: current.ingredients[0].id,
-        },
-        "copy",
-      ),
-    /plusieurs quantités/,
-  );
-});
-test("unsupported backup versions are rejected and current backups remain readable", () => {
-  for (const version of [1, 2, 3, 6])
-    assert.throws(
-      () =>
-        parseBackup(
-          JSON.stringify({ format: "cookd-kitchen", version, data: {} }),
-        ),
-      /version non compatible/,
-    );
-  assert.equal(
-    parseBackup(JSON.stringify(fullBackup(emptyKitchen()))).version,
-    5,
-  );
-});
 test("Canadian French decimal input preserves unknown values and distinguishes zero temperature", () => {
   assert.equal(parseAmount("1,5"), 1.5);
   assert.equal(parseAmount(""), null);
@@ -718,17 +596,6 @@ test("a formerly incompatible draft recalculates when the saved anchor is correc
   });
   r.ingredients[0].unit = "ml";
   assert.deepEqual(resolveSession(r, pending), { factor: 3, portions: 6 });
-});
-
-test("copying a recipe remaps ingredient and step IDs while preserving literal preparation", () => {
-  const source = fixture().recipes[0];
-  source.steps = [{ id: "cooking", text: "Cuire 20 min à 350 F." }];
-  const copy = copyRecipe(source);
-  assert.notEqual(copy.id, source.id);
-  assert.notEqual(copy.steps[0].id, source.steps[0].id);
-  assert.notEqual(copy.ingredients[0].id, source.ingredients[0].id);
-  assert.equal(copy.steps[0].text, source.steps[0].text);
-  assert.deepEqual(Object.keys(copy.steps[0]).sort(), ["id", "text"]);
 });
 
 test("empty preparation and duplicate step IDs are rejected", () => {

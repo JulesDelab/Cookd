@@ -20,6 +20,7 @@ port = 54324
 enabled = true
 site_url = "http://127.0.0.1:4217"
 enable_signup = true
+enable_anonymous_sign_ins = false
 
 [auth.email]
 enabled = true

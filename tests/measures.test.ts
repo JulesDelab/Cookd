@@ -13,15 +13,9 @@ import {
   calculationQuantity,
   combineQuantities,
 } from "../src/domain/units";
-import {
-  validateKitchen,
-  fullBackup,
-  recipeBackup,
-  parseBackup,
-  applyImport,
-  importChoices,
-} from "../src/domain/backup";
-import { shopping, leftovers } from "../src/domain/shopping";
+import { fullBackup } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
+import { shopping } from "../src/domain/shopping";
 import {
   newSession,
   resolveSession,
@@ -138,12 +132,6 @@ test("cup and spoon stock compares with metric volumes in either direction", () 
   assert.equal(shopping(k).rows[0].shortage, 15);
   k.preferences.measures.cup = 300;
   assert.equal(shopping(k).rows[0].shortage, 0);
-  assert.equal(
-    leftovers(k, k.ingredients[0].id).find(
-      (s) => s.recipe.id === k.recipes[0].id,
-    )?.complete,
-    true,
-  );
   assert.deepEqual(k.pantry, originalStock);
 });
 
@@ -162,12 +150,6 @@ test("volume-to-weight comparisons stay unresolved and show the original quantit
   assert.match(text, /Provisions saisies : 100 g/);
   assert.match(text, /Besoins des recettes : 1 tasse/);
   assert.match(text, /stock à vérifier/);
-  assert.equal(
-    leftovers(k, k.ingredients[0].id).find(
-      (s) => s.recipe.id === k.recipes[0].id,
-    )?.complete,
-    false,
-  );
 });
 
 test("same-unit totals and stock comparisons work without ingredient conversions", () => {
@@ -224,7 +206,7 @@ test("regrouping retains the first unit and uses current ingredient conversions"
   });
 });
 
-test("portion scaling and recipe exports retain source units without requiring conversions", () => {
+test("portion scaling and the rescue export retain source units without requiring conversions", () => {
   const k = milkKitchen();
   for (const unit of [
     "cup",
@@ -269,8 +251,7 @@ test("portion scaling and recipe exports retain source units without requiring c
       formToRecipe(recipeToForm(r), "ready").ingredients[0].unit,
       unit,
     );
-    const exported = parseBackup(JSON.stringify(recipeBackup(k, r))).data
-      .recipes[0];
+    const exported = fullBackup(k).data.recipes[0];
     assert.deepEqual(exported.ingredients, r.ingredients);
     assert.deepEqual(exported.steps, r.steps);
   }
@@ -315,30 +296,10 @@ test("ingredient scaling resolves household measures at calculation time", () =>
   );
 });
 
-test("backups preserve custom measures and reusable rates without changing recipe or stock units", () => {
-  const incoming = milkKitchen();
-  incoming.preferences.measures = { cup: 240, tbsp: 20, tsp: 6 };
-  incoming.pantry = [stock(1, "cup")];
-  const backup = parseBackup(JSON.stringify(fullBackup(incoming)));
-  const local = emptyKitchen();
-  const restored = applyImport(local, backup, "replace", {}, "keep");
-  assert.deepEqual(restored.preferences, incoming.preferences);
-  assert.deepEqual(restored.pantry, incoming.pantry);
-  const merged = applyImport(
-    local,
-    backup,
-    "merge",
-    importChoices(local, incoming),
-    "copy",
-  );
-  assert.deepEqual(merged.preferences, local.preferences);
-  assert.deepEqual(
-    merged.recipes[0].ingredients,
-    incoming.recipes[0].ingredients,
-  );
-  assert.equal(
-    shopping({ ...merged, selection: [newSession(merged.recipes[0], true)] })
-      .rows[0].required,
-    250,
-  );
+test("the rescue export keeps custom measures and source quantities", () => {
+  const kitchen = milkKitchen();
+  kitchen.preferences.measures = { cup: 240, tbsp: 20, tsp: 6 };
+  kitchen.pantry = [stock(1, "cup")];
+  const backup = JSON.parse(JSON.stringify(fullBackup(kitchen)));
+  assert.deepEqual(backup.data, kitchen);
 });

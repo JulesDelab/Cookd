@@ -1,5 +1,5 @@
 import type { Draft } from "../domain/model";
-import { ConflictError } from "./repository";
+import { ConflictError } from "./conflict";
 
 export type AutosaveState = "saved" | "unsaved" | "saving" | "error";
 export interface AutosaveClock {

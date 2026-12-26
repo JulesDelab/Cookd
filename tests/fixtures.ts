@@ -7,7 +7,7 @@ import {
   type PantryItem,
   type Unit,
 } from "../src/domain/model";
-import { validateKitchen } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
 export const cheddar: Ingredient = {
   id: "cheddar-id",
   name: "Cheddar",

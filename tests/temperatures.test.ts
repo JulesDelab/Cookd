@@ -1,5 +1,4 @@
-import "fake-indexeddb/auto";
-import test, { mock } from "node:test";
+import test from "node:test";
 import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -10,14 +9,46 @@ import {
 } from "../src/domain/temperatures";
 import { defaultPreferences } from "../src/domain/model";
 import { temperatureText } from "../src/domain/display";
-import { preparationInformation } from "../src/domain/recipeInformation";
 import { InstructionView, InstructionEditor } from "../src/ui/Instructions";
-import { Library } from "../src/ui/Library";
-import { createRecipeInformationCache } from "../src/domain/recipeInformation";
-import { fullBackup, recipeBackup, parseBackup } from "../src/domain/backup";
-import { recoverRecipes } from "../src/domain/recovery";
-import { IndexedDBRepository } from "../src/storage/repository";
+import { RecipeDetails } from "../src/app/RecipeBook";
+import { savedRecipeSchema } from "../src/app/schema";
+import { fullBackup } from "../src/domain/backup";
 import { fixture } from "./fixtures";
+
+function renderDetails(kitchen: ReturnType<typeof fixture>) {
+  const { status: _status, updatedAt, ...fields } = kitchen.recipes[0];
+  const ingredient = { ...kitchen.ingredients[0], id: crypto.randomUUID() };
+  const recipe = savedRecipeSchema.parse({
+    ...fields,
+    id: crypto.randomUUID(),
+    ingredients: fields.ingredients.map((line) => ({
+      ...line,
+      id: crypto.randomUUID(),
+      ingredientId: ingredient.id,
+    })),
+    steps: fields.steps.map((step) => ({ ...step, id: crypto.randomUUID() })),
+  });
+  return renderToStaticMarkup(
+    createElement(RecipeDetails, {
+      recipe: { ...recipe, version: 1, updatedAt: Date.parse(updatedAt) },
+      kitchen: { ...kitchen, ingredients: [ingredient] },
+      busy: false,
+      back() {},
+      edit() {},
+      reload() {},
+      async remove() {},
+      async request() {
+        throw new Error(
+          "Static recipe rendering should not request session data",
+        );
+      },
+      async update() {},
+      async saveSession() {
+        return undefined;
+      },
+    }),
+  );
+}
 
 const preferences = (unit: "C" | "F", increment: 1 | 5 | 10 | 25 = 5) => ({
   ...defaultPreferences(),
@@ -128,11 +159,6 @@ test("all repeated same-unit temperatures convert, while mixed units stay exactl
     displayTemperatures("350F puis 400F", preferences("C")),
     "175 °C puis 205 °C",
   );
-  assert.equal(
-    preparationInformation([{ id: "multiple", text: "200C puis 200C" }])
-      .temperature,
-    null,
-  );
 });
 
 test("shared-unit and explicit-unit ranges convert both endpoints and preserve their separator", () => {
@@ -153,10 +179,6 @@ test("shared-unit and explicit-unit ranges convert both endpoints and preserve t
       `Cuire à 355${separator}390 °F.`,
     );
     assert.equal(recognizeTemperatures(source)[0].values.length, 2);
-    assert.equal(
-      preparationInformation([{ id: "range", text: source }]).temperature,
-      null,
-    );
   }
   assert.equal(
     displayTemperatures("180 °C–200 °C", preferences("F")),
@@ -191,18 +213,6 @@ test("conversion uses the units across every preparation step, excluding notes a
   const recipe = kitchen.recipes[0];
   recipe.description = "Description : 400F";
   recipe.notes = "Notes : 400F";
-  const render = () =>
-    renderToStaticMarkup(
-      createElement(Library, {
-        kitchen,
-        initialRecipe: recipe.id,
-        informationForRecipes: createRecipeInformationCache(),
-        onAdd() {},
-        onEdit() {},
-        onResume() {},
-        update: async () => {},
-      }),
-    );
   recipe.steps = [
     { id: "first", text: "Préchauffer à 181,5C." },
     { id: "second", text: "Puis cuire à 400F." },
@@ -210,13 +220,13 @@ test("conversion uses the units across every preparation step, excluding notes a
   assert.equal(canConvertPreparationTemperatures(recipe.steps), false);
   for (const unit of ["C", "F"] as const) {
     kitchen.preferences = preferences(unit);
-    const markup = render();
+    const markup = renderDetails(kitchen);
     assert.match(markup, /Préchauffer à 181,5C\./);
     assert.match(markup, /Puis cuire à 400F\./);
   }
   recipe.steps[1] = { id: "second", text: "Puis cuire à 200C." };
   assert.equal(canConvertPreparationTemperatures(recipe.steps), true);
-  const markup = render();
+  const markup = renderDetails(kitchen);
   assert.match(markup, /Préchauffer à 360 °F\./);
   assert.match(markup, /Puis cuire à 390 °F\./);
   assert.match(markup, /Description : 400F/);
@@ -266,89 +276,29 @@ test("surrounding wording, newlines, quantities and markup stay intact alongside
   assert.deepEqual(step, before);
 });
 
-test("preference changes re-render preparation only, with no recipe writes or conversion drift", async () => {
-  const source = fixture();
-  const recipe = source.recipes[0];
+test("preference changes re-render preparation and preserve the saved recipe and rescue text", () => {
+  const kitchen = fixture();
+  const recipe = kitchen.recipes[0];
   recipe.steps = [{ id: "oven", text: "Cheddar : cuire à 200C." }];
   recipe.description = "Description originale : 200C";
   recipe.notes = "Notes originales : 200C";
-  const repo = new IndexedDBRepository(crypto.randomUUID());
-  const saved = await repo.replaceKitchen(source, 0);
-  const original = structuredClone(saved);
-  const full = JSON.stringify(fullBackup(saved)),
-    single = JSON.stringify(recipeBackup(saved, saved.recipes[0]));
-  const writes: string[] = [],
-    put = IDBObjectStore.prototype.put;
-  const guard = mock.method(
-    IDBObjectStore.prototype,
-    "put",
-    function (this: IDBObjectStore, value: unknown, key?: IDBValidKey) {
-      writes.push(this.name);
-      return put.call(this, value, key);
-    },
+  const original = structuredClone(recipe);
+  kitchen.preferences = preferences("F");
+  const markup = renderDetails(kitchen);
+  assert.match(markup, /cuire à 390 °F./);
+  assert.match(markup, /Description originale : 200C/);
+  assert.match(markup, /Notes originales : 200C/);
+  assert.match(markup, /ingredient-mention/);
+  kitchen.preferences = preferences("C", 1);
+  assert.match(renderDetails(kitchen), /cuire à 200 °C./);
+  assert.deepEqual(recipe, original);
+  assert.deepEqual(fullBackup(kitchen).data.recipes[0], original);
+  const editor = renderToStaticMarkup(
+    createElement(InstructionEditor, {
+      step: recipe.steps[0],
+      index: 0,
+      onChange() {},
+    }),
   );
-  const render = (kitchen: typeof saved) =>
-    renderToStaticMarkup(
-      createElement(Library, {
-        kitchen,
-        initialRecipe: recipe.id,
-        informationForRecipes: createRecipeInformationCache(),
-        onAdd() {},
-        onEdit() {},
-        onResume() {},
-        update: async () => {},
-      }),
-    );
-  try {
-    const fahrenheit = await repo.commitChanges(
-      { preferences: preferences("F") },
-      saved.revision,
-    );
-    const markup = render(fahrenheit);
-    assert.match(markup, /cuire à 390 °F\./);
-    assert.match(markup, /Description originale : 200C/);
-    assert.match(markup, /Notes originales : 200C/);
-    assert.match(markup, /ingredient-mention/);
-    const celsius = await repo.commitChanges(
-      { preferences: preferences("C", 1) },
-      fahrenheit.revision,
-    );
-    assert.match(render(celsius), /cuire à 200 °C\./);
-    assert.equal(celsius.recipes, saved.recipes);
-    assert.deepEqual(celsius.recipes, original.recipes);
-    assert.deepEqual(writes, [
-      "preferences",
-      "metadata",
-      "preferences",
-      "metadata",
-    ]);
-    assert.equal(
-      JSON.stringify(recipeBackup(celsius, celsius.recipes[0])).includes(
-        '"text":"Cheddar : cuire à 200C."',
-      ),
-      true,
-    );
-    assert.equal(
-      parseBackup(full).data.recipes[0].steps[0].text,
-      recipe.steps[0].text,
-    );
-    assert.equal(
-      parseBackup(single).data.recipes[0].steps[0].text,
-      recipe.steps[0].text,
-    );
-    assert.ok(
-      recoverRecipes(celsius).recipes[0].text.includes(recipe.steps[0].text),
-    );
-    const editor = renderToStaticMarkup(
-      createElement(InstructionEditor, {
-        step: recipe.steps[0],
-        index: 0,
-        onChange() {},
-      }),
-    );
-    assert.match(editor, /Cheddar : cuire à 200C\./);
-  } finally {
-    guard.mock.restore();
-    repo.close();
-  }
+  assert.match(editor, /Cheddar : cuire à 200C./);
 });

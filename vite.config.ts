@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
 export default defineConfig({
   base: "/",
+  appType: "mpa",
   build: { target: "es2022" },
   server: {
     port: 5173,

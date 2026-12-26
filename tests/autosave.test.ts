@@ -5,7 +5,7 @@ import {
   type AutosaveClock,
   type AutosaveState,
 } from "../src/storage/autosave";
-import { ConflictError } from "../src/storage/repository";
+import { ConflictError } from "../src/storage/conflict";
 import { newForm, type Draft } from "../src/domain/model";
 
 const settle = async () => {

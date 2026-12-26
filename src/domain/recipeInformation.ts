@@ -1,4 +1,4 @@
-import { type Recipe, type Step, type TemperatureUnit } from "./model";
+import { type Step, type TemperatureUnit } from "./model";
 import { recognizeTemperatures } from "./temperatures";
 
 export interface PreparationInformation {
@@ -6,68 +6,10 @@ export interface PreparationInformation {
   temperature: { value: number; unit: TemperatureUnit } | null;
 }
 
-export interface RecipeInformationValues extends PreparationInformation {
-  ingredientCount: number;
-}
-
-interface CachedRecipeInformation {
-  steps: Recipe["steps"];
-  ingredients: Recipe["ingredients"];
-  information: RecipeInformationValues;
-}
-
-function samePreparation(a: Step[], b: Step[]): boolean {
-  return (
-    a === b ||
-    (a.length === b.length &&
-      a.every((step, index) => step.text === b[index].text))
-  );
-}
-
-/** In-memory cache for one app session, shared by card and detail views. Dropped recipes are not retained. */
-export function createRecipeInformationCache() {
-  let cached = new Map<string, CachedRecipeInformation>();
-  return (recipes: Recipe[]): ReadonlyMap<string, RecipeInformationValues> => {
-    const next = new Map<string, CachedRecipeInformation>();
-    const values = new Map<string, RecipeInformationValues>();
-    for (const recipe of recipes) {
-      const previous = cached.get(recipe.id);
-      // Imports and reloads can replace records, so also compare their relevant values.
-      const sameSteps =
-        !!previous && samePreparation(previous.steps, recipe.steps);
-      const sameIngredients =
-        !!previous &&
-        (previous.ingredients === recipe.ingredients ||
-          (previous.ingredients.length === recipe.ingredients.length &&
-            previous.ingredients.every(
-              (line, index) =>
-                line.ingredientId === recipe.ingredients[index].ingredientId,
-            )));
-      const information =
-        previous && sameSteps && sameIngredients
-          ? previous.information
-          : {
-              ...(sameSteps
-                ? previous!.information
-                : preparationInformation(recipe.steps)),
-              ingredientCount: sameIngredients
-                ? previous!.information.ingredientCount
-                : distinctIngredientCount(recipe),
-            };
-      next.set(recipe.id, {
-        steps: recipe.steps,
-        ingredients: recipe.ingredients,
-        information,
-      });
-      values.set(recipe.id, information);
-    }
-    cached = next;
-    return values;
-  };
-}
-
 /** Count occurrences before deciding visibility, including repeated equal values. */
-export function preparationInformation(steps: Step[]): PreparationInformation {
+export function preparationInformation(
+  steps: readonly Pick<Step, "text">[],
+): PreparationInformation {
   const durations: number[] = [];
   const temperatures: { value: number; unit: TemperatureUnit }[] = [];
   for (const step of steps) {
@@ -90,14 +32,4 @@ export function preparationInformation(steps: Step[]): PreparationInformation {
     temperature:
       temperature && Number.isFinite(temperature.value) ? temperature : null,
   };
-}
-
-export function distinctIngredientCount(
-  recipe: Pick<Recipe, "ingredients">,
-): number {
-  return new Set(
-    recipe.ingredients
-      .map((line) => line.ingredientId)
-      .filter((id): id is string => !!id?.trim()),
-  ).size;
 }

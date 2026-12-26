@@ -1,10 +1,5 @@
-import {
-  type Recipe,
-  type Kitchen,
-  positive,
-  displayNumber,
-} from "../domain/model";
-import { type RecipeInformationValues } from "../domain/recipeInformation";
+import { type Kitchen, displayNumber } from "../domain/model";
+import type { PreparationInformation } from "../domain/recipeInformation";
 import { decimalText, temperatureText } from "../domain/display";
 
 const iconPaths = {
@@ -18,17 +13,19 @@ const iconPaths = {
 };
 
 export function RecipeInformation({
-  recipe,
+  portions,
+  ingredientCount,
   preferences,
-  information,
+  preparation,
 }: {
-  recipe: Recipe;
+  portions: number;
+  ingredientCount: number;
   preferences: Kitchen["preferences"];
-  information: RecipeInformationValues;
+  preparation?: PreparationInformation;
 }) {
-  const { minutes, temperature, ingredientCount: count } = information;
+  const { minutes, temperature } = preparation ?? {};
   const items = [
-    ...(minutes !== null
+    ...(minutes != null
       ? [
           {
             icon: "time" as const,
@@ -51,26 +48,17 @@ export function RecipeInformation({
           },
         ]
       : []),
-    ...(positive(recipe.portions)
-      ? [
-          {
-            icon: "portions" as const,
-            label: recipe.portions > 1 ? "Portions" : "Portion",
-            value: decimalText(recipe.portions),
-          },
-        ]
-      : []),
-    ...(count
-      ? [
-          {
-            icon: "ingredients" as const,
-            label: count > 1 ? "Ingrédients" : "Ingrédient",
-            value: String(count),
-          },
-        ]
-      : []),
+    {
+      icon: "portions" as const,
+      label: portions === 1 ? "Portion" : "Portions",
+      value: decimalText(portions),
+    },
+    {
+      icon: "ingredients" as const,
+      label: ingredientCount === 1 ? "Ingrédient" : "Ingrédients",
+      value: String(ingredientCount),
+    },
   ];
-  if (!items.length) return null;
   return (
     <span
       className="recipe-information"

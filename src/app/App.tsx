@@ -4,46 +4,53 @@ import {
   emptyKitchen,
   newForm,
   recipeToForm,
-  unitLabel,
   type RecipeForm,
 } from "../domain/model";
 import { errorMessage } from "../messages";
 import { DraftAutosave, type AutosaveState } from "../storage/autosave";
 import type { Update } from "../storage/changes";
-import { ConflictError } from "../storage/repository";
+import { ConflictError } from "../storage/conflict";
 import { DisplaySettings } from "../ui/DisplaySettings";
-import { IngredientEditor } from "../ui/IngredientPicker";
 import { RecipeEditor } from "../ui/RecipeEditor";
-import { Modal } from "../ui/common";
-import { ApiError, cloudClient } from "./client";
+import { Loader, Modal } from "../ui/common";
+import { ApiError, apiClient } from "./client";
+import { IngredientManagement, PantrySection } from "./PantrySection";
+import { MealPlanning } from "./MealPlanning";
+import { saveCookingSession, type PreferenceState } from "./planning";
 import { RecipeBook, RecipeDetails, type RecipePage } from "./RecipeBook";
 import { SignIn } from "./SignIn";
 import {
   editorIngredient,
   editorRecipe,
   recipeDraftSchema,
+  recipeQueryLimit,
   type Account,
   type DraftState,
   type Ingredient,
-  type Preferences,
   type RecipeDraft,
   type StoredRecipe,
 } from "./schema";
 
-const anonymous = cloudClient();
-type PreferenceState = { version: number; preferences: Preferences };
+const sessionRequest = apiClient();
+const kitchenViews = [
+  ["recipes", "Recettes"],
+  ["shopping", "Repas & Épicerie"],
+  ["pantry", "Garde-manger"],
+  ["settings", "Ma cuisine"],
+] as const;
+type KitchenView = (typeof kitchenViews)[number][0];
 type HomeSession =
   | { status: "checking" }
-  | { status: "signed-out" }
+  | { status: "signed-out"; warning?: string }
   | { status: "signed-in"; account: Account }
   | { status: "unavailable"; message: string };
 const wordmark = (
-  <span className="wordmark">
-    cookd<span>✳</span>
-  </span>
+  <>
+    cookd<span aria-hidden="true">✳</span>
+  </>
 );
 
-export default function CloudApp() {
+export default function App() {
   const [session, setSession] = useState<HomeSession>({ status: "checking" });
 
   function openRecipeBook(account: Account) {
@@ -53,7 +60,7 @@ export default function CloudApp() {
   async function loadAccount() {
     setSession({ status: "checking" });
     try {
-      openRecipeBook(await anonymous<Account>("me"));
+      openRecipeBook(await sessionRequest<Account>("me"));
     } catch (error) {
       if (error instanceof ApiError && error.status === 401)
         setSession({ status: "signed-out" });
@@ -65,18 +72,34 @@ export default function CloudApp() {
   }, []);
   if (session.status === "signed-in")
     return (
-      <CloudKitchen
+      <Kitchen
         key={session.account.id}
         account={session.account}
-        onSignOut={() => setSession({ status: "signed-out" })}
+        onSignOut={(warning) => setSession({ status: "signed-out", warning })}
       />
     );
   return (
     <>
-      <header className="topbar">{wordmark}</header>
+      <header className="topbar">
+        <span className="wordmark">{wordmark}</span>
+      </header>
       <main id="main">
+        <section className="welcome" aria-labelledby="welcome-title">
+          <h1 id="welcome-title">Votre livre de recettes privé</h1>
+          <p>
+            Gardez vos recettes au même endroit, ajustez les portions et préparez
+            votre liste d’épicerie selon ce que vous avez déjà.
+          </p>
+        </section>
         {session.status === "signed-out" ? (
-          <SignIn onSignIn={openRecipeBook} />
+          <>
+            {session.warning && (
+              <div className="notice warning" role="alert">
+                {session.warning}
+              </div>
+            )}
+            <SignIn onSignIn={openRecipeBook} />
+          </>
         ) : session.status === "unavailable" ? (
           <div className="notice warning" role="alert">
             {session.message}
@@ -85,23 +108,23 @@ export default function CloudApp() {
             </button>
           </div>
         ) : (
-          <p role="status">Ouverture de votre cuisine…</p>
+          <Loader label="Ouverture de votre cuisine" />
         )}
       </main>
     </>
   );
 }
 
-function CloudKitchen({
+function Kitchen({
   account,
   onSignOut,
 }: {
   account: Account;
-  onSignOut: () => void;
+  onSignOut: (warning?: string) => void;
 }) {
   const [expired, setExpired] = useState(false);
   const request = useMemo(
-    () => cloudClient(account.id, () => setExpired(true)),
+    () => apiClient(account.id, () => setExpired(true)),
     [account.id],
   );
   const [page, setPage] = useState<RecipePage>();
@@ -116,10 +139,15 @@ function CloudKitchen({
   }>();
   const editorKey = useRef(0);
   const [detail, setDetail] = useState<StoredRecipe>();
-  const [view, setView] = useState<"recipes" | "ingredients" | "settings">(
-    "recipes",
+  const [query, setQuery] = useState(
+    () =>
+      new URLSearchParams(window.location.search)
+        .get("q")
+        ?.slice(0, recipeQueryLimit) ?? "",
   );
-  const [selectedIngredient, setSelectedIngredient] = useState<Ingredient>();
+  const [favourites, setFavourites] = useState(false);
+  const [view, setView] = useState<KitchenView>("recipes");
+  const [managingIngredients, setManagingIngredients] = useState(false);
   const [draftState, setDraftState] = useState<AutosaveState>("saved");
   const [draftError, setDraftError] = useState("");
   const [conflicted, setConflicted] = useState(false);
@@ -127,6 +155,7 @@ function CloudKitchen({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(true);
   const running = useRef(false);
+  const main = useRef<HTMLElement>(null);
   const kitchen = {
     ...emptyKitchen(),
     recipes: detail ? [editorRecipe(detail)] : [],
@@ -176,13 +205,16 @@ function CloudKitchen({
     };
   }, [autosave]);
 
-  async function action(work: () => Promise<void>, propagate = false) {
+  async function action<Result>(
+    work: () => Promise<Result>,
+    propagate = false,
+  ) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
     setError("");
     try {
-      await work();
+      return await work();
     } catch (error) {
       if (propagate) throw error;
       setError(errorMessage(error));
@@ -215,6 +247,7 @@ function CloudKitchen({
   function showDraft(value: RecipeDraft) {
     setEditor({ ...value, key: ++editorKey.current });
     setView("recipes");
+    focusContent();
   }
 
   async function begin(recipe?: StoredRecipe) {
@@ -271,7 +304,13 @@ function CloudKitchen({
         page && {
           ...page,
           items: [
-            result.recipe,
+            {
+              ...result.recipe,
+              ingredientCount: result.recipe.ingredients.length,
+              ingredientPreview: result.recipe.ingredients
+                .slice(0, 3)
+                .map((line) => line.ingredientId),
+            },
             ...page.items.filter((recipe) => recipe.id !== result.recipe.id),
           ],
         },
@@ -315,12 +354,11 @@ function CloudKitchen({
         a.name.localeCompare(b.name, "fr-CA"),
       ),
     );
+    return saved;
   }
 
   const update: Update = async (change) => {
     const changes = change(kitchen);
-    if ("replace" in changes)
-      throw new Error("Cette opération est indisponible.");
     const ingredient = changes.ingredients?.put?.[0];
     if (ingredient)
       await saveIngredient(
@@ -340,6 +378,7 @@ function CloudKitchen({
   function open(id: string) {
     return action(async () => {
       setDetail(await request<StoredRecipe>("recipes/" + id));
+      focusContent();
     });
   }
 
@@ -373,9 +412,21 @@ function CloudKitchen({
 
   function navigate(next: typeof view) {
     setView(next);
+    setManagingIngredients(false);
     setDetail(undefined);
     setNotice("");
     setError("");
+    focusContent();
+  }
+
+  function focusContent() {
+    window.scrollTo(0, 0);
+    main.current?.focus({ preventScroll: true });
+  }
+
+  function showIngredients(show: boolean) {
+    setManagingIngredients(show);
+    focusContent();
   }
 
   return (
@@ -384,34 +435,34 @@ function CloudKitchen({
         Aller au contenu
       </a>
       <header className="topbar">
-        {wordmark}
+        {editor ? (
+          <span className="wordmark">{wordmark}</span>
+        ) : (
+          <button
+            className="wordmark"
+            aria-label="Cookd – Mes recettes"
+            disabled={busy}
+            onClick={() => navigate("recipes")}
+          >
+            {wordmark}
+          </button>
+        )}
         {!editor && (
           <nav aria-label="Navigation principale">
-            <button
-              aria-current={view === "recipes" ? "page" : undefined}
-              disabled={busy}
-              onClick={() => navigate("recipes")}
-            >
-              Recettes
-            </button>
-            <button
-              aria-current={view === "ingredients" ? "page" : undefined}
-              disabled={busy}
-              onClick={() => navigate("ingredients")}
-            >
-              Ingrédients
-            </button>
-            <button
-              aria-current={view === "settings" ? "page" : undefined}
-              disabled={busy}
-              onClick={() => navigate("settings")}
-            >
-              Ma cuisine
-            </button>
+            {kitchenViews.map(([name, label]) => (
+              <button
+                key={name}
+                aria-current={view === name ? "page" : undefined}
+                disabled={busy}
+                onClick={() => navigate(name)}
+              >
+                {label}
+              </button>
+            ))}
           </nav>
         )}
       </header>
-      <main id="main">
+      <main id="main" ref={main} tabIndex={-1}>
         {error && (
           <div className="notice warning" role="alert">
             {error}
@@ -442,11 +493,11 @@ function CloudKitchen({
         )}
         {!page || !storedDraft ? (
           <>
-            <div className="page-heading library-heading">
-              <h1>Mes recettes</h1>
+            <div className="page-heading">
+              <h1>Vos recettes</h1>
             </div>
             {busy ? (
-              <p role="status">Chargement…</p>
+              <Loader />
             ) : (
               <button
                 className="secondary"
@@ -478,10 +529,12 @@ function CloudKitchen({
             }
             draftState={draftState}
             draftError={draftError}
-            cloud={{ editing: !!editor.base, save: finish, discard }}
-            onClose={(message) => {
+            recipeActions={{ editing: !!editor.base, save: finish, discard }}
+            onClose={(message, destination) => {
               setEditor(undefined);
+              if (destination !== "recipe") setDetail(undefined);
               setNotice(message);
+              focusContent();
             }}
           />
         ) : view === "recipes" ? (
@@ -491,9 +544,17 @@ function CloudKitchen({
               recipe={detail}
               kitchen={kitchen}
               busy={busy}
-              back={() => setDetail(undefined)}
+              back={() => navigate("recipes")}
               edit={() => void begin(detail)}
               reload={() => void open(detail.id)}
+              request={request}
+              update={update}
+              saveSession={(session, version) =>
+                action(
+                  () => saveCookingSession(request, session, version),
+                  true,
+                )
+              }
               remove={() =>
                 action(async () => {
                   await request("recipes/" + detail.id, "DELETE", {
@@ -516,64 +577,55 @@ function CloudKitchen({
           ) : (
             <RecipeBook
               page={page}
-              hasDraft={!!storedDraft.draft}
+              kitchen={kitchen}
+              draftTitle={storedDraft.draft?.form.title}
               busy={busy}
+              query={query}
+              setQuery={setQuery}
+              favourites={favourites}
+              setFavourites={setFavourites}
+              request={request}
               newRecipe={() => void begin()}
               resume={() => void resume()}
               open={(id) => void open(id)}
               more={more}
             />
           )
-        ) : view === "ingredients" ? (
-          <>
-            <div className="page-heading">
-              <h1>Mes ingrédients</h1>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () =>
-                    setIngredients(await request<Ingredient[]>("ingredients")),
-                  )
-                }
-              >
-                Actualiser
-              </button>
-            </div>
-            {ingredients.length ? (
-              <div className="paper match-list">
-                {ingredients.map((ingredient) => (
-                  <button
-                    className="match"
-                    key={ingredient.id}
-                    onClick={() => setSelectedIngredient(ingredient)}
-                  >
-                    <strong>{ingredient.name}</strong>
-                    <small>
-                      {unitLabel(ingredient.defaultUnit)} · Modifier
-                    </small>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p>Les ingrédients ajoutés dans l’éditeur apparaîtront ici.</p>
-            )}
-            {selectedIngredient && (
-              <Modal
-                title="Modifier l’ingrédient"
-                onClose={() => setSelectedIngredient(undefined)}
-              >
-                <IngredientEditor
-                  initial={editorIngredient(selectedIngredient)}
-                  onCancel={() => setSelectedIngredient(undefined)}
-                  onSave={async (value) => {
-                    await saveIngredient(value, selectedIngredient);
-                    setSelectedIngredient(undefined);
-                  }}
-                />
-              </Modal>
-            )}
-          </>
+        ) : view === "pantry" ? (
+          managingIngredients ? (
+            <IngredientManagement
+              ingredients={ingredients}
+              busy={busy}
+              back={() => showIngredients(false)}
+              refresh={() =>
+                action(async () =>
+                  setIngredients(await request<Ingredient[]>("ingredients")),
+                )
+              }
+              saveIngredient={saveIngredient}
+            />
+          ) : (
+            <PantrySection
+              request={request}
+              preferences={kitchen.preferences}
+              manage={() => showIngredients(true)}
+              acceptIngredients={setIngredients}
+              saveIngredient={saveIngredient}
+            />
+          )
+        ) : view === "shopping" ? (
+          <MealPlanning
+            request={request}
+            page={page}
+            loadingRecipes={busy}
+            more={more}
+            refreshRecipes={async () =>
+              setPage(await request<RecipePage>("recipes"))
+            }
+            onRecipes={() => navigate("recipes")}
+            saveIngredient={saveIngredient}
+            acceptPreferences={setPreferences}
+          />
         ) : (
           <>
             <div className="page-heading">
@@ -592,22 +644,33 @@ function CloudKitchen({
                 Actualiser les réglages
               </button>
             </div>
-            <section className="paper form-stack">
-              <p>{account.email}</p>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => {
-                    await request("auth/sign-out", "POST", {});
-                    onSignOut();
-                  })
-                }
-              >
-                Se déconnecter
-              </button>
-            </section>
-            <DisplaySettings kitchen={kitchen} update={update} />
+            <div className="form-stack">
+              <section className="paper form-stack">
+                <h2>Compte</h2>
+                <p className="account-email">{account.email}</p>
+                <div className="actions">
+                  <button
+                    className="secondary"
+                    disabled={busy}
+                    onClick={() =>
+                      void action(async () => {
+                        const result = await request<
+                          { revoked: false } | undefined
+                        >("auth/sign-out", "POST", {});
+                        onSignOut(
+                          result?.revoked === false
+                            ? "Vous êtes déconnecté de ce navigateur, mais la fermeture de la session auprès du service de connexion n’a pas pu être confirmée."
+                            : undefined,
+                        );
+                      })
+                    }
+                  >
+                    Se déconnecter
+                  </button>
+                </div>
+              </section>
+              <DisplaySettings kitchen={kitchen} update={update} />
+            </div>
           </>
         )}
         {expired && (

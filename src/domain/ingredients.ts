@@ -8,8 +8,6 @@ export const normalizeName = (s: string) =>
     .trim()
     .replace(/\s+/g, " ");
 export const names = (i: Ingredient) => [normalizeName(i.name)];
-export const sameIdentity = (a: Ingredient, b: Ingredient) =>
-  normalizeName(a.name) === normalizeName(b.name);
 function similarity(a: string, b: string): number {
   if (a === b) return 1;
   if (a.includes(b) || b.includes(a))

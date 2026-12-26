@@ -11,24 +11,17 @@ import {
   recipeToForm,
   units,
 } from "../src/domain/model";
-import {
-  validateKitchen,
-  fullBackup,
-  recipeBackup,
-  parseBackup,
-  applyImport,
-  importChoices,
-} from "../src/domain/backup";
+import { fullBackup } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
 import {
   calculationQuantity,
   conversionTo,
   withIngredientRate,
   combineQuantities,
 } from "../src/domain/units";
-import { shopping, leftovers } from "../src/domain/shopping";
+import { shopping } from "../src/domain/shopping";
 import { newSession, resolveSession } from "../src/domain/sessions";
 import { matches, ingredientErrors } from "../src/domain/ingredients";
-import { replaceIngredient } from "../src/domain/ingredientUpdates";
 import { recipeA } from "./fixtures";
 const quantity = (amount: number | null, unit: Unit): Quantity => ({
   amount,
@@ -156,17 +149,17 @@ test("a supplied flour rate immediately reconciles existing recipes and stock wi
     pantry: k.pantry,
     selection: k.selection,
   });
-  replaceIngredient(
-    k,
-    withIngredientRate(k.ingredients[0], { from: "cup", to: "g", factor: 125 }),
-  );
+  k.ingredients[0] = withIngredientRate(k.ingredients[0], {
+    from: "cup",
+    to: "g",
+    factor: 125,
+  });
   const row = shopping(k).rows[0];
   assert.equal(row.required, 125);
   assert.equal(row.available, 50);
   assert.equal(row.shortage, 75);
   assert.equal(shopping(k).issues.length, 0);
-  assert.ok(k.checked.includes("flour:cup"));
-  assert.ok(k.checked.includes("flour:g"));
+  assert.deepEqual(k.checked, ["flour:cup"]);
   assert.deepEqual(
     { recipes: k.recipes, pantry: k.pantry, selection: k.selection },
     stored,
@@ -180,7 +173,6 @@ test("a supplied flour rate immediately reconciles existing recipes and stock wi
     ),
     { amount: 250, unit: "g" },
   );
-  assert.equal(leftovers(k, "flour")[0].available[0].available, 50);
   const session = {
     ...newSession(k.recipes[0]),
     scaling: {
@@ -365,37 +357,15 @@ test("only current units are accepted in recipes, stock, targets and unfinished 
   }
 });
 
-test("current definitions and source units survive recipe/kitchen backups and deliberate merges", () => {
+test("the rescue export preserves ingredient definitions and source units", () => {
   const k = kitchen(
     withIngredientRate(
       { ...ingredient(), packageAmount: 1000 },
       { from: "cup", to: "g", factor: 125 },
     ),
   );
-  const file = parseBackup(JSON.stringify(recipeBackup(k, k.recipes[0])));
-  assert.equal(file.data.recipes[0].ingredients[0].unit, "cup");
-  assert.deepEqual(file.data.ingredients, k.ingredients);
-  const whole = parseBackup(JSON.stringify(fullBackup(k)));
-  assert.deepEqual(whole.data, k);
-  const local = emptyKitchen();
-  const merged = applyImport(
-    local,
-    file,
-    "merge",
-    importChoices(local, file.data),
-    "copy",
-  );
-  assert.equal(merged.ingredients[0].id, "flour");
-  assert.equal(merged.recipes[0].ingredients[0].unit, "cup");
-  assert.deepEqual(
-    merged.ingredients[0].conversionRates,
-    k.ingredients[0].conversionRates,
-  );
-  assert.equal(
-    shopping({ ...merged, selection: [newSession(merged.recipes[0], true)] })
-      .rows[0].required,
-    125,
-  );
+  const backup = JSON.parse(JSON.stringify(fullBackup(k)));
+  assert.deepEqual(backup.data, k);
 });
 
 test("unfinished draft values are preserved without changing an ingredient default", () => {

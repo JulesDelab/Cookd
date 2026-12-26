@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from "react";
 import type { Account } from "./schema";
-import { ApiError, cloudClient } from "./client";
+import { ApiError, apiClient } from "./client";
 import { errorMessage } from "../messages";
 import { ErrorText } from "../ui/common";
 
-const request = cloudClient();
+const request = apiClient();
 
 export function SignIn({
   onSignIn,
@@ -53,14 +53,12 @@ export function SignIn({
 
   return (
     <form
-      className="paper form-stack cloud-sign-in"
+      className="paper form-stack sign-in-form"
       onSubmit={(event) => void submit(event)}
     >
-      <h1>
-        {account ? "Reconnectez-vous à Cookd" : "Votre livre de recettes privé"}
-      </h1>
+      <h2>{account ? "Reconnectez-vous à Cookd" : "Se connecter"}</h2>
       {!account && !sent && (
-        <p>Recevez un code à six chiffres par courriel pour vous connecter.</p>
+        <p>Recevez un code à six chiffres par courriel.</p>
       )}
       {sent ? (
         <label>
@@ -82,7 +80,6 @@ export function SignIn({
         <label>
           Adresse courriel
           <input
-            autoFocus
             type="email"
             autoComplete="email"
             value={email}

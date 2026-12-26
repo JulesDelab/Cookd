@@ -91,7 +91,11 @@ export type RecipeSummary = Pick<
   | "tags"
   | "version"
   | "updatedAt"
->;
+> & {
+  ingredientCount: number;
+  ingredientPreview: Recipe["ingredients"][number]["ingredientId"][];
+};
+export const recipeQueryLimit = 250;
 
 const form = formSchema.extend({
   id: recipeId,

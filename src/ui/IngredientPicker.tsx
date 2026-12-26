@@ -14,7 +14,7 @@ import {
   normalizeName,
 } from "../domain/ingredients";
 import { Modal, ErrorText } from "./common";
-import { ingredientSuggestions } from "../cloud/suggestions";
+import { ingredientSuggestions } from "../app/suggestions";
 export function IngredientEditor({
   initial,
   name = "",
@@ -129,7 +129,6 @@ export function IngredientPicker({
   value,
   onChange,
   onCreate,
-  showTemplates = false,
   index,
 }: {
   buttonId?: string;
@@ -138,7 +137,6 @@ export function IngredientPicker({
   onChange: (id: string, created?: Ingredient) => void;
   onCreate: (ingredient: Ingredient) => Promise<void>;
   index: number;
-  showTemplates?: boolean;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
@@ -150,16 +148,13 @@ export function IngredientPicker({
   const suggestions = query.trim()
     ? matches(query, ingredients)
     : ingredients.map((ingredient) => ({ ingredient, score: 1, exact: true }));
-  const templates = showTemplates
-    ? ingredientSuggestions.filter(
-        ({ name }) =>
-          normalizeName(name).includes(normalizeName(query)) &&
-          !ingredients.some(
-            (ingredient) =>
-              normalizeName(ingredient.name) === normalizeName(name),
-          ),
-      )
-    : [];
+  const templates = ingredientSuggestions.filter(
+    ({ name }) =>
+      normalizeName(name).includes(normalizeName(query)) &&
+      !ingredients.some(
+        (ingredient) => normalizeName(ingredient.name) === normalizeName(name),
+      ),
+  );
   async function selectTemplate(
     template: (typeof ingredientSuggestions)[number],
   ) {
@@ -234,28 +229,26 @@ export function IngredientPicker({
                   placeholder="Ex. : cheddar"
                 />
               </label>
-              <div className="match-list">
-                {suggestions.map(({ ingredient, exact }) => (
-                  <button
-                    type="button"
-                    className="match"
-                    key={ingredient.id}
-                    onClick={() => {
-                      if (exact) {
-                        onChange(ingredient.id);
-                        close();
-                      } else setCandidate(ingredient);
-                    }}
-                  >
-                    <strong>{label(ingredient)}</strong>
-                    <small>
-                      {exact
-                        ? "Nom correspondant · choisir cet ingrédient"
-                        : "Nom similaire · vérifier avant de choisir"}
-                    </small>
-                  </button>
-                ))}
-              </div>
+              {suggestions.length > 0 && (
+                <div className="match-list">
+                  {suggestions.map(({ ingredient, exact }) => (
+                    <button
+                      type="button"
+                      className="match"
+                      key={ingredient.id}
+                      onClick={() => {
+                        if (exact) {
+                          onChange(ingredient.id);
+                          close();
+                        } else setCandidate(ingredient);
+                      }}
+                    >
+                      <strong>{label(ingredient)}</strong>
+                      {!exact && <small>Nom similaire</small>}
+                    </button>
+                  ))}
+                </div>
+              )}
               {templates.length > 0 && (
                 <div className="match-list">
                   {templates.map((template) => (

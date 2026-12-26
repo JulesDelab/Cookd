@@ -8,7 +8,6 @@ import {
   type IngredientReference,
 } from "../src/domain/ingredientMentions";
 import { scalingToForm, newSession } from "../src/domain/sessions";
-import { recipeBackup, parseBackup } from "../src/domain/backup";
 import { InstructionView } from "../src/ui/Instructions";
 import { fixture } from "./fixtures";
 import { defaultPreferences } from "../src/domain/model";
@@ -91,7 +90,7 @@ test("recognition uses whole words, never fuzzy matches, and keeps ambiguous equ
   ]);
 });
 
-test("quantities follow portions and ingredient targets without changing recipes or backups", () => {
+test("quantities follow portions and ingredient targets without changing recipes", () => {
   const kitchen = fixture(),
     recipe = kitchen.recipes[0];
   kitchen.ingredients[0].name = "Farine";
@@ -137,10 +136,6 @@ test("quantities follow portions and ingredient targets without changing recipes
     "300 g",
   );
   assert.deepEqual({ ...kitchen, selection: before.selection }, before);
-  assert.deepEqual(
-    parseBackup(JSON.stringify(recipeBackup(kitchen, recipe))).data.recipes[0],
-    recipe,
-  );
 });
 
 test("invalid sessions do not expose stale totals, and taste and unknown amounts remain distinct", () => {

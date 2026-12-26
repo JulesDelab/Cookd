@@ -13,14 +13,8 @@ import {
   quantityText,
   temperatureText,
 } from "../src/domain/display";
-import {
-  validateKitchen,
-  fullBackup,
-  recipeBackup,
-  parseBackup,
-  applyImport,
-  importChoices,
-} from "../src/domain/backup";
+import { fullBackup } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
 import { shopping } from "../src/domain/shopping";
 import { shoppingText } from "../src/domain/shoppingText";
 import { newSession, resolveSession } from "../src/domain/sessions";
@@ -159,47 +153,17 @@ test("rounding fields are required and supplied choices remain validated", () =>
     }
 });
 
-test("backups round-trip display preferences; merges retain local settings and replacement restores imports", () => {
-  const current = fixture();
-  current.preferences.rounding = {
-    quantityIncrement: 10,
-    temperatureIncrement: 1,
-  };
-  current.draft = { form: newForm(), updatedAt: new Date().toISOString() };
-  const incoming = fixture();
-  incoming.preferences.rounding = {
+test("the rescue export preserves display preferences and the active draft", () => {
+  const kitchen = fixture();
+  kitchen.preferences.rounding = {
     quantityIncrement: 25,
     temperatureIncrement: 10,
   };
-  incoming.preferences.temperatureDisplay = "F";
-  const backup = parseBackup(JSON.stringify(fullBackup(incoming)));
-  assert.deepEqual(backup.data.preferences, incoming.preferences);
-  const merged = applyImport(
-    current,
-    backup,
-    "merge",
-    importChoices(current, backup.data),
-    "keep",
-  );
-  assert.deepEqual(merged.preferences, current.preferences);
-  assert.deepEqual(merged.draft, current.draft);
-  assert.deepEqual(
-    applyImport(current, backup, "replace", {}, "keep").preferences,
-    incoming.preferences,
-  );
-  const recipe = parseBackup(
-    JSON.stringify(recipeBackup(incoming, incoming.recipes[0])),
-  );
-  assert.deepEqual(
-    applyImport(
-      current,
-      recipe,
-      "merge",
-      importChoices(current, recipe.data),
-      "keep",
-    ).preferences,
-    current.preferences,
-  );
+  kitchen.preferences.temperatureDisplay = "F";
+  kitchen.draft = { form: newForm(), updatedAt: new Date().toISOString() };
+  const backup = JSON.parse(JSON.stringify(fullBackup(kitchen)));
+  assert.deepEqual(backup.data.preferences, kitchen.preferences);
+  assert.deepEqual(backup.data.draft, kitchen.draft);
 });
 
 test("rounded grocery exports do not change scaling, coverage, shortage or purchase calculations", () => {

@@ -8,7 +8,6 @@ import {
   temperatureIncrements,
   parseAmount,
 } from "../domain/model";
-import { quantityNumber, temperatureText } from "../domain/display";
 import { errorMessage } from "../messages";
 import { ErrorText } from "./common";
 
@@ -99,10 +98,6 @@ export function DisplaySettings({
   return (
     <section className="paper form-stack display-measures">
       <h2>Affichage et mesures</h2>
-      <p>
-        Choisissez l’affichage et le volume de vos mesures. Les recettes et
-        provisions gardent leurs quantités et unités saisies.
-      </p>
       <div className="settings-controls">
         <div className="form-stack">
           <h3>Affichage</h3>
@@ -127,9 +122,6 @@ export function DisplaySettings({
                 </option>
               ))}
             </select>
-            <small className="muted">
-              Exemple : 123 g → {quantityNumber(123, "g", rounding)} g
-            </small>
           </label>
           <label>
             Arrondi des températures
@@ -153,10 +145,6 @@ export function DisplaySettings({
                 </option>
               ))}
             </select>
-            <small className="muted">
-              Exemple : {unit === "C" ? "181 °C" : "358 °F"} →{" "}
-              {temperatureText(unit === "C" ? 181 : 358, unit, unit, rounding)}
-            </small>
           </label>
           <label>
             Unité des températures
@@ -172,21 +160,9 @@ export function DisplaySettings({
               <option value="F">Fahrenheit (°F)</option>
             </select>
           </label>
-          <p className="small muted">
-            Portions, multiplicateurs, unités comptées, tasses, cuillères et
-            fractions d’emballage : une décimale au maximum. Les très petites
-            valeurs positives s’affichent « &lt;0,1 ».
-          </p>
         </div>
         <div className="form-stack">
           <h3>Tasses et cuillères</h3>
-          <p className="small muted">
-            Les mesures canadiennes sont prêtes à utiliser. Adaptez-les à vos
-            ustensiles. Elles servent aux équivalents, à l’épicerie et aux
-            comparaisons du garde-manger. Les quantités et unités saisies
-            restent conservées. Ces mesures convertissent seulement les volumes,
-            jamais les volumes en poids.
-          </p>
           {(["cup", "tbsp", "tsp"] as const).map((key) => (
             <label key={key}>
               {key === "cup"

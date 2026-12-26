@@ -32,7 +32,12 @@ export function calculationMessage(
   };
   return messages[code];
 }
-export function issueText(k: Kitchen, issue: CalculationIssue): string {
+export function issueText(
+  k: Pick<Kitchen, "ingredients" | "pantry" | "preferences"> & {
+    recipes: Pick<Kitchen["recipes"][number], "id" | "title">[];
+  },
+  issue: CalculationIssue,
+): string {
   const ingredient = k.ingredients.find((i) => i.id === issue.ingredientId),
     recipe = k.recipes.find((r) => r.id === issue.recipeId);
   const stock =

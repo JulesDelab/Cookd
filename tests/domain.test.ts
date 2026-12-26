@@ -8,22 +8,11 @@ import {
   displayNumber,
   recipeToForm,
 } from "../src/domain/model";
-import {
-  matches,
-  sameIdentity,
-  ingredientErrors,
-} from "../src/domain/ingredients";
+import { matches, ingredientErrors } from "../src/domain/ingredients";
 import { convertQuantity } from "../src/domain/units";
-import { shopping, leftovers } from "../src/domain/shopping";
-import {
-  validateKitchen,
-  parseBackup,
-  fullBackup,
-  recipeBackup,
-  recipeFilename,
-  applyImport,
-  importChoices,
-} from "../src/domain/backup";
+import { shopping } from "../src/domain/shopping";
+import { fullBackup } from "../src/domain/backup";
+import { validateKitchen } from "../src/domain/validation";
 import { fixture, cheddar, recipeA, selected, stock } from "./fixtures";
 const convert = (
   amount: number,
@@ -41,15 +30,14 @@ const convert = (
     ingredient,
   );
 
-test("pantry subtraction is optional, persists in backups, and does not disable leftover stock checks", () => {
+test("pantry subtraction is optional and the preference is included in the rescue export", () => {
   const k = fixture();
   k.selection = [selected("recipe-a", 2)];
   k.pantry = [stock(75, "g")];
   k.preferences.subtractPantry = false;
   assert.equal(shopping(k).rows[0].shortage, 100);
-  assert.equal(leftovers(k, cheddar.id)[0].additional[0].shortage, 25);
   assert.equal(
-    parseBackup(JSON.stringify(fullBackup(k))).data.preferences.subtractPantry,
+    JSON.parse(JSON.stringify(fullBackup(k))).data.preferences.subtractPantry,
     false,
   );
   const older = structuredClone(k) as any;
@@ -126,16 +114,6 @@ test("counted quantities do not invent purchase counts; portions and stock recal
   );
 });
 
-test("similar imported names need an explicit choice before deliberate mapping", () => {
-  const current = fixture();
-  const imported = fixture();
-  imported.ingredients[0] = {
-    ...cheddar,
-    id: "other",
-    name: "Cheddr",
-  };
-  assert.equal(importChoices(current, imported)["other"], "");
-});
 test("a fresh kitchen has no recipes, ingredients, stock or seeded data", () =>
   assert.deepEqual(emptyKitchen().recipes, []));
 test("empty and invalid form quantities stay unknown; ready validation points to fields", () => {
@@ -152,19 +130,10 @@ test("empty and invalid form quantities stay unknown; ready validation points to
   r.status = "ready";
   assert.throws(() => validateKitchen(k), /renseignements manquent/);
 });
-test("identity uses the name only and duplicate names do not merge records", () => {
+test("ingredient matching distinguishes exact names from near matches", () => {
   assert.equal(matches("CHEDDAR", [cheddar])[0].exact, true);
   assert.equal(matches("cheddar cheese", [cheddar])[0].exact, false);
   assert.equal(matches("cheddr", [cheddar])[0].exact, false);
-  assert.equal(
-    sameIdentity(cheddar, {
-      ...cheddar,
-      id: "other",
-      name: "Feta",
-    }),
-    false,
-  );
-  assert.equal(sameIdentity(cheddar, { ...cheddar, id: "separate" }), true);
   assert.equal(
     ingredientErrors({ ...cheddar, id: "duplicate", defaultUnit: "g" }).name,
     undefined,
@@ -248,97 +217,17 @@ test("incompatible stock is never subtracted, and quantities are flagged", () =>
   assert.equal(list.rows[0].shortage, 100);
   assert.equal(list.issues[0].code, "incompatible-stock");
 });
-test("full kitchen backup round-trip includes active draft and relationships", () => {
+test("the rescue export includes active draft and relationships", () => {
   const k = fixture();
   const f = newForm();
   f.title = "Unfinished";
   f.ingredients[0].ingredientId = cheddar.id;
   f.ingredients[0].amount = "not finished";
   k.draft = { form: f, updatedAt: "2026-10-17T12:00:00.000Z" };
-  const restored = parseBackup(JSON.stringify(fullBackup(k))).data;
+  const restored = JSON.parse(JSON.stringify(fullBackup(k))).data;
   assert.deepEqual(restored, k);
 });
-test("individual recipe export includes exactly the needed definitions", () => {
-  const k = fixture();
-  k.ingredients.push({
-    ...cheddar,
-    id: "unrelated",
-    name: "Unrelated",
-  });
-  const b = parseBackup(JSON.stringify(recipeBackup(k, recipeA)));
-  assert.equal(b.data.recipes.length, 1);
-  assert.equal(b.data.ingredients.length, 1);
-  const empty = emptyKitchen();
-  const merged = applyImport(
-    empty,
-    b,
-    "merge",
-    importChoices(empty, b.data),
-    "keep",
-  );
-  assert.equal(
-    merged.recipes[0].ingredients[0].ingredientId,
-    merged.ingredients[0].id,
-  );
-});
-test("merge retains stock and draft, handles same-ID recipes deliberately, and requires conflict choices", () => {
-  const k = fixture();
-  k.pantry = [stock(10, "g")];
-  const backup = fullBackup(fixture());
-  const choices = importChoices(k, backup.data);
-  const kept = applyImport(k, backup, "merge", choices, "keep");
-  assert.equal(kept.recipes.length, 2);
-  assert.equal(
-    kept.pantry[0].mode === "measured"
-      ? kept.pantry[0].quantities[0].amount
-      : null,
-    10,
-  );
-  const copied = applyImport(k, backup, "merge", choices, "copy");
-  assert.equal(copied.recipes.length, 4);
-  assert.equal(new Set(copied.recipes.map((r) => r.id)).size, 4);
-  backup.data.ingredients[0].packageAmount = 500;
-  assert.equal(importChoices(k, backup.data)[cheddar.id], "");
-  assert.throws(
-    () => applyImport(k, backup, "merge", {}, "copy"),
-    /Choisissez une correspondance/,
-  );
-});
-test("recipe merges keep local household settings and preserve source quantities", () => {
-  const incoming = fixture();
-  incoming.ingredients[0].defaultUnit = "ml";
-  incoming.recipes[0].ingredients[0].unit = "cup";
-  incoming.preferences.measures.cup = 240;
-  const b = recipeBackup(incoming, incoming.recipes[0]);
-  const local = emptyKitchen();
-  const merged = applyImport(
-    local,
-    b,
-    "merge",
-    { [cheddar.id]: "new" },
-    "copy",
-  );
-  assert.equal(merged.preferences.measures.cup, 250);
-  assert.deepEqual(
-    merged.recipes[0].ingredients,
-    incoming.recipes[0].ingredients,
-  );
-  assert.deepEqual(
-    convertQuantity(
-      merged.recipes[0].ingredients[0],
-      false,
-      merged.preferences.measures,
-      merged.ingredients[0],
-    ),
-    { amount: 25000, unit: "ml" },
-  );
-});
-test("invalid, unsupported, dangling, duplicate and nonfinite backup data are rejected", () => {
-  assert.throws(() => parseBackup("{broken"), /JSON valide/);
-  assert.throws(
-    () => parseBackup('{"version":1,"favourites":[]}'),
-    /version non compatible/,
-  );
+test("dangling references, duplicate IDs and nonfinite quantities are rejected", () => {
   let k = fixture();
   k.ingredients = [];
   assert.throws(() => validateKitchen(k), /ingrédient.*introuvable/);
@@ -355,17 +244,8 @@ test("invalid, unsupported, dangling, duplicate and nonfinite backup data are re
     /Doublons.*identifiants d’ingrédients/,
   );
 });
-test("leftover suggestions use only exact saved ingredient IDs and disclose missing ingredients", () => {
-  const k = fixture();
-  k.pantry = [stock(120, "g")];
-  const ranked = leftovers(k, cheddar.id);
-  assert.equal(ranked[0].recipe.id, "recipe-a");
-  assert.equal(ranked[0].complete, true);
-  assert.equal(ranked[1].additional[0].shortage, 30);
-  assert.deepEqual(leftovers(k, "feta"), []);
-});
 
-test("the new format exports only current fields and rejects legacy fields even in a relabelled backup", () => {
+test("the rescue export retains its version and validates its fields", () => {
   const k = fixture();
   const backup = fullBackup(k);
   assert.equal(backup.version, 5);
@@ -393,26 +273,12 @@ test("the new format exports only current fields and rejects legacy fields even 
     const raw = structuredClone(backup) as any;
     raw.data.ingredients[0][field] = value;
     const before = structuredClone(raw);
-    assert.throws(() => parseBackup(JSON.stringify(raw)), /invalides/);
+    assert.throws(() => validateKitchen(raw.data), /invalides/);
     assert.deepEqual(raw, before);
   }
-  for (const format of ["cookd-kitchen", "cookd-recipe"]) {
-    for (const version of [1, 2, 3]) {
-      assert.throws(
-        () => parseBackup(JSON.stringify({ ...backup, format, version })),
-        /version non compatible/,
-      );
-    }
-  }
   const raw = structuredClone(backup) as any;
-  raw.data.schemaVersion = 3;
-  assert.throws(
-    () => parseBackup(JSON.stringify(raw)),
-    /version non compatible/,
-  );
-  raw.data.schemaVersion = 5;
   raw.data.recipes[0].ingredients[0].conversionSnapshot = null;
-  assert.throws(() => parseBackup(JSON.stringify(raw)), /invalides/);
+  assert.throws(() => validateKitchen(raw.data), /invalides/);
   assert.deepEqual(k, fixture());
 });
 
@@ -439,29 +305,4 @@ test("all ingredient and preference fields are required instead of inferred or d
       assert.throws(() => validateKitchen(raw), /invalides/);
     }
   }
-});
-
-test("recipe export filenames use the title and remain safe across filesystems", () => {
-  assert.equal(recipeFilename("Crêpes"), "crepes.json");
-  assert.equal(recipeFilename("Quiche sans pâte"), "quiche-sans-pate.json");
-  assert.equal(
-    recipeFilename("Pâtes courgette thon"),
-    "pates-courgette-thon.json",
-  );
-  assert.equal(recipeFilename("Œufs à la crème"), "oeufs-a-la-creme.json");
-  assert.equal(
-    recipeFilename(' ../Ma recette: "test" / été\\hiver?* '),
-    "ma-recette-test-ete-hiver.json",
-  );
-  assert.equal(recipeFilename(""), "recette.json");
-  assert.equal(recipeFilename("... / *"), "recette.json");
-  assert.equal(recipeFilename("CON"), "recette-con.json");
-  assert.equal(recipeFilename("aux."), "recette-aux.json");
-  assert.equal(recipeFilename("LPT¹"), "recette-lpt1.json");
-  assert.equal(recipeFilename("寿司"), "寿司.json");
-  const long = recipeFilename("𐐨".repeat(250));
-  assert.ok(new TextEncoder().encode(long).length <= 255);
-  assert.equal([...long.slice(0, -5)].length, 60);
-  assert.ok([...long.slice(0, -5)].every((character) => character === "𐐨"));
-  assert.doesNotMatch(long, /[<>:"/\\|?*\u0000-\u001f]/);
 });

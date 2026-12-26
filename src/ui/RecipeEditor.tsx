@@ -30,11 +30,7 @@ import { InstructionEditor } from "./Instructions";
 import { QuantityDetails } from "./QuantityDetails";
 import { appendPreparationSteps } from "../domain/pastedPreparation";
 import { PastedPreparation } from "./PastedPreparation";
-import {
-  parseSavedForm,
-  rawTagsLimit,
-  recipeDraftSchema,
-} from "../cloud/schema";
+import { parseSavedForm, rawTagsLimit, recipeDraftSchema } from "../app/schema";
 export function RecipeEditor({
   initial,
   kitchen,
@@ -47,12 +43,12 @@ export function RecipeEditor({
   draftSaved,
   draftState,
   draftError,
-  cloud,
+  recipeActions,
 }: {
   initial: RecipeForm;
   kitchen: Kitchen;
   update: Update;
-  onClose: (message: string) => void;
+  onClose: (message: string, destination?: "recipe") => void;
   flush: () => Promise<void>;
   scheduleDraft: (form: RecipeForm) => void;
   cancelDraft: () => Promise<void>;
@@ -60,7 +56,7 @@ export function RecipeEditor({
   draftSaved: () => void;
   draftState: AutosaveState;
   draftError: string;
-  cloud?: {
+  recipeActions: {
     editing: boolean;
     save: (form: RecipeForm) => Promise<void>;
     discard: () => Promise<void>;
@@ -173,46 +169,29 @@ export function RecipeEditor({
       );
       return;
     }
-    if (cloud) {
-      const raw = recipeDraftSchema.safeParse({
-        form: latest.current,
-        base: null,
-      });
-      const parsed = raw.success ? parseSavedForm(raw.data.form) : raw;
-      if (!parsed.success) {
-        const invalidTags = parsed.error.issues.some(
-          ({ path }) => path[0] === "tags" || path[1] === "tags",
-        );
-        setSaveError(
-          invalidTags
-            ? "Utilisez au plus 100 mots-clés de 250 caractères chacun."
-            : "Vérifiez le contenu et les limites du formulaire.",
-        );
-        return;
-      }
+    const raw = recipeDraftSchema.safeParse({
+      form: latest.current,
+      base: null,
+    });
+    const parsed = raw.success ? parseSavedForm(raw.data.form) : raw;
+    if (!parsed.success) {
+      const invalidTags = parsed.error.issues.some(
+        ({ path }) => path[0] === "tags" || path[1] === "tags",
+      );
+      setSaveError(
+        invalidTags
+          ? "Utilisez au plus 100 mots-clés de 250 caractères chacun."
+          : "Vérifiez le contenu et les limites du formulaire.",
+      );
+      return;
     }
     setSaving(true);
     setSaveError("");
     try {
       await cancelDraft();
-      if (cloud) await cloud.save(latest.current);
-      else
-        await update((k) => ({
-          recipes: {
-            put: [r],
-            order: k.recipes
-              .filter((v) => v.id !== r.id)
-              .map((v) => v.id)
-              .concat(r.id),
-          },
-          draft: null,
-        }));
+      await recipeActions.save(latest.current);
       draftSaved();
-      onClose(
-        cloud
-          ? "Recette enregistrée."
-          : "Recette enregistrée sur cet appareil.",
-      );
+      onClose("Recette enregistrée.", "recipe");
     } catch (e) {
       failDraft(latest.current, e);
       setSaveError(errorMessage(e));
@@ -224,8 +203,7 @@ export function RecipeEditor({
     setSaving(true);
     try {
       await cancelDraft();
-      if (cloud) await cloud.discard();
-      else await update(() => ({ draft: null }));
+      await recipeActions.discard();
       draftSaved();
       onClose("Brouillon abandonné.");
     } catch (e) {
@@ -240,11 +218,7 @@ export function RecipeEditor({
     setSaving(true);
     try {
       await flush();
-      onClose(
-        cloud
-          ? "Votre brouillon est enregistré."
-          : "Votre brouillon en cours est conservé sur cet appareil.",
-      );
+      onClose("Votre brouillon est enregistré.");
     } catch (e) {
       setSaveError(errorMessage(e));
     } finally {
@@ -253,25 +227,24 @@ export function RecipeEditor({
   }
   return (
     <section className="editor">
+      <button
+        className="text-button back"
+        disabled={saving}
+        onClick={() => void leave()}
+      >
+        ← Retour à mes recettes
+      </button>
       <div className="page-heading">
         <div>
-          <span className="eyebrow">VOTRE RECETTE, DANS VOS MOTS</span>
           <h1>
-            {(cloud?.editing ?? kitchen.recipes.some((r) => r.id === form.id))
+            {recipeActions.editing
               ? "Modifier la recette"
-              : "Votre prochaine recette préférée."}
+              : "Ajouter une recette"}
           </h1>
           <p>
             Notez ce que vous savez. Vous pourrez compléter le reste plus tard.
           </p>
         </div>
-        <button
-          className="secondary"
-          disabled={saving}
-          onClick={() => void leave()}
-        >
-          ← Mes recettes
-        </button>
       </div>
       <form
         onSubmit={(e) => {
@@ -333,10 +306,8 @@ export function RecipeEditor({
               <div>
                 <h2>Ingrédients</h2>
                 <p>
-                  {cloud
-                    ? "Réutilisez les ingrédients de votre cuisine. "
-                    : "Réutilisez les mêmes ingrédients pour additionner les quantités dans votre liste. "}
-                  Exemples de quantités : 0,5, 1/2, ½ ou 1 1/2.
+                  Réutilisez les ingrédients de votre cuisine. Exemples de
+                  quantités : 0,5, 1/2, ½ ou 1 1/2.
                 </p>
               </div>
               <span className="step-badge">01</span>
@@ -417,7 +388,6 @@ export function RecipeEditor({
                   index={n}
                   ingredients={kitchen.ingredients}
                   value={l.ingredientId}
-                  showTemplates={!!cloud}
                   onChange={(ingredientId, created) =>
                     chooseIngredient(l.id, ingredientId, created)
                   }
@@ -599,7 +569,7 @@ export function RecipeEditor({
               Mots-clés{" "}
               <span className="optional">séparés par des virgules</span>
               <input
-                maxLength={cloud ? rawTagsLimit : 2000}
+                maxLength={rawTagsLimit}
                 value={form.tags}
                 onChange={(e) => patch("tags", e.target.value)}
                 placeholder="Soir de semaine, recette familiale"
@@ -626,9 +596,7 @@ export function RecipeEditor({
                       ? "Modifications non enregistrées"
                       : draftState === "error"
                         ? "Impossible d’enregistrer le brouillon"
-                        : cloud
-                          ? "Brouillon enregistré"
-                          : "Brouillon enregistré sur cet appareil"}
+                        : "Brouillon enregistré"}
               </strong>
               <small>
                 Revenez à « Mes recettes » pour continuer plus tard.

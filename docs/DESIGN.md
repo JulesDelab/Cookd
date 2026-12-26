@@ -7,7 +7,8 @@
 - Ingredient IDs establish identity. Equal names can refer to different ingredients.
 - Keep original quantities, units and preparation text. Apply scaling, conversions and display rounding without rewriting the recipe.
 - Distinguish unknown amounts, zero stock, availability and “to taste”. Derive groceries from selected sessions and subtract measured stock once. Checking an item never consumes stock.
-- Preserve unfinished input in one autosaved editor draft. Keep full-kitchen export and recovery available.
+- Preserve unfinished input in one autosaved editor draft. Offer a rescue export when an editor save fails.
+- Keep the public homepage brief. Introduce the private cookbook, portion scaling and grocery planning. Require email-code sign-in to open the kitchen.
 
 ## Proposed defaults
 
@@ -25,10 +26,9 @@
 ### Storage and sync
 
 - Start with one owner and one kitchen. Keep ingredients, recipes, pantry and household measures together. Keep favourites, plans, checks and display preferences personal. Groups receive selected shares.
-- Keep cooking calculations in the client. Start with one backend, PostgreSQL, private image storage and workers for slow jobs. Check access on every read and write.
-- Preview and validate guest transfers. Map existing IDs, verify references and calculations, and keep the original kitchen intact. Back up actual photos alongside records and test restoration.
-- Isolate each account’s local data. Keep raw editor drafts on the device. Save each local edit and its pending sync command atomically.
-- Check record revisions on the server. Commit the change, retry receipt and ordered log entry together. Preserve both sides of conflicts and unsent edits during resync. Distinguish local saves from server confirmation.
+- Keep cooking calculations in the client. Cloudflare Workers handles the API, and Supabase provides email-code authentication and Postgres storage. Check access on every read and write.
+- Keep drafts and saved records scoped to the account. Check record revisions on the server and preserve unsent edits when a device needs to reload a conflicting draft.
+- If photo storage is added, keep photos private, back them up alongside their records and test restoration.
 
 ### Sharing and language
 
@@ -41,5 +41,5 @@
 ## Decisions still open
 
 - **Before schema changes** — Can recipe sections repeat an ingredient? How will existing kitchens and backups migrate?
-- **Before accounts** — Choose hosting, authentication, conflict resolution and retention policies.
+- **Account retention** — Define how account data is retained, deleted and restored.
 - **Before external processing or publication** — Review Canadian copyright, Québec privacy, provider terms, consent, reporting and removal. Define what may be copied, translated, retained or reshared.

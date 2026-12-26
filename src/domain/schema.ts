@@ -17,7 +17,7 @@ const quantityFields = {
   unit,
 };
 const quantity = z.object(quantityFields).strict();
-const pantryQuantity = z
+export const pantryQuantity = z
   .object({
     ...quantityFields,
     amount: z.number().finite().nonnegative().max(1e12).nullable(),
@@ -107,7 +107,7 @@ const scaling = z.discriminatedUnion("method", [
     })
     .strict(),
 ]);
-const scalingForm = z
+export const scalingForm = z
   .object({
     method: z.enum(["portions", "ingredient"]),
     portions: short,

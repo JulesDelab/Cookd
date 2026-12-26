@@ -281,15 +281,3 @@ export function recipeErrors(
   });
   return e;
 }
-export function copyRecipe(r: Recipe): Recipe {
-  return {
-    ...structuredClone(r),
-    id: id(),
-    ingredients: r.ingredients.map((l) => ({
-      ...structuredClone(l),
-      id: id(),
-    })),
-    steps: r.steps.map((step) => ({ ...step, id: id() })),
-    updatedAt: new Date().toISOString(),
-  };
-}

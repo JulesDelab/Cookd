@@ -1,60 +1,34 @@
 # Cookd architecture
 
-Cookd runs in the browser. Vite bundles React, TypeScript, CSS and the icon into static files served at `/`. React switches views in memory. There is no application server, service worker or external data service.
+Vite builds the React app served at / by Cloudflare Static Assets. The Worker handles /api requests, verifies the signed-in session with Supabase Auth, and calls Postgres functions with the same session. Postgres stores data by account and checks ownership and versions on writes.
 
-See the [README](../README.md) for setup, backup instructions and verification. The [roadmap](ROADMAP.md) and [design notes](DESIGN.md) cover proposed changes.
+See the [README](../README.md) for setup and verification. The [roadmap](ROADMAP.md) and [design notes](DESIGN.md) cover proposed changes.
 
 ## Code map
 
-| Location                                        | Responsibility                                                                                            |
-| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [App.tsx](../src/App.tsx) and [ui/](../src/ui/) | Navigation, forms, cooking previews and French Canadian display                                           |
-| [domain/](../src/domain/)                       | TypeScript models, validation, recipe parsing, calculations and imports, independent of React and storage |
-| [storage/](../src/storage/)                     | Serialized updates, draft scheduling and IndexedDB transactions through `idb`                             |
-| [tests/](../tests/)                             | Node test runner with `tsx`, `fake-indexeddb` and static React rendering                                  |
+| Location                                       | Responsibility                                                                 |
+| ---------------------------------------------- | ------------------------------------------------------------------------------ |
+| [src/app](../src/app/)                         | Sign-in, navigation, API client, and schemas shared with the Worker            |
+| [src/ui](../src/ui/)                           | Editor, pantry, shopping, and French Canadian display                          |
+| [src/domain](../src/domain/)                   | Recipe parsing, conversions, scaling, shopping calculations, and rescue export |
+| [src/storage](../src/storage/)                 | Draft autosave scheduling and conflict handling                                |
+| [src/worker](../src/worker/)                   | Authenticated API routes and Postgres calls                                    |
+| [supabase/migrations](../supabase/migrations/) | Account-scoped tables, validation, and transactional writes                    |
 
-## Kitchen model
+## Recipes and drafts
 
-[model.ts](../src/domain/model.ts) defines the types. [schema.ts](../src/domain/schema.ts) bounds stored values with Zod. [validation.ts](../src/domain/validation.ts) checks uniqueness, references and ready-recipe rules.
+A recipe requires a title, positive portions, at least one ingredient, and at least one preparation step. Each ingredient appears once with a positive quantity or “au goût”. Ingredients keep their own IDs, default units, optional usual package amounts, and conversion rates.
 
-- **Ingredients** have stable IDs, a name, a default unit (`g`, `ml` or `piece`), an optional usual package amount in that unit and ingredient-specific conversion rates. Name matches suggest candidates. Equal names can refer to different IDs.
-- **Ready recipes** require a title, positive portions, at least one ingredient and at least one nonempty step. Each ingredient appears once with a positive amount or “to taste”. Copies get new recipe, line and step IDs and keep ingredient references.
-- **Draft** autosaves the single active editor with raw strings. Completed recipes store parsed numeric quantities. Existing v5 incomplete recipes remain editable.
-- **Pantry** records hold measured entries or an availability state per ingredient. Zero means known empty, null means unknown and a missing record means untracked.
-- **Sessions** keep one scaling choice per recipe, an optional unfinished input and explicit shopping inclusion. Invalid input suspends calculation. A preview can update ingredient hints before persistence finishes.
+The account has one active draft. Autosave keeps raw input, including incomplete fractions. Leaving the editor flushes pending draft changes. Final save checks the draft revision and writes the recipe and clears the draft in one transaction. A conflict pauses autosave until the cook loads the latest copy.
 
-## Scaling and groceries
+If saving fails, the editor can download a version 5 rescue file with the current draft. The file contains the recipe and ingredient data loaded in the editor when the download was requested.
 
-[units.ts](../src/domain/units.ts) supports the three default units plus `cup`, `tbsp`, `tsp` and `package`. Same-unit arithmetic needs no conversion. Rates work in both directions. Only ml-based ingredients automatically use kitchen volumes, initially 250, 15 and 5 ml respectively. Calculations use current definitions and preserve source quantities.
+## Pantry and shopping
 
-[sessions.ts](../src/domain/sessions.ts) divides requested portions by saved portions, or a compatible ingredient target by its original quantity. Only measured lines scale. Steps, times and temperatures stay unchanged.
+Pantry tracking is independent of the ingredient picker. Measured quantities can be unknown or zero, and an ingredient can also have a qualitative availability. A missing entry means the ingredient is untracked.
 
-[shopping.ts](../src/domain/shopping.ts) groups compatible requirements by ingredient and unit, then optionally subtracts measured stock once. Unknown stock makes suggestions conditional. Missing conversions and incompatible quantities remain visible in partial lists and exports.
-
-Purchase counts round up to whole packages after comparing total coverage with the requirement at floating-point precision. Unrelated edits keep shopping checks. Changed requirements, shortages or purchase counts reset affected checks. Checking a row never consumes pantry stock.
+Sessions scale recipes by portions or by a target amount for one measured ingredient. Shopping combines compatible units across included recipes and can deduct measured stock once from the total. Incomplete scaling input and unresolved conversions are flagged. A shopping check captures the result for an ingredient and unit. It appears checked when the required quantity, shortage, stock certainty and package count match that result. Checking leaves pantry stock intact.
 
 ## Preparation and display
 
-- Recipes allow up to 500 ingredient lines and 500 ordered `{id, text}` steps. Each step, paste input and paste preview is limited to 20,000 characters. React renders the source as escaped text.
-- Ingredient hints match recipe names, prefer longer matches and tolerate case, accents and common plurals. Each hint gives the session total for that ingredient.
-- The recipe summary shows a duration or temperature only for a single recognized occurrence of that kind across all steps. It cannot distinguish resting from cooking. A temperature range counts as two occurrences.
-- Recognized temperatures convert only when the entire preparation uses one source unit. Mixed Celsius and Fahrenheit stay literal. Display defaults to Celsius and rounds metric amounts and temperatures independently to the nearest five. Editing, notes, backups and recovery retain source text.
-
-## Persistence and recovery
-
-[version.ts](../src/version.ts) separates kitchen and backup format **5** from IndexedDB layout **6**. The database is `cookd-kitchen`.
-
-| Stores                                         | Keys and contents                                                            |
-| ---------------------------------------------- | ---------------------------------------------------------------------------- |
-| `recipes`, `ingredients`, `pantry`, `sessions` | Recipe ID, ingredient ID, ingredient ID and recipe ID respectively           |
-| `draft`, `preferences`, `checked`              | One `current` value per store                                                |
-| `metadata`                                     | Layout, schema version, kitchen revision and ordered IDs for each collection |
-
-1. [repository.ts](../src/storage/repository.ts) initializes an empty kitchen atomically. Loading validates the entire snapshot. Incompatible layouts and invalid records stop initialization without automatic deletion.
-2. [useKitchen.ts](../src/storage/useKitchen.ts) serializes updates against the latest committed state. [changes.ts](../src/storage/changes.ts) validates changed records and affected references using indexes.
-3. A transaction checks the kitchen-wide revision, writes affected records and advances the revision. Even unrelated edits in a stale window conflict. Memory and indexes update only after commit.
-4. [autosave.ts](../src/storage/autosave.ts) schedules the latest draft after 600 ms of inactivity or five seconds of continuous edits. Leaving the editor flushes pending work. Explicit save waits for any active write and commits the recipe and draft removal together. Conflicts block retries until reload.
-
-[backup.ts](../src/domain/backup.ts) accepts only v5 files. Import checks the preview revision before an atomic merge or replacement. Merges use local household measures. Conflicting ingredient matches need review, and mappings that collapse distinct ingredients within a recipe are rejected. Same-ID recipes can be kept or copied.
-
-[recovery.ts](../src/domain/recovery.ts) extracts readable current-format recipes and the active draft as text without repairing storage. A confirmed reset replaces supported records atomically. For an incompatible structure, reset deletes the configured database before recreating it. That deletion cannot be rolled back.
+Preparation steps and pasted previews support up to 20,000 characters. The editor retains the text and units as entered. Recognized temperatures can be converted for display when the saved steps use one source unit. Ingredient hints use the saved recipe’s ingredients. Settings control temperature display, rounding, and the volumes used for a cup, tablespoon, and teaspoon.

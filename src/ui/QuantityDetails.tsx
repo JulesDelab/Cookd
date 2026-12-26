@@ -15,7 +15,6 @@ import {
 import { quantityText } from "../domain/display";
 import { errorMessage } from "../messages";
 import { ErrorText } from "./common";
-import { ingredientChanges } from "../storage/ingredientChanges";
 export function QuantityDetails({
   quantity,
   ingredientId,
@@ -67,15 +66,13 @@ export function QuantityDetails({
     setError("");
     try {
       await update((k) => {
-        const index = k.ingredients.findIndex((i) => i.id === ingredientId);
-        if (index < 0) throw new Error("Cet ingrédient est introuvable.");
-        return ingredientChanges(
-          k,
-          withIngredientRate(k.ingredients[index], {
-            ...spec,
-            factor,
-          }),
-        );
+        const current = k.ingredients.find((i) => i.id === ingredientId);
+        if (!current) throw new Error("Cet ingrédient est introuvable.");
+        return {
+          ingredients: {
+            put: [withIngredientRate(current, { ...spec, factor })],
+          },
+        };
       });
       setEditing(false);
     } catch (error) {

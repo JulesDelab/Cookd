@@ -1,6 +1,6 @@
 import { ZodError } from "zod";
-import { ingredientId, recipeId } from "../cloud/schema";
-import { authAction, sessionFor, type Env } from "./auth";
+import { ingredientId, recipeId } from "../app/schema";
+import { authAction, authActions, sessionFor, type Env } from "./auth";
 import { HttpError, missing } from "./database";
 import {
   getPreferences,
@@ -17,6 +17,15 @@ import {
   putDraft,
   saveRecipe,
 } from "./recipes";
+import {
+  deletePantry,
+  getCookingSession,
+  getPantry,
+  getShopping,
+  putCookingSession,
+  putPantry,
+  putShoppingCheck,
+} from "./planning";
 
 async function readBody(request: Request) {
   // All mutations come from Cookd's same-origin JSON client.
@@ -64,6 +73,17 @@ const json = (data: unknown, status = 200) =>
     },
   });
 
+const kitchenRoots = new Set([
+  "me",
+  "draft",
+  "recipes",
+  "ingredients",
+  "preferences",
+  "pantry",
+  "shopping",
+]);
+const kitchenRecords = new Set(["recipes", "ingredients", "pantry", "shopping"]);
+
 export async function handle(request: Request, env: Env) {
   const url = new URL(request.url);
   if (url.pathname !== "/api" && !url.pathname.startsWith("/api/"))
@@ -72,10 +92,21 @@ export async function handle(request: Request, env: Env) {
   const method = request.method;
   try {
     if (extra.length) throw missing();
+    const auth = resource === "auth" ? authActions.safeParse(id) : undefined;
+    const kitchen =
+      id === undefined
+        ? kitchenRoots.has(resource)
+        : kitchenRecords.has(resource) &&
+          ((resource === "shopping" && id === "checks") ||
+            recipeId.safeParse(id).success);
+    if (!auth?.success && !kitchen) throw missing();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method))
       throw new HttpError(405, "Cette méthode est indisponible.");
-    if (resource === "auth" && method === "POST" && id)
-      return await authAction(request, env, id, await readBody(request));
+    if (auth?.success) {
+      if (method !== "POST")
+        throw new HttpError(405, "Cette méthode est indisponible.");
+      return await authAction(request, env, auth.data, await readBody(request));
+    }
 
     const { account, store } = await sessionFor(request, env);
     const expectedAccount = request.headers.get("X-Cookd-Account");
@@ -122,6 +153,40 @@ export async function handle(request: Request, env: Env) {
       if (method === "GET") return json(await getPreferences(store));
       if (method === "PUT")
         return json(await putPreferences(store, await readBody(request)));
+    }
+    if (resource === "pantry") {
+      if (!id && method === "GET") return json(await getPantry(store));
+      if (id && method === "PUT")
+        return json(
+          await putPantry(
+            store,
+            ingredientId.parse(id),
+            await readBody(request),
+          ),
+        );
+      if (id && method === "DELETE")
+        return json(
+          await deletePantry(
+            store,
+            ingredientId.parse(id),
+            await readBody(request),
+          ),
+        );
+    }
+    if (resource === "shopping") {
+      if (!id && method === "GET") return json(await getShopping(store));
+      if (id === "checks" && method === "PUT")
+        return json(await putShoppingCheck(store, await readBody(request)));
+      if (id && method === "GET")
+        return json(await getCookingSession(store, recipeId.parse(id)));
+      if (id && method === "PUT")
+        return json(
+          await putCookingSession(
+            store,
+            recipeId.parse(id),
+            await readBody(request),
+          ),
+        );
     }
     throw missing();
   } catch (error) {

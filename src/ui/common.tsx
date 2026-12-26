@@ -1,5 +1,15 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { type Unit, units } from "../domain/model";
+
+export function Loader({ label = "Chargement" }: { label?: string }) {
+  return (
+    <div className="loader" role="status">
+      <span className="loader-ring" aria-hidden="true" />
+      <span className="sr-only">{label}</span>
+    </div>
+  );
+}
+
 export function Modal({
   title,
   children,

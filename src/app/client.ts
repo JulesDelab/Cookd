@@ -1,4 +1,4 @@
-import { ConflictError } from "../storage/repository";
+import { ConflictError } from "../storage/conflict";
 
 export class ApiError extends Error {
   constructor(
@@ -10,6 +10,14 @@ export class ApiError extends Error {
 }
 
 let refreshing: Promise<boolean> | undefined;
+let warnedAboutLocks = false;
+
+function withSessionLock<T>(operation: () => Promise<T>) {
+  return navigator.locks
+    ? navigator.locks.request("cookd-session", operation)
+    : operation();
+}
+
 async function sessionError(response: Response) {
   const data = await response.json().catch(() => null);
   return new ApiError(
@@ -33,16 +41,21 @@ async function refreshSession() {
     if (!response.ok) throw await sessionError(response);
     return true;
   };
-  refreshing ??= (async () =>
-    navigator.locks
-      ? await navigator.locks.request("cookd-session", refresh)
-      : await refresh())().finally(() => {
+  refreshing ??= (async () => {
+    if (!navigator.locks && !warnedAboutLocks) {
+      console.warn(
+        "Cookd: cross-tab session locking is unavailable; refresh relies on Supabase token reuse handling.",
+      );
+      warnedAboutLocks = true;
+    }
+    return withSessionLock(refresh);
+  })().finally(() => {
     refreshing = undefined;
   });
   return refreshing;
 }
 
-export function cloudClient(account?: string, onExpired?: () => void) {
+export function apiClient(account?: string, onExpired?: () => void) {
   return async function request<T>(
     path: string,
     method = "GET",
@@ -57,7 +70,9 @@ export function cloudClient(account?: string, onExpired?: () => void) {
         method,
         body: body === undefined ? undefined : JSON.stringify(body),
       });
-    let result = await run();
+    const changesSession =
+      path === "auth/sign-out" || path === "auth/verify-code";
+    let result = await (changesSession ? withSessionLock(run) : run());
     if (result.status === 401 && !path.startsWith("auth/")) {
       if (await refreshSession()) result = await run();
       if (result.status === 401) onExpired?.();

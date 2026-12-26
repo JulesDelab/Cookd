@@ -1,17 +1,18 @@
-import {
-  type Kitchen,
-  type Unit,
-  label,
-  availabilityLabel,
-  displayNumber,
-} from "./model";
-import { shopping } from "./shopping";
+import { type Unit, label, availabilityLabel, displayNumber } from "./model";
+import { shopping, type ShoppingKitchen } from "./shopping";
 import { resolveSession } from "./sessions";
 import { decimalText, quantityText } from "./display";
 import { issueText } from "../messages";
 
-export function shoppingText(kitchen: Kitchen): string {
-  const list = shopping(kitchen);
+export function shoppingText(
+  kitchen: ShoppingKitchen,
+  previewDraft = true,
+): string {
+  const list = shopping(
+    kitchen,
+    kitchen.preferences.subtractPantry,
+    previewDraft,
+  );
   const rounding = kitchen.preferences.rounding;
   const amount = (value: number, unit: Unit) =>
     Number.isFinite(value)
@@ -36,6 +37,7 @@ export function shoppingText(kitchen: Kitchen): string {
           session,
           kitchen.preferences.measures,
           kitchen.ingredients,
+          previewDraft,
         );
         return `${recipe?.title} — ${(session.inputDraft?.method || session.scaling.method) === "ingredient" ? "par ingrédient" : "par portions"} — ${"error" in result ? "session à compléter" : `${decimalText(result.portions)} portions`}`;
       }),

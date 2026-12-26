@@ -7,13 +7,88 @@ export type Env = SupabaseConfig & {
 
 const email = z.email().max(254);
 const providerUser = z.object({ id: z.uuid(), email });
+const registeredUser = z.object({ is_anonymous: z.literal(false) });
 const providerSession = z.object({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
   expires_in: z.number().int().positive(),
+  user: z.unknown(),
 });
-const accessCookie = "cookd_access";
-const refreshCookie = "cookd_refresh";
+type ProviderSession = z.infer<typeof providerSession>;
+const activeSessionCookie = "cookd_session";
+const activeSessionId = z.uuid();
+const unavailable = () =>
+  new HttpError(
+    503,
+    "Le service de connexion est temporairement indisponible.",
+  );
+
+export const authActions = z.enum([
+  "send-code",
+  "verify-code",
+  "refresh",
+  "sign-out",
+]);
+
+function requireRegisteredUser(user: unknown) {
+  if (!registeredUser.safeParse(user).success)
+    throw new HttpError(
+      401,
+      "Connectez-vous par courriel pour ouvrir votre cuisine.",
+    );
+}
+
+async function registeredSession(response: Response) {
+  const session = providerSession.parse(await response.json());
+  requireRegisteredUser(session.user);
+  return session;
+}
+
+async function authFailure(
+  response: Response,
+  action: "user" | "verify-code" | "refresh" | "send-code",
+): Promise<never> {
+  const body = (await response.json().catch(() => null)) as {
+    code?: unknown;
+  } | null;
+  const code = typeof body?.code === "string" ? body.code : "";
+  if (response.status === 429)
+    throw new HttpError(429, "Trop de requêtes. Réessayez dans un instant.");
+  if (action === "send-code" || action === "verify-code") {
+    if (code === "email_address_invalid")
+      throw new HttpError(422, "Utilisez une autre adresse courriel.");
+    if (code === "email_address_not_authorized")
+      throw new HttpError(
+        403,
+        "Le service de connexion ne peut pas envoyer de code à cette adresse courriel.",
+      );
+  }
+  const expired =
+    action === "user"
+      ? ["bad_jwt", "session_expired", "session_not_found"]
+      : action === "refresh"
+        ? [
+            "refresh_token_not_found",
+            "refresh_token_already_used",
+            "session_expired",
+            "session_not_found",
+          ]
+        : action === "verify-code"
+          ? ["otp_expired"]
+          : [];
+  if (expired.includes(code))
+    throw new HttpError(
+      401,
+      action === "verify-code"
+        ? "Le code est invalide ou expiré."
+        : "Votre session a expiré. Reconnectez-vous.",
+    );
+  console.error("Cookd Auth provider failure", {
+    action,
+    status: response.status,
+  });
+  throw unavailable();
+}
 
 async function provider(
   env: Env,
@@ -31,19 +106,21 @@ async function provider(
     body: payload === undefined ? undefined : JSON.stringify(payload),
     redirect: "manual",
   }).catch(() => {
-    throw new HttpError(
-      503,
-      "Le service de connexion est temporairement indisponible.",
-    );
+    console.error("Cookd Auth provider unavailable", {
+      operation: path.split("?")[0],
+    });
+    throw unavailable();
   });
   if (
     response.status >= 500 ||
     (response.status >= 300 && response.status < 400)
-  )
-    throw new HttpError(
-      503,
-      "Le service de connexion est temporairement indisponible.",
-    );
+  ) {
+    console.error("Cookd Auth provider failure", {
+      operation: path.split("?")[0],
+      status: response.status,
+    });
+    throw unavailable();
+  }
   return response;
 }
 
@@ -56,54 +133,115 @@ function cookie(request: Request, name: string) {
   return pair?.slice(name.length + 1);
 }
 
-function sessionCookies(
-  request: Request,
-  access = "",
-  refresh = "",
-  expires = 0,
-) {
+function tokenCookieNames(session: string) {
+  return {
+    access: `cookd_access_${session}`,
+    refresh: `cookd_refresh_${session}`,
+  };
+}
+
+function requestSession(request: Request) {
+  const active = activeSessionId.safeParse(cookie(request, activeSessionCookie));
+  if (!active.success) return {};
+  const names = tokenCookieNames(active.data);
+  return {
+    names,
+    access: cookie(request, names.access),
+    refresh: cookie(request, names.refresh),
+  };
+}
+
+function sessionCookies(request: Request) {
   const url = new URL(request.url);
   const local =
     url.protocol === "http:" &&
     ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
   const attrs = "HttpOnly; SameSite=Strict" + (local ? "" : "; Secure");
   const headers = new Headers({ "Cache-Control": "no-store" });
-  headers.append(
-    "Set-Cookie",
-    accessCookie +
-      "=" +
-      access +
-      "; Path=/api; Max-Age=" +
-      expires +
-      "; " +
-      attrs,
-  );
-  headers.append(
-    "Set-Cookie",
-    refreshCookie +
-      "=" +
-      refresh +
-      "; Path=/api/auth; Max-Age=" +
-      (refresh ? 30 * 86400 : 0) +
-      "; " +
-      attrs,
-  );
-  return headers;
+  function set(name: string, value: string, path: string, maxAge: number) {
+    headers.append(
+      "Set-Cookie",
+      `${name}=${value}; Path=${path}; Max-Age=${maxAge}; ${attrs}`,
+    );
+  }
+  return {
+    headers,
+    // Refresh never writes this cookie. A late refresh can only update its old
+    // token pair, even if the browser has already signed out or signed in again.
+    setActive(active?: string) {
+      set(activeSessionCookie, active ?? "", "/api", active ? 400 * 86400 : 0);
+    },
+    setTokens(
+      names: ReturnType<typeof tokenCookieNames>,
+      session?: ProviderSession,
+    ) {
+      set(
+        names.access,
+        session?.access_token ?? "",
+        "/api",
+        session?.expires_in ?? 0,
+      );
+      set(
+        names.refresh,
+        session?.refresh_token ?? "",
+        "/api/auth",
+        session ? 30 * 86400 : 0,
+      );
+    },
+  };
+}
+
+function refreshTokens(env: Env, refresh: string) {
+  return provider(env, "/token?grant_type=refresh_token", {
+    refresh_token: refresh,
+  });
 }
 
 export async function authAction(
   request: Request,
   env: Env,
-  action: string,
+  action: z.infer<typeof authActions>,
   body: unknown,
 ) {
   if (action === "sign-out") {
-    const access = cookie(request, accessCookie);
-    if (access)
-      await provider(env, "/logout?scope=local", {}, access).catch(() => {});
+    const { access, refresh, names } = requestSession(request);
+    const cookies = sessionCookies(request);
+    cookies.setActive();
+    if (names) cookies.setTokens(names);
+    let revoked = !access && !refresh;
+    if (!revoked) {
+      try {
+        const logout = (token: string) =>
+          provider(env, "/logout?scope=local", {}, token);
+        let response = access ? await logout(access) : undefined;
+        if (
+          refresh &&
+          (!response || response.status === 401 || response.status === 403)
+        ) {
+          const renewed = await refreshTokens(env, refresh);
+          response = renewed.ok
+            ? await logout(
+                providerSession.parse(await renewed.json()).access_token,
+              )
+            : renewed;
+        }
+        revoked = response?.ok ?? false;
+        if (!revoked)
+          console.warn("Cookd Auth logout not confirmed", {
+            status: response?.status,
+          });
+      } catch {
+        console.warn("Cookd Auth logout not confirmed");
+      }
+    }
+    if (!revoked)
+      return Response.json(
+        { revoked: false },
+        { status: 200, headers: cookies.headers },
+      );
     return new Response(null, {
       status: 204,
-      headers: sessionCookies(request),
+      headers: cookies.headers,
     });
   }
   if (action === "send-code") {
@@ -112,57 +250,45 @@ export async function authAction(
       ...fields,
       create_user: true,
     });
-    if (!response.ok)
-      throw new HttpError(
-        response.status === 429 ? 429 : 400,
-        "Impossible d’envoyer un code pour le moment. Vérifiez l’adresse et réessayez.",
-      );
+    if (!response.ok) await authFailure(response, "send-code");
     return new Response(null, { status: 204 });
   }
 
-  let response: Response;
-  if (action === "verify-code") {
-    const fields = z
-      .strictObject({ email, token: z.string().regex(/^\d{6}$/) })
-      .parse(body);
-    response = await provider(env, "/verify", { ...fields, type: "email" });
-  } else if (action === "refresh") {
-    const refresh = cookie(request, refreshCookie);
-    if (!refresh)
+  const current = requestSession(request);
+  const cookies = sessionCookies(request);
+  if (action === "refresh") {
+    if (!current.refresh || !current.names)
       throw new HttpError(401, "Votre session a expiré. Reconnectez-vous.");
-    response = await provider(env, "/token?grant_type=refresh_token", {
-      refresh_token: refresh,
-    });
-  } else {
-    throw new HttpError(404, "Cette page est introuvable.");
+    const response = await refreshTokens(env, current.refresh);
+    if (!response.ok) await authFailure(response, action);
+    cookies.setTokens(current.names, await registeredSession(response));
+    return new Response(null, { status: 204, headers: cookies.headers });
   }
-  if (!response.ok)
-    throw new HttpError(
-      response.status === 429 ? 429 : 401,
-      action === "verify-code"
-        ? "Le code est invalide ou expiré."
-        : "Votre session a expiré. Reconnectez-vous.",
-    );
-  const session = providerSession.parse(await response.json());
-  if (action === "verify-code")
-    await new Store(env, session.access_token).call<string>("account");
+  const fields = z
+    .strictObject({ email, token: z.string().regex(/^\d{6}$/) })
+    .parse(body);
+  const response = await provider(env, "/verify", { ...fields, type: "email" });
+  if (!response.ok) await authFailure(response, action);
+  const session = await registeredSession(response);
+  await new Store(env, session.access_token).call<string>("account");
+  if (current.names && (current.access || current.refresh))
+    cookies.setTokens(current.names);
+  const next = crypto.randomUUID();
+  cookies.setActive(next);
+  cookies.setTokens(tokenCookieNames(next), session);
   return new Response(null, {
     status: 204,
-    headers: sessionCookies(
-      request,
-      session.access_token,
-      session.refresh_token,
-      session.expires_in,
-    ),
+    headers: cookies.headers,
   });
 }
 
 export async function sessionFor(request: Request, env: Env) {
-  const access = cookie(request, accessCookie);
+  const { access } = requestSession(request);
   if (!access) throw new HttpError(401, "Connectez-vous à Cookd.");
   const response = await provider(env, "/user", undefined, access);
-  if (!response.ok)
-    throw new HttpError(401, "Votre session a expiré. Reconnectez-vous.");
-  const account = providerUser.parse(await response.json());
+  if (!response.ok) await authFailure(response, "user");
+  const user: unknown = await response.json();
+  requireRegisteredUser(user);
+  const account = providerUser.parse(user);
   return { account, store: new Store(env, access) };
 }

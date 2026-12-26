@@ -3,12 +3,13 @@ import {
   draftWrite,
   parseSavedForm,
   recipeId,
+  recipeQueryLimit,
   revision,
   version,
   type DraftState,
   type RecipeSummary,
   type StoredRecipe,
-} from "../cloud/schema";
+} from "../app/schema";
 import { HttpError, type Store } from "./database";
 
 export async function listRecipes(store: Store, search: URLSearchParams) {
@@ -19,6 +20,13 @@ export async function listRecipes(store: Store, search: URLSearchParams) {
     .max(50)
     .parse(search.get("limit") ?? 25);
   const cursor = search.get("cursor");
+  const query = z
+    .string()
+    .max(recipeQueryLimit)
+    .parse(search.get("q") ?? "");
+  const favourites = z
+    .enum(["false", "true"])
+    .parse(search.get("favourites") ?? "false");
   const bound = cursor
     ? z.tuple([revision, recipeId]).parse(decodeCursor(cursor))
     : null;
@@ -26,6 +34,8 @@ export async function listRecipes(store: Store, search: URLSearchParams) {
     p_limit: limit + 1,
     p_updated_at: bound?.[0] ?? null,
     p_id: bound?.[1] ?? null,
+    p_query: query,
+    p_favourites: favourites === "true",
   });
   const items = results.slice(0, limit);
   const last = items.at(-1);

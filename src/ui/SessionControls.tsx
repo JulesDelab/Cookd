@@ -2,7 +2,7 @@ import type { Update } from "../storage/changes";
 import { useState } from "react";
 import {
   type Kitchen,
-  type Recipe,
+  type CookingSession,
   type ScalingForm,
   label,
   parseNumber,
@@ -12,6 +12,7 @@ import {
   scalingToForm,
   updateSessionInput,
   resolveSession,
+  type CookingRecipe,
 } from "../domain/sessions";
 import { calculationMessage, errorMessage } from "../messages";
 import { ErrorText, UnitSelect } from "./common";
@@ -21,14 +22,18 @@ export function SessionControls({
   recipe,
   kitchen,
   update,
-  showIngredients = false,
+  onSave,
+  disabled = false,
   onPreviewChange,
+  allowShopping = false,
 }: {
-  recipe: Recipe;
+  recipe: CookingRecipe;
   kitchen: Kitchen;
   update: Update;
-  showIngredients?: boolean;
+  onSave: (session: CookingSession) => Promise<void>;
+  disabled?: boolean;
   onPreviewChange?: (form: ScalingForm) => void;
+  allowShopping?: boolean;
 }) {
   const saved =
     kitchen.selection.find((s) => s.recipeId === recipe.id) ||
@@ -37,7 +42,10 @@ export function SessionControls({
   const [form, setForm] = useState<ScalingForm>(
       () => saved.inputDraft || scalingToForm(saved.scaling),
     ),
-    [saveError, setSaveError] = useState("");
+    [saveError, setSaveError] = useState(""),
+    [saving, setSaving] = useState(false);
+  const [shopping, setShopping] = useState<boolean>();
+  const includedInShopping = shopping ?? saved.includedInShopping;
   const session = updateSessionInput(
       recipe,
       saved,
@@ -62,39 +70,31 @@ export function SessionControls({
     setForm(next);
     onPreviewChange?.(next);
     setSaveError("");
-    void update((k) => {
-      const current =
-        k.selection.find((s) => s.recipeId === recipe.id) || newSession(recipe);
-      const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
-      return {
-        selection: {
-          put: [
-            updateSessionInput(
-              currentRecipe,
-              current,
-              next,
-              k.preferences.measures,
-              k.ingredients,
-            ),
-          ],
-          order: k.selection
-            .filter((s) => s.recipeId !== recipe.id)
-            .map((s) => s.recipeId)
-            .concat(recipe.id),
-        },
-      };
-    }).catch((e) => setSaveError(errorMessage(e)));
   }
   function patch(changes: Partial<ScalingForm>) {
     change({ ...form, ...changes });
   }
+  async function submit() {
+    setSaving(true);
+    setSaveError("");
+    try {
+      await onSave({ ...session, includedInShopping });
+      setShopping(undefined);
+    } catch (error) {
+      setSaveError(errorMessage(error));
+    } finally {
+      setSaving(false);
+    }
+  }
   return (
-    <div className="session-controls form-stack">
-      <h3>Adapter les quantités</h3>
+    <fieldset
+      className="session-controls form-stack"
+      disabled={saving || disabled}
+    >
+      <legend className="sr-only">Adapter les quantités</legend>
       <p className="small muted">
-        Recette de référence : {num(recipe.portions!)} portions. Ces choix
-        changent seulement votre session; les temps et les températures restent
-        les mêmes.
+        Recette de référence · {num(recipe.portions!)}{" "}
+        {recipe.portions === 1 ? "portion" : "portions"}
       </p>
       <label>
         Méthode pour {recipe.title}
@@ -148,15 +148,16 @@ export function SessionControls({
                 const lines = recipe.ingredients.filter(
                     (l) => l.ingredientId === ingredientId,
                   ),
-                  i = kitchen.ingredients.find((i) => i.id === ingredientId)!;
-                const invalid = lines.length !== 1 || lines[0].kind === "taste";
+                  i = kitchen.ingredients.find((i) => i.id === ingredientId);
+                const invalid =
+                  !i || lines.length !== 1 || lines[0].kind === "taste";
                 return (
                   <option
                     key={ingredientId}
                     value={ingredientId}
                     disabled={invalid}
                   >
-                    {label(i)}
+                    {i ? label(i) : "Ingrédient introuvable"}
                     {lines.length > 1
                       ? " — quantités à regrouper"
                       : lines[0].kind === "taste"
@@ -209,46 +210,22 @@ export function SessionControls({
             {form.method === "ingredient"
               ? `Selon ${kitchen.ingredients.find((i) => i.id === form.ingredientId)?.name} : ${quantityText({ amount: parseNumber(form.amount), unit: form.unit }, rounding)} · environ `
               : "Pour "}
-            {num(result.portions)} portions · ×{num(result.factor)}
+            {num(result.portions)}{" "}
+            {result.portions === 1 ? "portion" : "portions"} · ×
+            {num(result.factor)}
           </p>
         )}
       </div>
-      <label className="check-label">
-        <input
-          type="checkbox"
-          checked={saved.includedInShopping}
-          onChange={(e) => {
-            const includedInShopping = e.target.checked;
-            void update((k) => {
-              const current =
-                k.selection.find((s) => s.recipeId === recipe.id) ||
-                newSession(recipe);
-              const currentRecipe = k.recipes.find((r) => r.id === recipe.id)!;
-              return {
-                selection: {
-                  put: [
-                    {
-                      ...updateSessionInput(
-                        currentRecipe,
-                        current,
-                        form,
-                        k.preferences.measures,
-                        k.ingredients,
-                      ),
-                      includedInShopping,
-                    },
-                  ],
-                  order: k.selection
-                    .filter((s) => s.recipeId !== recipe.id)
-                    .map((s) => s.recipeId)
-                    .concat(recipe.id),
-                },
-              };
-            }).catch((e) => setSaveError(errorMessage(e)));
-          }}
-        />
-        Ajouter à la liste d’épicerie
-      </label>
+      {allowShopping && (
+        <label className="check-label">
+          <input
+            type="checkbox"
+            checked={includedInShopping}
+            onChange={(e) => setShopping(e.target.checked)}
+          />
+          Inclure dans la liste d’épicerie
+        </label>
+      )}
       <button
         type="button"
         className="text-button"
@@ -256,43 +233,50 @@ export function SessionControls({
       >
         Revenir aux quantités de référence
       </button>
+      <button type="button" className="primary" onClick={() => void submit()}>
+        {saving
+          ? "Enregistrement…"
+          : session.inputDraft
+            ? "Enregistrer la saisie incomplète"
+            : "Enregistrer les quantités"}
+      </button>
       <ErrorText>{saveError}</ErrorText>
-      {showIngredients && !("error" in result) && (
-        <div>
-          <h3>Quantités pour cette session</h3>
-          <ul className="ingredient-list">
-            {recipe.ingredients.map((l) => {
-              const quantity = {
-                ...l,
-                amount: l.amount === null ? null : l.amount * result.factor,
-              };
-              return (
-                <li className="session-ingredient" key={l.id}>
-                  <div className="session-ingredient-heading">
-                    <span>
-                      {kitchen.ingredients.find((i) => i.id === l.ingredientId)
-                        ?.name || "Ingrédient non choisi"}
-                    </span>
-                    <strong>
-                      {l.kind === "taste"
-                        ? "Au goût"
-                        : quantityText(quantity, rounding)}
-                    </strong>
-                  </div>
-                  {l.kind === "amount" && (
-                    <QuantityDetails
-                      update={update}
-                      kitchen={kitchen}
-                      ingredientId={l.ingredientId}
-                      quantity={quantity}
-                    />
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+    </fieldset>
+  );
+}
+
+export function SessionSummary({
+  recipe,
+  kitchen,
+  session,
+}: {
+  recipe: CookingRecipe;
+  kitchen: Pick<Kitchen, "ingredients" | "preferences">;
+  session: CookingSession;
+}) {
+  const result = resolveSession(
+    recipe,
+    session,
+    kitchen.preferences.measures,
+    kitchen.ingredients,
+    false,
+  );
+  if ("error" in result)
+    return <p className="small">{calculationMessage(result.error)}</p>;
+  const scaling = session.scaling;
+  const anchor =
+    scaling.method === "ingredient" &&
+    kitchen.ingredients.find((item) => item.id === scaling.ingredientId);
+  return (
+    <p className="small muted">
+      {anchor && scaling.method === "ingredient" && (
+        <>
+          {anchor.name} ·{" "}
+          {quantityText(scaling.target, kitchen.preferences.rounding)} ·{" "}
+        </>
       )}
-    </div>
+      {num(result.portions)} {result.portions === 1 ? "portion" : "portions"} ·
+      ×{num(result.factor)}
+    </p>
   );
 }

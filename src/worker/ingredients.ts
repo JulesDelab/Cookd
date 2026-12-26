@@ -5,7 +5,7 @@ import {
   version,
   type Ingredient,
   type Preferences,
-} from "../cloud/schema";
+} from "../app/schema";
 import type { Store } from "./database";
 
 type PreferenceState = { version: number; preferences: Preferences };

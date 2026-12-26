@@ -12,7 +12,17 @@ import {
   type Measures,
   conversionTo,
 } from "./units";
-import { newSession, resolveSession, type SessionIssue } from "./sessions";
+import {
+  resolveSession,
+  type CookingRecipe,
+  type SessionIssue,
+} from "./sessions";
+export type ShoppingKitchen = Pick<
+  Kitchen,
+  "ingredients" | "pantry" | "selection" | "checked" | "preferences"
+> & {
+  recipes: CookingRecipe[];
+};
 export interface CalculationIssue {
   code:
     | SessionIssue
@@ -93,6 +103,10 @@ function stockFor(
     incompatible = false;
   for (const q of p.quantities) {
     if (q.amount === 0) continue;
+    if (q.amount === null) {
+      known = false;
+      continue;
+    }
     const c = calculationQuantity(q, measures, true, ingredient);
     if ("error" in c || c.unit !== unit) {
       known = false;
@@ -115,8 +129,9 @@ function stockFor(
   };
 }
 export function shopping(
-  k: Kitchen,
+  k: ShoppingKitchen,
   subtractPantry = k.preferences.subtractPantry,
+  previewDraft = true,
 ) {
   const rows = new Map<string, ShoppingRow>(),
     requirements = new Map<string, number[]>(),
@@ -128,7 +143,13 @@ export function shopping(
   for (const s of selected.values()) {
     if (!s.includedInShopping) continue;
     const r = k.recipes.find((r) => r.id === s.recipeId),
-      scale = resolveSession(r, s, k.preferences.measures, k.ingredients);
+      scale = resolveSession(
+        r,
+        s,
+        k.preferences.measures,
+        k.ingredients,
+        previewDraft,
+      );
     if ("error" in scale || !r) {
       issues.push({
         code: "error" in scale ? scale.error : "incomplete-recipe",
@@ -242,6 +263,7 @@ export function shopping(
     ) {
       const size = purchase.converted.amount;
       const whole = Math.floor(row.shortage / size);
+      if (!Number.isFinite(whole)) continue;
       // Compare against total coverage, including stock, to avoid magnifying
       // a subtraction error when only a small part of the need is missing.
       const gap = difference(row.required, row.available + whole * size);
@@ -260,41 +282,4 @@ export function shopping(
     issues: [...new Map(issues.map((i) => [JSON.stringify(i), i])).values()],
     taste: [...taste].map((id) => k.ingredients.find((i) => i.id === id)!),
   };
-}
-export function leftovers(k: Kitchen, ingredientId: string) {
-  return k.recipes
-    .filter(
-      (r) =>
-        r.status === "ready" &&
-        r.ingredients.some((l) => l.ingredientId === ingredientId),
-    )
-    .map((recipe) => {
-      const list = shopping(
-        { ...k, selection: [newSession(recipe, true)] },
-        true,
-      );
-      const additional = list.rows.filter(
-          (r) => r.shortage > 0 || !r.stockKnown,
-        ),
-        available = list.rows.filter((r) => r.available > 0);
-      const usable = list.rows.some(
-        (r) => r.ingredient.id === ingredientId && r.available > 0,
-      );
-      return {
-        recipe,
-        ...list,
-        additional,
-        available,
-        usable,
-        complete:
-          !list.issues.length && !additional.length && !list.taste.length,
-      };
-    })
-    .sort(
-      (a, b) =>
-        Number(b.usable) - Number(a.usable) ||
-        a.additional.length - b.additional.length ||
-        a.issues.length - b.issues.length ||
-        a.recipe.title.localeCompare(b.recipe.title),
-    );
 }
