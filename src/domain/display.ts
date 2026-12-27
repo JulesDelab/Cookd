@@ -43,7 +43,7 @@ export function quantityText(
   return `${quantityNumber(quantity.amount, quantity.unit, rounding)} ${unit}`;
 }
 
-export function convertTemperature(
+function convertTemperature(
   value: number,
   from: TemperatureUnit,
   to: TemperatureUnit,

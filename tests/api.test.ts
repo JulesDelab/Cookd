@@ -186,7 +186,9 @@ test("The homepage is public and sign-in establishes the session used to open th
   applyCookies(cookieJar, signedIn);
   assert.equal(cookieJar.size, 3);
   assert.ok(
-    signedIn.headers.getSetCookie().every((cookie) => cookie.includes("HttpOnly")),
+    signedIn.headers
+      .getSetCookie()
+      .every((cookie) => cookie.includes("HttpOnly")),
   );
   const headers = { Cookie: [...cookieJar.values()].join("; ") };
   assert.deepEqual(
@@ -223,10 +225,7 @@ test("Unmatched and retired API paths return 404 before checking authentication"
   ]) {
     assert.equal((await handle(new Request(origin + path), env)).status, 404);
   }
-  assert.equal(
-    (await request("/api/auth/anonymous", "POST", {})).status,
-    404,
-  );
+  assert.equal((await request("/api/auth/anonymous", "POST", {})).status, 404);
   assert.equal(upstream.mock.callCount(), 0);
 });
 
@@ -293,14 +292,35 @@ test("The session check distinguishes signed-out visitors from a temporarily una
   );
 });
 
+test("Connection failures during requests and session refresh have a French message", async (t) => {
+  let failingPath = "/api/me";
+  t.mock.method(globalThis, "fetch", async (path: string) => {
+    if (path === failingPath) throw new TypeError("Failed to fetch");
+    return Response.json({ error: "Connectez-vous." }, { status: 401 });
+  });
+  let expired = false;
+  const request = apiClient(id, () => {
+    expired = true;
+  });
+  const isConnectionError = (error: unknown) =>
+    error instanceof ApiError &&
+    error.status === 0 &&
+    error.message === "Impossible de joindre Cookd pour le moment.";
+
+  await assert.rejects(request("me"), isConnectionError);
+  failingPath = "/api/auth/refresh";
+  await assert.rejects(request("draft"), isConnectionError);
+  assert.equal(expired, false);
+});
+
 test("Sign-out clears the session and token cookies and reports an unconfirmed provider logout", async (t) => {
   let status = 503;
   t.mock.method(console, "error", () => {});
   t.mock.method(console, "warn", () => {});
-  t.mock.method(
-    globalThis,
-    "fetch",
-    async () => new Response(null, { status }),
+  t.mock.method(globalThis, "fetch", async (url: string) =>
+    new URL(url).pathname === "/auth/v1/user"
+      ? Response.json(registeredIdentity)
+      : new Response(null, { status }),
   );
   const failed = await request("/api/auth/sign-out", "POST", {});
   assert.equal(failed.status, 200);
@@ -317,6 +337,86 @@ test("Sign-out clears the session and token cookies and reports an unconfirmed p
   );
   status = 204;
   assert.equal((await request("/api/auth/sign-out", "POST", {})).status, 204);
+});
+
+test("Sign-out from an old account tab leaves the active account signed in", async (t) => {
+  const oldAccount = "00000000-0000-4000-8000-000000000003";
+  const fetch = t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(new URL(url).pathname, "/auth/v1/user");
+    return Response.json(registeredIdentity);
+  });
+  const draft = await request("/api/draft", "PUT", {}, origin, oldAccount);
+  const logout = await request(
+    "/api/auth/sign-out",
+    "POST",
+    {},
+    origin,
+    oldAccount,
+  );
+  assert.equal(draft.status, 401);
+  assert.equal(logout.status, 401);
+  assert.deepEqual(logout.headers.getSetCookie(), []);
+  assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("Sign-out with an expired token preserves a refreshed session for the active account", async (t) => {
+  const oldAccount = "00000000-0000-4000-8000-000000000003";
+  const refreshCookie = `cookd_refresh_${sessionId}`;
+  const jar = new Map([
+    ["cookd_session", `cookd_session=${sessionId}`],
+    [refreshCookie, `${refreshCookie}=old_refresh`],
+  ]);
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    calls.push(path);
+    if (path === "/auth/v1/token")
+      return Response.json({
+        access_token: "renewed_access",
+        refresh_token: "renewed_refresh",
+        expires_in: 3600,
+        user: registeredIdentity,
+      });
+    assert.equal(
+      new Headers(init.headers).get("Authorization"),
+      "Bearer renewed_access",
+    );
+    if (path === "/auth/v1/user") return Response.json(registeredIdentity);
+    assert.equal(path, "/auth/v1/logout");
+    return new Response(null, { status: 204 });
+  });
+
+  function signOut(owner: string) {
+    return handle(
+      new Request(origin + "/api/auth/sign-out", {
+        method: "POST",
+        headers: {
+          Cookie: [...jar.values()].join("; "),
+          "Content-Type": "application/json",
+          "X-Cookd-Account": owner,
+          Origin: origin,
+        },
+        body: "{}",
+      }),
+      env,
+    );
+  }
+  const rejected = await signOut(oldAccount);
+  assert.equal(rejected.status, 401);
+  assert.deepEqual(calls, ["/auth/v1/token"]);
+  assert.ok(
+    rejected.headers
+      .getSetCookie()
+      .every((cookie) => !cookie.startsWith("cookd_session=")),
+  );
+  applyCookies(jar, rejected);
+  assert.equal(jar.get(refreshCookie), `${refreshCookie}=renewed_refresh`);
+  assert.equal((await signOut(id)).status, 204);
+  assert.deepEqual(calls, [
+    "/auth/v1/token",
+    "/auth/v1/user",
+    "/auth/v1/logout",
+  ]);
 });
 
 test("Retired session cookies cannot open the kitchen or refresh a session", async (t) => {
@@ -515,10 +615,7 @@ test("Concurrent requests share a refresh and sign-out waits for the same lock",
   const logout = client("auth/sign-out", "POST", {});
   assert.equal(signOutCalled, false);
   resume.resolve();
-  assert.deepEqual(
-    await reads,
-    [{ ok: true }, { ok: true }],
-  );
+  assert.deepEqual(await reads, [{ ok: true }, { ok: true }]);
   await logout;
   assert.ok(signOutCalled);
   assert.deepEqual(locks, ["cookd-session", "cookd-session"]);

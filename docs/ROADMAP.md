@@ -1,38 +1,126 @@
 # Cookd roadmap
 
-Proposed order of work. See [Design](DESIGN.md) for constraints and open decisions, and [Architecture](ARCHITECTURE.md) for what works today.
+See [Design](DESIGN.md) for constraints and open decisions and [Architecture](ARCHITECTURE.md) for the current implementation.
 
-## 1. Personal cookbook
+## Implemented cloud baseline
 
-- Support ingredient aliases, archiving and safe removal across recipes, drafts, pantry and cooking sessions.
-- Put portions and ingredients on the right on wide screens. Hide the description in cooking view and keep it editable. Show confirmed preparation and cooking times below the recipe.
+Both [cloud release milestones](https://chatgpt.com/space/page_36dcb918842c81919e6fccde20879207) are implemented in the repository. The first covers email-code sign-in, private recipe editing and one cross-device draft with version checks. The second covers pantry tracking, recipe scaling, combined shopping lists and saved checks.
+
+## Cloud release scope for `main`
+
+Deliver the complete private-kitchen cloud release together. It includes password sign-in and profiles, one draft per recipe, editable grocery lists with recipe imports and shopping progress, ingredient aliases and safe removal, and account deletion. Keep feature work on implementation branches and combine it on an integration branch for testing. Push to `main` only after the complete release passes the local and hosted checks below.
+
+### Sign-in and profile menu · `feat/profile-menu`
+
+Use email and password for sign-in and provide password reset by email. The release starts with new accounts. Require a display name at signup and include it in the signed-in account response as `displayName`. Keep the email and preferences on **Ma cuisine**, where users can change their name. Require a nonblank name and enforce case-insensitive uniqueness across accounts at signup and on profile edits. Preserve the capitalization the user chose. For example, **Jules** is shown as **Jules** and **jules** is unavailable to other accounts.
+
+Show **Se connecter** in the signed-out header. When signed in, label the keyboard-accessible profile menu with the display name and include **Ma cuisine** and **Se déconnecter**.
+
+**Done when** signup, password sign-in and password reset work. A blank or duplicate display name is rejected, and a saved name change keeps its capitalization and persists across sign-ins.
+
+### One draft per recipe
+
+Keep one autosaved draft per recipe within the account. Give each new recipe its own ID when drafting begins, including recipes that have yet to be saved. Opening a recipe for editing resumes that recipe’s draft when it exists. Let cooks return to each unfinished recipe from the cookbook.
+
+Keep version checks, save status, and conflict recovery scoped to the draft being edited. Saving a recipe clears only its own draft. Discarding a draft leaves the saved recipe and the account’s other drafts intact. Make the rescue export accept the same draft input as autosave.
+
+**Done when** two new recipes can have independent drafts before either is saved, a saved recipe resumes its own draft, and a second browser profile can resume a draft with unfinished input such as `1/`. A stale write conflicts only with its own draft, and saving or discarding one draft leaves the other available. Verify that a draft at the editor’s tag-text limit can still be exported.
+
+### Release checks before pushing to `main`
+
+1. Integrate all cloud release features and meet their acceptance criteria. Verify that the editable grocery list handles the generated-list workflow, including recipe scaling and optional pantry deductions. Retire the superseded email-code sign-in and grocery-list paths after their replacements are connected.
+2. Pass the build, automated tests and isolated Postgres integration suite. Verify the migration chain and run browser checks against local Supabase. Cover signup, password reset, account switching, cross-device drafts and rescue export, grocery edits and shopping progress on two devices, ingredient removal, and account deletion.
+3. Provision a hosted Supabase staging project, apply the release migrations, and connect the integrated Worker build. Use test accounts to verify signup, password sign-in, password reset email delivery, recipe draft and grocery sync, account isolation, and account deletion.
+
+Production deployment follows the push to `main`. The hosted smoke test runs on the integration build before that push.
+
+## Remaining cloud release branches
+
+| Area             | Already implemented                                                                                                           | New work                                                                                                                               |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Repas & Épicerie | Select recipes, scale portions or an ingredient target, combine quantities, deduct measured pantry stock and sync checkmarks. | Save an editable list with generated and manual rows. Review recipe updates and try grouping shopping progress by what is left to buy. |
+| Garde-manger     | Track stock separately from ingredient records.                                                                               | Add aliases and safe ingredient removal. The grocery list works without pantry setup.                                                  |
+| Profile          | Email-code sign-in and a Ma cuisine page with account email, preferences and sign-out.                                        | Add account deletion and integrate it with the updated profile page.                                                                   |
+
+Start independent feature branches from the integration branch. Integrate `feat/grocery-list` before the two grocery branches, which can then run in parallel. Ingredient aliases, ingredient removal and account deletion can start independently. Add migrations with distinct versions and verify them in integration order. Keep changes to shared navigation and API routing with the branches that introduce the corresponding screens or endpoints.
+
+### Editable saved list · `feat/grocery-list`
+
+Own the grocery list data, API and editing surface. Start with one active list per account. Each row has a stable ID, a label, an optional positive numeric quantity with a unit, and an optional free-text description. Linking a row to an ingredient defaults the unit to the ingredient’s existing unit. Standalone rows default to a count. Store these values on the row so they survive removal of the ingredient link. Save additions, edits and removals to the account, with version checks for writes from multiple devices. Keep the existing recipe-generated list usable until its replacement is connected.
+
+**Done when** a standalone row such as **Dentifrice** with quantity **2** and description **Tubes sans menthe**, and an ingredient-linked row that defaults to the ingredient’s unit, can both be added, edited and removed. Quantity can be left blank or saved as a positive number. A second signed-in device sees the saved list, stale edits are surfaced, and another account cannot access it.
+
+### Recipe rows in Épicerie · `feat/grocery-recipe-items`
+
+Build on the saved list. Choose recipes from **Repas & Épicerie** and reuse existing portion scaling and quantity aggregation. Start with each recipe’s saved portions and units. Preview the batch before applying it, matching existing rows by ingredient ID and offering to combine compatible quantities. Identify which rows came from recipes so a later preview can preserve standalone rows, descriptions, direct edits and removals. Make measured pantry deductions optional. The recipe-page shortcut remains an open decision.
+
+When creating a new list, drop checked rows from the previous list. Generate fresh rows for ingredients required by the new recipes, even when those ingredients were checked on the previous list.
+
+**Done when** a user can select two recipes and save their suggested rows together, change portions for the list without changing the recipe, and preview combining compatible quantities for an ingredient already on the list. Verify that a previously checked ingredient appears as an unchecked row when needed by the new recipes. Verify that descriptions and manual changes survive review unless the cook chooses to update them. Test with an empty pantry and with compatible measured stock.
+
+### Shopping progress · `feat/grocery-shopping-progress`
+
+Build on stable saved-list rows. Try **À acheter** and **Dans le panier** groups with an action to move a row either way. Store progress per row so both kinds of items work, including standalone items. Keep this branch focused on shopping actions so it can run alongside recipe import.
+
+**Done when** a second signed-in device sees which rows have moved to **Dans le panier**, either row type can be moved back, and moving a row leaves pantry quantities alone.
+
+### Ingredient aliases · `feat/ingredient-aliases`
+
+Own alias editing and matching. Attach alternate names to the existing ingredient ID. Use aliases in the ingredient picker and surface ambiguous matches for the cook to resolve.
+
+**Done when** searching an alias finds the existing ingredient, ambiguous matches can be resolved, and recipes keep their original ingredient references.
+
+### Safe ingredient removal · `feat/ingredient-removal`
+
+Own ingredient deletion and its reference checks. Show where an ingredient is in use. Allow removal once blocking references in recipes, drafts, pantry and cooking sessions are cleared. Keep the check and deletion in one database operation. When saved grocery lists are integrated, preserve grocery rows as standalone items if their ingredient is removed.
+
+**Done when** a cook can delete an unused ingredient, a referenced ingredient gets a clear explanation, and concurrent edits cannot leave a dangling reference.
+
+### Account deletion · `feat/account-deletion`
+
+Own the deletion service and a standalone confirmation section. Define what is deleted, how sessions end, and how backups and any required retention are handled. Develop and test the section against the existing account page, then mount **Supprimer mon compte** at the bottom of the updated **Ma cuisine** page after the profile menu merges.
+
+**Done when** a user can confirm deletion of their own account, active sessions stop working, the agreed data lifecycle is verified, and retrying a partial failure leaves the account in a consistent state.
+
+## Longer-term product roadmap
+
+### 1. Personal cookbook
+
+The recipe book has favourites, tags, editable descriptions and a right-hand recipe summary on wide screens. The summary shows portions and ingredient count and can display a duration inferred from a single mention in the steps.
+
+- Move the full ingredient list to the right on wide screens. Hide the description in cooking view and keep it editable. Show confirmed preparation and cooking times below the recipe.
 - Let cooks organize recipes into private collections.
 
-## 2. Recipe capture
+### 2. Recipe capture
+
+The editor parses pasted preparation text locally into an editable step preview.
 
 - Expand pasted preparation into a whole-recipe preview. Let the cook correct quantities, units, ingredient matches and steps before saving.
 - Add on-device text recognition (OCR) for photos and screenshots. Test French Canadian and English recipes, including fractions and decimal commas.
 - Try optional AI-assisted instructions from confirmed cooking facts. Keep manual writing available.
 
-## 3. Account reliability and recovery
+### 3. Account reliability and recovery
 
-The public homepage introduces Cookd in a few lines. Email-code sign-in opens the private kitchen, and saved records are already available across devices.
+Cookd shows draft save status, refreshes sessions, handles cross-device draft conflicts and offers a rescue export. Automated tests cover expired sessions, save retries and draft resume.
 
-- Make pending saves visible and improve recovery when edits conflict across devices.
-- Test expired sessions, retries, account switching and draft restoration before adding sharing.
+- Exercise account switching in a browser before adding sharing. Check that a tab left open on the previous account cannot save into the new account.
 
-## 4. Family and group sharing
+### 4. Family and group sharing
+
+Planned.
 
 - Add profiles, groups and bookmarks for selected recipes.
 - Add editable copies once permissions, source measurements and attribution survive copying and export.
 - Test withdrawal and group departure across recipes, photos and translations.
 
-## 5. Public discovery
+### 5. Public discovery
+
+Planned.
 
 - Add deliberate publishing, search and discovery alongside reporting, moderation and removal tools.
 - Revisit follows, ratings, comments and monetization after evaluating demand and operating costs.
 
-## Experiments
+### Experiments
 
 - **Voice** — Test next step, repeat and reading scaled quantities on phones in noisy kitchens. Measure French Canadian accuracy, download size and response time. Retain touch controls.
 - **Translation** — Try on-demand French and English renditions of permitted shares. Check that ingredients, quantities, ranges, temperatures and credits survive translation.

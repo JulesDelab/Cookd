@@ -141,7 +141,9 @@ function tokenCookieNames(session: string) {
 }
 
 function requestSession(request: Request) {
-  const active = activeSessionId.safeParse(cookie(request, activeSessionCookie));
+  const active = activeSessionId.safeParse(
+    cookie(request, activeSessionCookie),
+  );
   if (!active.success) return {};
   const names = tokenCookieNames(active.data);
   return {
@@ -197,53 +199,103 @@ function refreshTokens(env: Env, refresh: string) {
   });
 }
 
+async function accountForAccess(env: Env, access: string) {
+  const response = await provider(env, "/user", undefined, access);
+  if (!response.ok) await authFailure(response, "user");
+  const user: unknown = await response.json();
+  requireRegisteredUser(user);
+  return providerUser.parse(user);
+}
+
+function ignoreExpiredSession(error: unknown) {
+  if (!(error instanceof HttpError) || error.status !== 401) throw error;
+}
+
+const wrongAccount = "Reconnectez-vous au compte de cette cuisine.";
+
+export function requireExpectedAccount(request: Request, accountId: string) {
+  const expected = request.headers.get("X-Cookd-Account");
+  if (expected && expected !== accountId)
+    throw new HttpError(401, wrongAccount);
+}
+
+async function signOut(request: Request, env: Env) {
+  const session = requestSession(request);
+  const { names } = session;
+  const cookies = sessionCookies(request);
+  const expected = request.headers.get("X-Cookd-Account");
+  let { access, refresh } = session;
+
+  if (expected) {
+    let account = access
+      ? await accountForAccess(env, access).catch(ignoreExpiredSession)
+      : undefined;
+    if (!account) {
+      access = undefined;
+      if (refresh && names) {
+        const response = await refreshTokens(env, refresh);
+        refresh = undefined;
+        if (response.ok) {
+          const renewed = await registeredSession(response);
+          account = providerUser.parse(renewed.user);
+          access = renewed.access_token;
+          // Refresh may rotate the token even if the active account differs.
+          if (account.id !== expected) cookies.setTokens(names, renewed);
+        } else {
+          await authFailure(response, "refresh").catch(ignoreExpiredSession);
+        }
+      }
+    }
+    if (account && account.id !== expected)
+      return Response.json(
+        { error: wrongAccount },
+        { status: 401, headers: cookies.headers },
+      );
+  }
+
+  cookies.setActive();
+  if (names) cookies.setTokens(names);
+  let revoked = !session.access && !session.refresh;
+  if (!revoked) {
+    try {
+      const logout = (token: string) =>
+        provider(env, "/logout?scope=local", {}, token);
+      let response = access ? await logout(access) : undefined;
+      if (
+        refresh &&
+        (!response || response.status === 401 || response.status === 403)
+      ) {
+        const renewed = await refreshTokens(env, refresh);
+        response = renewed.ok
+          ? await logout(
+              providerSession.parse(await renewed.json()).access_token,
+            )
+          : renewed;
+      }
+      revoked = response?.ok ?? false;
+      if (!revoked)
+        console.warn("Cookd Auth logout not confirmed", {
+          status: response?.status,
+        });
+    } catch {
+      console.warn("Cookd Auth logout not confirmed");
+    }
+  }
+  if (!revoked)
+    return Response.json(
+      { revoked: false },
+      { status: 200, headers: cookies.headers },
+    );
+  return new Response(null, { status: 204, headers: cookies.headers });
+}
+
 export async function authAction(
   request: Request,
   env: Env,
   action: z.infer<typeof authActions>,
   body: unknown,
 ) {
-  if (action === "sign-out") {
-    const { access, refresh, names } = requestSession(request);
-    const cookies = sessionCookies(request);
-    cookies.setActive();
-    if (names) cookies.setTokens(names);
-    let revoked = !access && !refresh;
-    if (!revoked) {
-      try {
-        const logout = (token: string) =>
-          provider(env, "/logout?scope=local", {}, token);
-        let response = access ? await logout(access) : undefined;
-        if (
-          refresh &&
-          (!response || response.status === 401 || response.status === 403)
-        ) {
-          const renewed = await refreshTokens(env, refresh);
-          response = renewed.ok
-            ? await logout(
-                providerSession.parse(await renewed.json()).access_token,
-              )
-            : renewed;
-        }
-        revoked = response?.ok ?? false;
-        if (!revoked)
-          console.warn("Cookd Auth logout not confirmed", {
-            status: response?.status,
-          });
-      } catch {
-        console.warn("Cookd Auth logout not confirmed");
-      }
-    }
-    if (!revoked)
-      return Response.json(
-        { revoked: false },
-        { status: 200, headers: cookies.headers },
-      );
-    return new Response(null, {
-      status: 204,
-      headers: cookies.headers,
-    });
-  }
+  if (action === "sign-out") return signOut(request, env);
   if (action === "send-code") {
     const fields = z.strictObject({ email }).parse(body);
     const response = await provider(env, "/otp", {
@@ -285,10 +337,6 @@ export async function authAction(
 export async function sessionFor(request: Request, env: Env) {
   const { access } = requestSession(request);
   if (!access) throw new HttpError(401, "Connectez-vous à Cookd.");
-  const response = await provider(env, "/user", undefined, access);
-  if (!response.ok) await authFailure(response, "user");
-  const user: unknown = await response.json();
-  requireRegisteredUser(user);
-  const account = providerUser.parse(user);
+  const account = await accountForAccess(env, access);
   return { account, store: new Store(env, access) };
 }

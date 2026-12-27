@@ -6,7 +6,7 @@ import { preparationInformation } from "../domain/recipeInformation";
 import { canConvertPreparationTemperatures } from "../domain/temperatures";
 import { errorMessage } from "../messages";
 import type { Update } from "../storage/changes";
-import { ErrorText, Loader, Modal } from "../ui/common";
+import { ErrorNotice, ErrorText, Loader, Modal } from "../ui/common";
 import { InstructionView } from "../ui/Instructions";
 import { RecipeInformation } from "../ui/RecipeInformation";
 import { SessionControls, SessionSummary } from "../ui/SessionControls";
@@ -24,6 +24,8 @@ export type RecipePage = { items: RecipeSummary[]; nextCursor: string | null };
 export function RecipeBook({
   page,
   kitchen,
+  actionError,
+  dismissActionError,
   draftTitle,
   busy,
   query,
@@ -38,6 +40,8 @@ export function RecipeBook({
 }: {
   page: RecipePage;
   kitchen: Kitchen;
+  actionError: string;
+  dismissActionError: (message: string) => void;
   draftTitle: string | undefined;
   busy: boolean;
   query: string;
@@ -59,6 +63,7 @@ export function RecipeBook({
   const cards = { kitchen, busy, open };
   return (
     <>
+      {(!filters || empty) && <ErrorNotice message={actionError} />}
       <div className="page-heading">
         <h1>Vos recettes</h1>
         {!hasDraft && !empty && (
@@ -132,6 +137,8 @@ export function RecipeBook({
               key={filters}
               filters={filters}
               request={request}
+              actionError={actionError}
+              dismissActionError={dismissActionError}
               {...cards}
             />
           ) : (
@@ -152,8 +159,15 @@ type CardProps = {
 function FilteredRecipes({
   filters,
   request,
+  actionError,
+  dismissActionError,
   ...cards
-}: CardProps & { filters: string; request: ReturnType<typeof apiClient> }) {
+}: CardProps & {
+  filters: string;
+  request: ReturnType<typeof apiClient>;
+  actionError: string;
+  dismissActionError: (message: string) => void;
+}) {
   const [page, setPage] = useState<RecipePage>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -184,17 +198,14 @@ function FilteredRecipes({
 
   return (
     <>
-      {error && (
-        <div className="notice warning" role="alert">
-          {error}{" "}
-          <button
-            className="secondary"
-            onClick={() => void load(page?.nextCursor ?? undefined)}
-          >
-            Réessayer
-          </button>
-        </div>
-      )}
+      {actionError !== error && <ErrorNotice message={actionError} />}
+      <ErrorNotice
+        message={error}
+        onRetry={() => {
+          dismissActionError(error);
+          void load(page?.nextCursor ?? undefined);
+        }}
+      />
       {page && (
         <RecipeCards
           {...cards}

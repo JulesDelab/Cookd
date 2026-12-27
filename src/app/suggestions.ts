@@ -1,6 +1,6 @@
 import type { BaseUnit } from "../domain/model";
 
-export type IngredientSuggestion = { name: string; defaultUnit: BaseUnit };
+type IngredientSuggestion = { name: string; defaultUnit: BaseUnit };
 
 export const ingredientSuggestions: IngredientSuggestion[] = [
   { name: "Farine", defaultUnit: "g" },

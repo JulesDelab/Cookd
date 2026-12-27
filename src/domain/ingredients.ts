@@ -7,7 +7,7 @@ export const normalizeName = (s: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim()
     .replace(/\s+/g, " ");
-export const names = (i: Ingredient) => [normalizeName(i.name)];
+const names = (i: Ingredient) => [normalizeName(i.name)];
 function similarity(a: string, b: string): number {
   if (a === b) return 1;
   if (a.includes(b) || b.includes(a))

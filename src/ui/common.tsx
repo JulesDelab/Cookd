@@ -62,6 +62,27 @@ export function ErrorText({ children }: { children?: string }) {
     </p>
   ) : null;
 }
+
+export function ErrorNotice({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry?: () => void;
+}) {
+  if (!message) return null;
+  return (
+    <div className="notice warning" role="alert">
+      {message}
+      {onRetry && (
+        <button className="secondary" onClick={onRetry}>
+          Réessayer
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function UnitSelect({
   value,
   onChange,

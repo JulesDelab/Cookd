@@ -18,7 +18,7 @@ export type SessionIssue =
   | "missing-definition"
   | "too-large"
   | "missing-quantity";
-export type SessionResult =
+type SessionResult =
   { factor: number; portions: number } | { error: SessionIssue };
 export type CookingRecipe = Pick<
   Recipe,
@@ -53,7 +53,7 @@ export function scalingToForm(scaling: Scaling): ScalingForm {
         unit: scaling.target.unit,
       };
 }
-export function parseScaling(form: ScalingForm): Scaling | null {
+function parseScaling(form: ScalingForm): Scaling | null {
   if (form.method === "portions") {
     const portions = parseAmount(form.portions);
     return portions && portions <= 1e9

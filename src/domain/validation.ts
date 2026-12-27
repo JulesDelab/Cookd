@@ -10,7 +10,7 @@ import {
 import { normalizeName } from "./ingredients";
 import { kitchenSchema } from "./schema";
 
-export function unique(values: string[], what: string) {
+function unique(values: string[], what: string) {
   if (new Set(values).size !== values.length)
     throw new Error(`Doublons dans ce fichier : ${what}.`);
 }
@@ -65,7 +65,7 @@ export function validateKitchen(value: unknown): Kitchen {
   return k;
 }
 
-export function validateRecipe(
+function validateRecipe(
   r: Recipe,
   ingredient: (id: string) => Ingredient | undefined,
 ) {
@@ -102,7 +102,7 @@ export function validateRecipe(
       `${r.title || "La recette"} est marquée complète, mais des renseignements manquent ou un ingrédient figure plusieurs fois.`,
     );
 }
-export function validateDraft(
+function validateDraft(
   draft: Draft,
   ingredient: (id: string) => Ingredient | undefined,
 ) {
@@ -115,7 +115,7 @@ export function validateDraft(
     if (l.ingredientId && !ingredient(l.ingredientId))
       throw new Error("Un ingrédient du brouillon en cours est introuvable.");
 }
-export function validateSession(
+function validateSession(
   s: CookingSession,
   recipe: (id: string) => Recipe | undefined,
   ingredient: (id: string) => Ingredient | undefined,

@@ -12,6 +12,12 @@ export class ApiError extends Error {
 let refreshing: Promise<boolean> | undefined;
 let warnedAboutLocks = false;
 
+function fetchApi(path: string, init?: RequestInit) {
+  return fetch("/api/" + path, init).catch(() => {
+    throw new ApiError(0, "Impossible de joindre Cookd pour le moment.");
+  });
+}
+
 function withSessionLock<T>(operation: () => Promise<T>) {
   return navigator.locks
     ? navigator.locks.request("cookd-session", operation)
@@ -29,10 +35,10 @@ async function sessionError(response: Response) {
 async function refreshSession() {
   const refresh = async () => {
     // Another tab may already have renewed the shared cookies.
-    const current = await fetch("/api/me");
+    const current = await fetchApi("me");
     if (current.ok) return true;
     if (current.status !== 401) throw await sessionError(current);
-    const response = await fetch("/api/auth/refresh", {
+    const response = await fetchApi("auth/refresh", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: "{}",
@@ -65,7 +71,7 @@ export function apiClient(account?: string, onExpired?: () => void) {
     if (body !== undefined) headers.set("Content-Type", "application/json");
     if (account) headers.set("X-Cookd-Account", account);
     const run = () =>
-      fetch("/api/" + path, {
+      fetchApi(path, {
         headers,
         method,
         body: body === undefined ? undefined : JSON.stringify(body),

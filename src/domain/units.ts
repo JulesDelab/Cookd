@@ -8,7 +8,7 @@ import {
   positive,
   defaultPreferences,
 } from "./model";
-export type Conversion =
+type Conversion =
   | { amount: number; unit: Unit }
   | {
       error: "missing-quantity" | "missing-definition" | "too-large";
@@ -46,7 +46,7 @@ function graph(ingredient: Ingredient | undefined, measures: Measures) {
       rates.push({ from, to: "ml", factor: measures[from] });
   return rates;
 }
-export function conversionFactor(
+function conversionFactor(
   from: Unit,
   to: Unit,
   ingredient: Ingredient | undefined,

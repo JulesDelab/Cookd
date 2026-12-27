@@ -5,11 +5,11 @@ export type TemperaturePreferences = Pick<
   Kitchen["preferences"],
   "temperatureDisplay" | "rounding"
 >;
-export interface TemperatureValue {
+interface TemperatureValue {
   value: number;
   unit: TemperatureUnit;
 }
-export interface TemperatureMention {
+interface TemperatureMention {
   start: number;
   end: number;
   values: TemperatureValue[];

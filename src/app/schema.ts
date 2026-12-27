@@ -27,7 +27,7 @@ export const ingredientSchema = kitchenSchema.shape.ingredients.element.extend({
   id: ingredientId,
   name: z.string().trim().max(250).refine(normalizeName),
 });
-export const storedIngredientSchema = ingredientSchema.extend({ version });
+const storedIngredientSchema = ingredientSchema.extend({ version });
 export type Ingredient = z.infer<typeof storedIngredientSchema>;
 
 const recipeFields = {
@@ -79,7 +79,7 @@ export const savedRecipeSchema = z.strictObject({
     .max(500)
     .refine((steps) => unique(steps.map((step) => step.id))),
 });
-export type Recipe = z.infer<typeof savedRecipeSchema>;
+type Recipe = z.infer<typeof savedRecipeSchema>;
 export type StoredRecipe = Recipe & { version: number; updatedAt: number };
 export type RecipeSummary = Pick<
   StoredRecipe,

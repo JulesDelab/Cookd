@@ -21,7 +21,7 @@ A recipe requires a title, positive portions, at least one ingredient, and at le
 
 The account has one active draft. Autosave keeps raw input, including incomplete fractions. Leaving the editor flushes pending draft changes. Final save checks the draft revision and writes the recipe and clears the draft in one transaction. A conflict pauses autosave until the cook loads the latest copy.
 
-If saving fails, the editor can download a version 5 rescue file with the current draft. The file contains the recipe and ingredient data loaded in the editor when the download was requested.
+If saving fails, **Télécharger une copie du brouillon (JSON)** downloads the current form, including unsaved input, in the version 5 rescue format. The file includes the ingredients, settings and any saved recipe already loaded in the editor. Use it to recover the draft text and quantities manually.
 
 ## Pantry and shopping
 

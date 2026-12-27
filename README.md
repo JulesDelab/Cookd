@@ -43,7 +43,15 @@ Keep anonymous sign-ins disabled in the hosted Supabase project. Visitors can se
 COOKD_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:55437/postgres npm run test:postgres
 ```
 
-With the local Supabase stack running, sign in as two users and verify separate empty books. Use a second browser profile for one account, resume a draft containing `1/`, and save or discard in one profile. Edit in the older profile to verify that Cookd shows the local input and offers to load the latest copy.
+With the local Supabase stack running, verify signup and returning sign-in using Mailpit. Sign in to the same account from two independent browser profiles. Resume a draft containing `1/` in both, then save or discard in one profile. Edit in the older profile and verify that Cookd preserves the local input and offers to load the latest copy.
+
+For account switching, leave a draft or **Ma cuisine** open in one tab. In a second tab in the same profile, sign out and sign in as a different account. Verify that saving or signing out from the first tab is rejected and that the second account stays signed in with its own data.
+
+## Hosted release
+
+1. Confirm the target Supabase project and its applied migration versions. Take a database backup and verify the restore procedure before changing the target. If upgrading an existing deployment, use a staging copy with representative data to check the upgrade and review the treatment of old shopping checks and any anonymous kitchens.
+2. Apply the pending migrations in order and deploy the matching Worker with the target project's `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. For an upgrade from a Worker that uses the RPCs removed by migrations `007` or `008`, schedule a maintenance window for the database change and Worker deployment. Legacy checks without a quantity snapshot stop appearing, and migration `009` requires registered accounts.
+3. Verify hosted email delivery for signup and returning sign-in. Run the browser checks above and verify that a shopping list and its checks survive a reload. If an upgrade fails during the maintenance window, restore a compatible Worker and database before reopening the app to writes.
 
 ## Cloud architecture
 

@@ -37,8 +37,8 @@ export function RecipeEditor({
   update,
   onClose,
   flush,
+  leaving,
   scheduleDraft,
-  cancelDraft,
   failDraft,
   draftSaved,
   draftState,
@@ -48,17 +48,17 @@ export function RecipeEditor({
   initial: RecipeForm;
   kitchen: Kitchen;
   update: Update;
-  onClose: (message: string, destination?: "recipe") => void;
+  onClose: (message: string, recipeId?: string) => void;
   flush: () => Promise<void>;
+  leaving: boolean;
   scheduleDraft: (form: RecipeForm) => void;
-  cancelDraft: () => Promise<void>;
   failDraft: (form: RecipeForm, failure: unknown) => void;
   draftSaved: () => void;
   draftState: AutosaveState;
   draftError: string;
   recipeActions: {
     editing: boolean;
-    save: (form: RecipeForm) => Promise<void>;
+    save: (currentForm: () => RecipeForm) => Promise<string>;
     discard: () => Promise<void>;
   };
 }) {
@@ -188,10 +188,9 @@ export function RecipeEditor({
     setSaving(true);
     setSaveError("");
     try {
-      await cancelDraft();
-      await recipeActions.save(latest.current);
+      const recipeId = await recipeActions.save(() => latest.current);
       draftSaved();
-      onClose("Recette enregistrée.", "recipe");
+      onClose("Recette enregistrée.", recipeId);
     } catch (e) {
       failDraft(latest.current, e);
       setSaveError(errorMessage(e));
@@ -202,7 +201,6 @@ export function RecipeEditor({
   async function discard() {
     setSaving(true);
     try {
-      await cancelDraft();
       await recipeActions.discard();
       draftSaved();
       onClose("Brouillon abandonné.");
@@ -226,7 +224,7 @@ export function RecipeEditor({
     }
   }
   return (
-    <section className="editor">
+    <section className="editor" inert={leaving}>
       <button
         className="text-button back"
         disabled={saving}
@@ -637,7 +635,7 @@ export function RecipeEditor({
                   )
                 }
               >
-                Exporter la cuisine avec ce brouillon
+                Télécharger une copie du brouillon (JSON)
               </button>
             )}
           </div>

@@ -77,7 +77,7 @@ const recipeFields = {
   source: text,
   favourite: z.boolean(),
 };
-export const recipeSchema = z
+const recipeSchema = z
   .object({
     ...recipeFields,
     portions: positive.nullable(),

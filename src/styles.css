@@ -162,19 +162,12 @@ label > textarea {
   top: 10px;
 }
 .wordmark {
-  font-family: Georgia, serif;
-  font-size: 43px;
-  letter-spacing: -3px;
-  font-weight: 700;
   display: inline-flex;
-  align-items: start;
   padding: 0;
 }
-.wordmark span {
-  font: 29px Arial;
-  color: var(--orange);
-  margin: 7px 0 0 4px;
-  letter-spacing: 0;
+.wordmark img {
+  display: block;
+  height: auto;
 }
 .topbar {
   padding-inline: var(--page-gutter);
@@ -1025,8 +1018,8 @@ dialog > p {
   .match-list {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .wordmark {
-    font-size: 39px;
+  .wordmark img {
+    width: 125px;
   }
   .topbar nav {
     gap: 8px;

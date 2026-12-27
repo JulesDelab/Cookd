@@ -29,13 +29,12 @@ export interface Quantity {
   amount: number | null;
   unit: Unit;
 }
-export interface Line extends Quantity {
+interface Line extends Quantity {
   id: string;
   ingredientId: string | null;
   kind: "amount" | "taste";
 }
 export type TemperatureUnit = "C" | "F";
-export type TemperatureDisplay = TemperatureUnit;
 export const quantityIncrements = [1, 5, 10, 25, 50] as const;
 export const temperatureIncrements = [1, 5, 10, 25] as const;
 export interface RoundingPreferences {
@@ -109,7 +108,7 @@ export interface Kitchen {
   preferences: {
     subtractPantry: boolean;
     measures: { cup: number; tbsp: number; tsp: number };
-    temperatureDisplay: TemperatureDisplay;
+    temperatureDisplay: TemperatureUnit;
     rounding: RoundingPreferences;
   };
 }

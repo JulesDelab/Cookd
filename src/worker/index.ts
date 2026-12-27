@@ -1,6 +1,12 @@
 import { ZodError } from "zod";
 import { ingredientId, recipeId } from "../app/schema";
-import { authAction, authActions, sessionFor, type Env } from "./auth";
+import {
+  authAction,
+  authActions,
+  requireExpectedAccount,
+  sessionFor,
+  type Env,
+} from "./auth";
 import { HttpError, missing } from "./database";
 import {
   getPreferences,
@@ -82,7 +88,12 @@ const kitchenRoots = new Set([
   "pantry",
   "shopping",
 ]);
-const kitchenRecords = new Set(["recipes", "ingredients", "pantry", "shopping"]);
+const kitchenRecords = new Set([
+  "recipes",
+  "ingredients",
+  "pantry",
+  "shopping",
+]);
 
 export async function handle(request: Request, env: Env) {
   const url = new URL(request.url);
@@ -109,9 +120,7 @@ export async function handle(request: Request, env: Env) {
     }
 
     const { account, store } = await sessionFor(request, env);
-    const expectedAccount = request.headers.get("X-Cookd-Account");
-    if (expectedAccount && expectedAccount !== account.id)
-      throw new HttpError(401, "Reconnectez-vous au compte de cette cuisine.");
+    requireExpectedAccount(request, account.id);
     if (resource === "me" && !id && method === "GET") {
       await store.call<string>("account");
       return json(account);

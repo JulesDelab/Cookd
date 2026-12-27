@@ -7,7 +7,7 @@ export interface IngredientReference {
   name: string;
   quantity: string;
 }
-export interface IngredientMention {
+interface IngredientMention {
   text: string;
   ingredients: IngredientReference[];
 }
