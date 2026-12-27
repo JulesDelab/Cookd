@@ -87,15 +87,21 @@ export function UnitSelect({
   value,
   onChange,
   label = "Unité",
+  ariaLabel,
 }: {
   value: Unit;
   onChange: (value: Unit) => void;
   label?: string;
+  ariaLabel?: string;
 }) {
   return (
     <label>
       {label}
-      <select value={value} onChange={(e) => onChange(e.target.value as Unit)}>
+      <select
+        aria-label={ariaLabel}
+        value={value}
+        onChange={(e) => onChange(e.target.value as Unit)}
+      >
         {units.map((u) => (
           <option key={u} value={u}>
             {

@@ -4,7 +4,7 @@ See [Design](DESIGN.md) for constraints and open decisions and [Architecture](AR
 
 ## Implemented cloud baseline
 
-Both [cloud release milestones](https://chatgpt.com/space/page_36dcb918842c81919e6fccde20879207) are implemented in the repository. The first covers email-code sign-in, private recipe editing and one cross-device draft with version checks. The second covers pantry tracking, recipe scaling, combined shopping lists and saved checks.
+Both [cloud release milestones](https://chatgpt.com/space/page_36dcb918842c81919e6fccde20879207) are implemented in the repository. The first covers registered accounts, private recipe editing and one cross-device draft with version checks. The second covers pantry tracking, recipe scaling, combined shopping lists and saved checks.
 
 ## Cloud release scope for `main`
 
@@ -12,11 +12,11 @@ Deliver the complete private-kitchen cloud release together. It includes passwor
 
 ### Sign-in and profile menu · `feat/profile-menu`
 
-Use email and password for sign-in and provide password reset by email. The release starts with new accounts. Require a display name at signup and include it in the signed-in account response as `displayName`. Keep the email and preferences on **Ma cuisine**, where users can change their name. Require a nonblank name and enforce case-insensitive uniqueness across accounts at signup and on profile edits. Preserve the capitalization the user chose. For example, **Jules** is shown as **Jules** and **jules** is unavailable to other accounts.
+Use email and password for signup and sign-in, with email confirmation and password reset links. Require a display name at signup and include it in the signed-in account response as `displayName`. Keep the email and preferences on **Ma cuisine**, where users can change their name and add, replace or remove a private profile photo. Require a nonblank name and enforce case-insensitive uniqueness across accounts at signup and on profile edits. Preserve the capitalization the user chose. For example, **Jules** is shown as **Jules** and **jules** is unavailable to other accounts.
 
-Show **Se connecter** in the signed-out header. When signed in, label the keyboard-accessible profile menu with the display name and include **Ma cuisine** and **Se déconnecter**.
+Show **Se connecter** in the signed-out header. When signed in, show a circular profile button with the account’s photo or initials. Include the display name in the button’s accessible label and offer **Ma cuisine** and **Se déconnecter** in the keyboard-accessible menu.
 
-**Done when** signup, password sign-in and password reset work. A blank or duplicate display name is rejected, and a saved name change keeps its capitalization and persists across sign-ins.
+**Done when** signup confirmation and password reset emails arrive in Mailpit and password sign-in works against local Supabase. Signup and rename reject blank or duplicate names. Names retain their capitalization across sessions. Verify photo upload, replacement, removal, initials, keyboard navigation and isolation between accounts.
 
 ### One draft per recipe
 
@@ -28,7 +28,7 @@ Keep version checks, save status, and conflict recovery scoped to the draft bein
 
 ### Release checks before pushing to `main`
 
-1. Integrate all cloud release features and meet their acceptance criteria. Verify that the editable grocery list handles the generated-list workflow, including recipe scaling and optional pantry deductions. Retire the superseded email-code sign-in and grocery-list paths after their replacements are connected.
+1. Integrate all cloud release features and meet their acceptance criteria. Verify that the editable grocery list handles the generated-list workflow, including recipe scaling and optional pantry deductions. Retire the superseded grocery-list paths after their replacements are connected.
 2. Pass the build, automated tests and isolated Postgres integration suite. Verify the migration chain and run browser checks against local Supabase. Cover signup, password reset, account switching, cross-device drafts and rescue export, grocery edits and shopping progress on two devices, ingredient removal, and account deletion.
 3. Provision a hosted Supabase staging project, apply the release migrations, and connect the integrated Worker build. Use test accounts to verify signup, password sign-in, password reset email delivery, recipe draft and grocery sync, account isolation, and account deletion.
 
@@ -40,7 +40,7 @@ Production deployment follows the push to `main`. The hosted smoke test runs on 
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Repas & Épicerie | Select recipes, scale portions or an ingredient target, combine quantities, deduct measured pantry stock and sync checkmarks. | Save an editable list with generated and manual rows. Review recipe updates and try grouping shopping progress by what is left to buy. |
 | Garde-manger     | Track stock separately from ingredient records.                                                                               | Add aliases and safe ingredient removal. The grocery list works without pantry setup.                                                  |
-| Profile          | Email-code sign-in and a Ma cuisine page with account email, preferences and sign-out.                                        | Add account deletion and integrate it with the updated profile page.                                                                   |
+| Profile          | Password sign-in, email recovery and a profile menu. Ma cuisine keeps the email, display name, profile photo and preferences. | Add account deletion and integrate it with the updated profile page.                                                                   |
 
 Start independent feature branches from the integration branch. Integrate `feat/grocery-list` before the two grocery branches, which can then run in parallel. Ingredient aliases, ingredient removal and account deletion can start independently. Add migrations with distinct versions and verify them in integration order. Keep changes to shared navigation and API routing with the branches that introduce the corresponding screens or endpoints.
 

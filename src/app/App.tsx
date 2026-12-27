@@ -13,6 +13,7 @@ import { ConflictError } from "../storage/conflict";
 import { DisplaySettings } from "../ui/DisplaySettings";
 import { RecipeEditor } from "../ui/RecipeEditor";
 import { ErrorNotice, Loader, Modal } from "../ui/common";
+import { AccountProfile, ProfileMenu, useAvatar } from "./AccountProfile";
 import { ApiError, apiClient } from "./client";
 import cookdWordmark from "./cookd-wordmark.svg";
 import {
@@ -24,7 +25,7 @@ import { IngredientManagement, PantrySection } from "./PantrySection";
 import { MealPlanning } from "./MealPlanning";
 import { saveCookingSession, type PreferenceState } from "./planning";
 import { RecipeBook, RecipeDetails, type RecipePage } from "./RecipeBook";
-import { SignIn } from "./SignIn";
+import { readEmailLink, SignIn } from "./SignIn";
 import {
   editorIngredient,
   editorRecipe,
@@ -34,6 +35,7 @@ import {
   type DraftState,
   type Ingredient,
   type RecipeDraft,
+  type RecipeFavouriteResult,
   type StoredRecipe,
 } from "./schema";
 
@@ -42,7 +44,6 @@ const kitchenViews = [
   ["recipes", "Recettes"],
   ["shopping", "Repas & Épicerie"],
   ["pantry", "Garde-manger"],
-  ["settings", "Ma cuisine"],
 ] as const;
 type HomeSession =
   | { status: "checking" }
@@ -54,30 +55,63 @@ const wordmark = (
 );
 
 export default function App() {
-  const [session, setSession] = useState<HomeSession>({ status: "checking" });
+  const [emailLink, setEmailLink] = useState(readEmailLink);
+  const [session, setSession] = useState<HomeSession>({
+    status: emailLink ? "signed-out" : "checking",
+  });
+  const accountLoad = useRef(0);
 
   function openRecipeBook(account: Account) {
+    accountLoad.current++;
+    setEmailLink(undefined);
     setSession({ status: "signed-in", account });
   }
 
+  function updateAccount(account: Account) {
+    setSession((current) =>
+      current.status === "signed-in" && current.account.id === account.id
+        ? { status: "signed-in", account }
+        : current,
+    );
+  }
+
   async function loadAccount() {
+    const load = ++accountLoad.current;
     setSession({ status: "checking" });
     try {
-      openRecipeBook(await sessionRequest<Account>("me"));
+      const account = await sessionRequest<Account>("me");
+      if (load === accountLoad.current) openRecipeBook(account);
     } catch (error) {
+      if (load !== accountLoad.current) return;
       if (error instanceof ApiError && error.status === 401)
         setSession({ status: "signed-out" });
       else setSession({ status: "unavailable", message: errorMessage(error) });
     }
   }
   useEffect(() => {
-    void loadAccount();
+    function followEmailLink() {
+      const link = readEmailLink();
+      if (!link) return;
+      accountLoad.current++;
+      window.history.replaceState(
+        window.history.state,
+        "",
+        window.location.pathname + window.location.search,
+      );
+      setEmailLink(link);
+      setSession({ status: "signed-out" });
+    }
+    if (emailLink) followEmailLink();
+    else void loadAccount();
+    window.addEventListener("hashchange", followEmailLink);
+    return () => window.removeEventListener("hashchange", followEmailLink);
   }, []);
-  if (session.status === "signed-in")
+  if (session.status === "signed-in" && !emailLink)
     return (
       <Kitchen
         key={session.account.id}
         account={session.account}
+        onAccountChange={updateAccount}
         onSignOut={(warning) => setSession({ status: "signed-out", warning })}
       />
     );
@@ -85,23 +119,34 @@ export default function App() {
     <>
       <header className="topbar">
         <span className="wordmark">{wordmark}</span>
+        {session.status === "signed-out" && !emailLink && (
+          <a className="text-button" href="#connexion">
+            Se connecter
+          </a>
+        )}
       </header>
       <main id="main">
-        {session.status === "signed-out" ? (
+        {emailLink || session.status === "signed-out" ? (
           <>
-            <section className="welcome" aria-labelledby="welcome-title">
-              <h1 id="welcome-title">Votre livre de recettes privé</h1>
-              <p>
-                Gardez vos recettes au même endroit, ajustez les portions et
-                préparez votre liste d’épicerie selon ce que vous avez déjà.
-              </p>
-            </section>
-            {session.warning && (
+            {!emailLink && (
+              <section className="welcome" aria-labelledby="welcome-title">
+                <h1 id="welcome-title">Votre livre de recettes privé</h1>
+                <p>
+                  Gardez vos recettes au même endroit, ajustez les portions et
+                  préparez votre liste d’épicerie selon ce que vous avez déjà.
+                </p>
+              </section>
+            )}
+            {session.status === "signed-out" && session.warning && (
               <div className="notice warning" role="alert">
                 {session.warning}
               </div>
             )}
-            <SignIn onSignIn={openRecipeBook} />
+            <SignIn
+              key={emailLink?.tokenHash}
+              emailLink={emailLink}
+              onSignIn={openRecipeBook}
+            />
           </>
         ) : session.status === "unavailable" ? (
           <ErrorNotice
@@ -118,9 +163,11 @@ export default function App() {
 
 function Kitchen({
   account,
+  onAccountChange,
   onSignOut,
 }: {
   account: Account;
+  onAccountChange: (account: Account) => void;
   onSignOut: (warning?: string) => void;
 }) {
   const [expired, setExpired] = useState(false);
@@ -128,6 +175,7 @@ function Kitchen({
     () => apiClient(account.id, () => setExpired(true)),
     [account.id],
   );
+  const avatar = useAvatar(account, request);
   const [page, setPage] = useState<RecipePage>();
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [preferences, setPreferences] = useState<PreferenceState>();
@@ -395,6 +443,55 @@ function Kitchen({
     return result.recipe.id;
   }
 
+  function toggleFavourite(recipe: StoredRecipe) {
+    void action(async () => {
+      try {
+        const result = await request<RecipeFavouriteResult>(
+          "recipes/" + recipe.id,
+          "PATCH",
+          {
+            version: recipe.version,
+            favourite: !recipe.favourite,
+          },
+        );
+        const changed = result.recipe;
+        setRecipe((current) =>
+          current?.id === changed.id && current.version <= changed.version
+            ? changed
+            : current,
+        );
+        setPage(
+          (page) =>
+            page && {
+              ...page,
+              items: page.items.map((item) =>
+                item.id === changed.id && item.version <= changed.version
+                  ? {
+                      ...item,
+                      favourite: changed.favourite,
+                      version: changed.version,
+                    }
+                  : item,
+              ),
+            },
+        );
+        if (
+          result.draftState &&
+          result.draftState.revision > (draft.current?.revision ?? -1)
+        )
+          acceptDraft(result.draftState);
+      } catch (error) {
+        if (error instanceof ConflictError && navigation.isCurrent(route)) {
+          setRecipeReload((previous) => previous + 1);
+          throw new Error(
+            "La recette a changé. Vérifiez son état avant de réessayer.",
+          );
+        }
+        throw error;
+      }
+    });
+  }
+
   function discard() {
     return commitDraft(async () => {
       acceptDraft(
@@ -509,6 +606,22 @@ function Kitchen({
     openRoute({ screen: show ? "ingredients" : "pantry" });
   }
 
+  function signOut() {
+    void action(async () => {
+      const result = await request<{ revoked: false } | undefined>(
+        "auth/sign-out",
+        "POST",
+        {},
+      );
+      navigation.navigate({ screen: "recipes" }, true);
+      onSignOut(
+        result?.revoked === false
+          ? "Vous êtes déconnecté de ce navigateur, mais la fermeture de la session auprès du service de connexion n’a pas pu être confirmée."
+          : undefined,
+      );
+    });
+  }
+
   return (
     <>
       <a
@@ -535,18 +648,28 @@ function Kitchen({
           </button>
         )}
         {!editor && (
-          <nav aria-label="Navigation principale">
-            {kitchenViews.map(([name, label]) => (
-              <button
-                key={name}
-                aria-current={view === name ? "page" : undefined}
-                disabled={busy}
-                onClick={() => navigate(name)}
-              >
-                {label}
-              </button>
-            ))}
-          </nav>
+          <>
+            <nav aria-label="Navigation principale">
+              {kitchenViews.map(([name, label]) => (
+                <button
+                  key={name}
+                  aria-current={view === name ? "page" : undefined}
+                  disabled={busy}
+                  onClick={() => navigate(name)}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <ProfileMenu
+              account={account}
+              avatar={avatar}
+              busy={busy}
+              active={view === "settings"}
+              onProfile={() => navigate("settings")}
+              onSignOut={signOut}
+            />
+          </>
         )}
       </header>
       <main id="main" ref={main} tabIndex={-1}>
@@ -658,12 +781,13 @@ function Kitchen({
         ) : view === "recipes" ? (
           detail ? (
             <RecipeDetails
-              key={detail.id + ":" + detail.version}
+              key={detail.id + ":" + detail.updatedAt}
               recipe={detail}
               kitchen={kitchen}
               busy={busy}
               back={() => navigate("recipes")}
               edit={() => void begin(detail)}
+              toggleFavourite={() => toggleFavourite(detail)}
               reload={() => setRecipeReload((previous) => previous + 1)}
               request={request}
               update={update}
@@ -770,38 +894,25 @@ function Kitchen({
               </button>
             </div>
             <div className="form-stack">
-              <section className="paper form-stack">
-                <h2>Compte</h2>
-                <p className="account-email">{account.email}</p>
-                <div className="actions">
-                  <button
-                    className="secondary"
-                    disabled={busy}
-                    onClick={() =>
-                      void action(async () => {
-                        const result = await request<
-                          { revoked: false } | undefined
-                        >("auth/sign-out", "POST", {});
-                        navigation.navigate({ screen: "recipes" }, true);
-                        onSignOut(
-                          result?.revoked === false
-                            ? "Vous êtes déconnecté de ce navigateur, mais la fermeture de la session auprès du service de connexion n’a pas pu être confirmée."
-                            : undefined,
-                        );
-                      })
-                    }
-                  >
-                    Se déconnecter
-                  </button>
-                </div>
-              </section>
+              <AccountProfile
+                account={account}
+                avatar={avatar}
+                request={request}
+                onChange={onAccountChange}
+              />
               <DisplaySettings kitchen={kitchen} update={update} />
             </div>
           </>
         )}
         {expired && (
           <Modal title="Session expirée" onClose={() => setExpired(false)}>
-            <SignIn account={account} onSignIn={() => setExpired(false)} />
+            <SignIn
+              account={account}
+              onSignIn={(updated) => {
+                onAccountChange(updated);
+                setExpired(false);
+              }}
+            />
           </Modal>
         )}
       </main>

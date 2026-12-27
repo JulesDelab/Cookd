@@ -19,18 +19,19 @@ port = 54324
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:4217"
+additional_redirect_urls = ["http://localhost:4217/", "http://127.0.0.1:5173/", "http://localhost:5173/"]
 enable_signup = true
 enable_anonymous_sign_ins = false
+minimum_password_length = 8
 
 [auth.email]
 enabled = true
 enable_confirmations = true
-otp_length = 6
 
 [auth.email.template.confirmation]
-subject = "Votre code Cookd"
-content_path = "./supabase/templates/email-code.html"
+subject = "Confirmez votre adresse courriel Cookd"
+content_path = "./supabase/templates/confirmation.html"
 
-[auth.email.template.magic_link]
-subject = "Votre code Cookd"
-content_path = "./supabase/templates/email-code.html"
+[auth.email.template.recovery]
+subject = "Réinitialisez votre mot de passe Cookd"
+content_path = "./supabase/templates/recovery.html"

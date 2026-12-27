@@ -10,6 +10,8 @@ const provider = "https://supabase.test";
 const id = "00000000-0000-4000-8000-000000000001";
 const sessionId = "00000000-0000-4000-8000-000000000002";
 const identity = { id, email: "cook@example.test" };
+const profile = { displayName: "Jules", avatarVersion: null };
+const account = { ...identity, ...profile };
 const registeredIdentity = { ...identity, is_anonymous: false };
 const env: Env = {
   ASSETS: { fetch: async () => new Response("assets") },
@@ -68,14 +70,14 @@ test("Worker confirms the Auth UUID and uses the caller's token for Postgres RPC
     assert.equal(init.redirect, "manual");
     if (target.pathname === "/auth/v1/user")
       return Response.json(registeredIdentity);
-    assert.equal(target.pathname, "/rest/v1/rpc/cookd_account");
+    assert.equal(target.pathname, "/rest/v1/rpc/cookd_profile");
     assert.equal(init.method, "POST");
     assert.equal(init.body, "{}");
-    return Response.json(id);
+    return Response.json(profile);
   });
 
-  assert.deepEqual(await (await request("/api/me", "GET")).json(), identity);
-  assert.deepEqual(paths, ["/auth/v1/user", "/rest/v1/rpc/cookd_account"]);
+  assert.deepEqual(await (await request("/api/me", "GET")).json(), account);
+  assert.deepEqual(paths, ["/auth/v1/user", "/rest/v1/rpc/cookd_profile"]);
   paths.length = 0;
   assert.equal(
     (await request("/api/me", "GET", undefined, origin, crypto.randomUUID()))
@@ -151,11 +153,11 @@ test("The homepage is public and sign-in establishes the session used to open th
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     paths.push(path);
-    if (path === "/auth/v1/verify") {
+    if (path === "/auth/v1/token") {
+      assert.equal(new URL(url).search, "?grant_type=password");
       assert.deepEqual(JSON.parse(String(init.body)), {
         email: identity.email,
-        token: "123456",
-        type: "email",
+        password: "test-password",
       });
       return Response.json({
         access_token: "caller_session",
@@ -169,19 +171,23 @@ test("The homepage is public and sign-in establishes the session used to open th
       "Bearer caller_session",
     );
     if (path === "/auth/v1/user") return Response.json(registeredIdentity);
-    if (path === "/rest/v1/rpc/cookd_account") return Response.json(id);
+    if (path === "/rest/v1/rpc/cookd_profile") return Response.json(profile);
     assert.equal(path, "/rest/v1/rpc/cookd_list_recipes");
     return Response.json([]);
   });
   const signedIn = await handle(
-    new Request(origin + "/api/auth/verify-code", {
+    new Request(origin + "/api/auth/sign-in", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify({ email: identity.email, token: "123456" }),
+      body: JSON.stringify({
+        email: identity.email,
+        password: "test-password",
+      }),
     }),
     freshEnv,
   );
-  assert.equal(signedIn.status, 204);
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(await signedIn.json(), account);
   const cookieJar = new Map<string, string>();
   applyCookies(cookieJar, signedIn);
   assert.equal(cookieJar.size, 3);
@@ -195,7 +201,7 @@ test("The homepage is public and sign-in establishes the session used to open th
     await (
       await handle(new Request(origin + "/api/me", { headers }), freshEnv)
     ).json(),
-    identity,
+    account,
   );
   assert.deepEqual(
     await (
@@ -204,10 +210,10 @@ test("The homepage is public and sign-in establishes the session used to open th
     { items: [], nextCursor: null },
   );
   assert.deepEqual(paths, [
-    "/auth/v1/verify",
-    "/rest/v1/rpc/cookd_account",
+    "/auth/v1/token",
+    "/rest/v1/rpc/cookd_profile",
     "/auth/v1/user",
-    "/rest/v1/rpc/cookd_account",
+    "/rest/v1/rpc/cookd_profile",
     "/auth/v1/user",
     "/rest/v1/rpc/cookd_list_recipes",
   ]);
@@ -222,6 +228,8 @@ test("Unmatched and retired API paths return 404 before checking authentication"
     "/api/guest",
     "/api/recipes/missing",
     "/api/me/extra",
+    "/api/auth/send-code",
+    "/api/auth/verify-code",
   ]) {
     assert.equal((await handle(new Request(origin + path), env)).status, 404);
   }
@@ -245,9 +253,9 @@ test("Anonymous Supabase users cannot access or start a Cookd session", async (t
   for (const path of ["/api/me", "/api/recipes"]) {
     assert.equal((await request(path, "GET")).status, 401);
   }
-  const verified = await request("/api/auth/verify-code", "POST", {
+  const verified = await request("/api/auth/sign-in", "POST", {
     email: identity.email,
-    token: "123456",
+    password: "test-password",
   });
   assert.equal(verified.status, 401);
   assert.deepEqual(verified.headers.getSetCookie(), []);
@@ -357,6 +365,22 @@ test("Sign-out from an old account tab leaves the active account signed in", asy
   assert.equal(logout.status, 401);
   assert.deepEqual(logout.headers.getSetCookie(), []);
   assert.equal(fetch.mock.callCount(), 2);
+});
+
+test("An absent private avatar returns 404 even when Storage wraps the error as 400", async (t) => {
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    const path = new URL(url).pathname;
+    if (path === "/auth/v1/user") return Response.json(registeredIdentity);
+    assert.equal(
+      path,
+      "/storage/v1/object/authenticated/cookd-avatars/" + id + "/avatar",
+    );
+    return Response.json(
+      { code: "NoSuchKey", statusCode: "404" },
+      { status: 400 },
+    );
+  });
+  assert.equal((await request("/api/me/avatar", "GET")).status, 404);
 });
 
 test("Sign-out with an expired token preserves a refreshed session for the active account", async (t) => {
@@ -475,7 +499,7 @@ test("Sign-out renews an expired access token for revocation and ignores late re
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     const auth = new Headers(init.headers).get("Authorization");
-    if (path === "/auth/v1/token") {
+    if (new URL(url).search === "?grant_type=refresh_token") {
       assert.deepEqual(JSON.parse(String(init.body)), { refresh_token: "old" });
       if (++refreshes === 1) {
         started.resolve();
@@ -488,9 +512,11 @@ test("Sign-out renews an expired access token for revocation and ignores late re
       assert.equal(new URL(url).search, "?scope=local");
       return new Response(null, { status: 204 });
     }
-    if (path === "/auth/v1/verify") return session("new_login");
+    if (path === "/auth/v1/token") return session("new_login");
     assert.equal(auth, "Bearer new_login");
-    return Response.json(path === "/auth/v1/user" ? registeredIdentity : id);
+    return Response.json(
+      path === "/auth/v1/user" ? registeredIdentity : profile,
+    );
   });
   const pending = browser("auth/refresh", {});
   await started.promise;
@@ -506,22 +532,22 @@ test("Sign-out renews an expired access token for revocation and ignores late re
   assert.equal((await browser("auth/refresh", {})).status, 401);
   assert.equal(refreshes, 2);
 
-  const verified = await browser("auth/verify-code", {
+  const verified = await browser("auth/sign-in", {
     email: identity.email,
-    token: "123456",
+    password: "test-password",
   });
-  assert.equal(verified.status, 204);
+  assert.equal(verified.status, 200);
   applyCookies(jar, verified);
   applyCookies(jar, refresh);
-  assert.deepEqual(await (await browser("me")).json(), identity);
+  assert.deepEqual(await (await browser("me")).json(), account);
 });
 
-test("Auth distinguishes known invalid sessions and codes from provider failures", async (t) => {
+test("Auth distinguishes invalid credentials and email links from provider failures", async (t) => {
   let code = "bad_jwt";
   let status = 401;
   t.mock.method(console, "error", () => {});
   t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ code }, { status }),
+    Response.json({ error_code: code }, { status }),
   );
   assert.equal((await request("/api/me", "GET")).status, 401);
   code = "unexpected_failure";
@@ -530,40 +556,128 @@ test("Auth distinguishes known invalid sessions and codes from provider failures
   code = "otp_expired";
   assert.equal(
     (
-      await request("/api/auth/verify-code", "POST", {
-        email: identity.email,
-        token: "123456",
+      await request("/api/auth/confirm-email", "POST", {
+        tokenHash: "a".repeat(64),
       })
     ).status,
     401,
   );
-  code = "otp_disabled";
+  code = "invalid_credentials";
   assert.equal(
     (
-      await request("/api/auth/verify-code", "POST", {
+      await request("/api/auth/sign-in", "POST", {
         email: identity.email,
-        token: "123456",
+        password: "test-password",
       })
     ).status,
-    503,
+    401,
   );
   status = 429;
   assert.equal((await request("/api/me", "GET")).status, 429);
 
   status = 422;
   code = "email_address_invalid";
-  const rejected = await request("/api/auth/send-code", "POST", {
+  const rejected = await request("/api/auth/request-password-reset", "POST", {
     email: identity.email,
   });
   assert.equal(rejected.status, 422);
   assert.match((await rejected.json()).error, /autre adresse courriel/);
 
   code = "email_address_not_authorized";
-  const restricted = await request("/api/auth/send-code", "POST", {
+  const restricted = await request("/api/auth/request-password-reset", "POST", {
     email: identity.email,
   });
   assert.equal(restricted.status, 403);
   assert.match((await restricted.json()).error, /à cette adresse courriel/);
+});
+
+test("Signup reports a name taken between the availability check and Auth insert", async (t) => {
+  let availabilityChecks = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const endpoint = new URL(url);
+    const body = JSON.parse(String(init.body));
+    if (endpoint.pathname === "/rest/v1/rpc/cookd_display_name_available") {
+      assert.deepEqual(body, { p_display_name: "Jules" });
+      assert.equal(new Headers(init.headers).has("Authorization"), false);
+      return Response.json(++availabilityChecks === 1);
+    }
+    assert.equal(endpoint.pathname, "/auth/v1/signup");
+    assert.equal(endpoint.searchParams.get("redirect_to"), origin + "/");
+    assert.deepEqual(body, {
+      email: identity.email,
+      password: "test-password",
+      data: { display_name: "Jules" },
+    });
+    return Response.json({ error_code: "unexpected_failure" }, { status: 500 });
+  });
+  const result = await request("/api/auth/sign-up", "POST", {
+    email: identity.email,
+    password: "test-password",
+    displayName: " Jules ",
+  });
+  assert.equal(result.status, 409);
+  assert.match((await result.json()).error, /déjà utilisé/);
+  assert.deepEqual(result.headers.getSetCookie(), []);
+  assert.equal(availabilityChecks, 2);
+});
+
+test("Password recovery retries a rejected password without installing a kitchen session", async (t) => {
+  const tokenHash = "a".repeat(56);
+  const path = "/api/auth/reset-password";
+  let verified = 0;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const endpoint = new URL(url);
+    const body = JSON.parse(String(init.body));
+    if (endpoint.pathname === "/auth/v1/verify") {
+      verified++;
+      assert.deepEqual(body, { token_hash: tokenHash, type: "recovery" });
+      return Response.json({
+        access_token: "recovery_access",
+        refresh_token: "recovery_refresh",
+        expires_in: 3600,
+        user: registeredIdentity,
+      });
+    }
+    assert.equal(
+      new Headers(init.headers).get("Authorization"),
+      "Bearer recovery_access",
+    );
+    if (endpoint.pathname === "/auth/v1/logout")
+      return new Response(null, { status: 204 });
+    assert.equal(endpoint.pathname, "/auth/v1/user");
+    assert.equal(init.method, "PUT");
+    return body.password === "original-password"
+      ? Response.json({ error_code: "same_password" }, { status: 422 })
+      : Response.json(registeredIdentity);
+  });
+  const rejected = await request(path, "POST", {
+    tokenHash,
+    password: "original-password",
+  });
+  assert.equal(rejected.status, 422);
+  const [retryCookie] = rejected.headers.getSetCookie();
+  assert.match(
+    retryCookie,
+    /^cookd_recovery=.*; Path=\/api\/auth\/reset-password; Max-Age=600; HttpOnly/,
+  );
+  const result = await handle(
+    new Request(origin + path, {
+      method: "POST",
+      headers: {
+        Origin: origin,
+        "Content-Type": "application/json",
+        Cookie: retryCookie.split(";")[0],
+      },
+      body: JSON.stringify({ tokenHash, password: "replacement-password" }),
+    }),
+    env,
+  );
+  assert.equal(result.status, 204);
+  assert.deepEqual(
+    result.headers.getSetCookie().map((value) => value.split(";")[0]),
+    ["cookd_recovery="],
+  );
+  assert.equal(verified, 1);
 });
 
 test("Concurrent requests share a refresh and sign-out waits for the same lock", async (t) => {

@@ -103,7 +103,7 @@ function parameter(key: string, value: unknown) {
   const uuid = key === "p_id" || key === "p_recipe_id";
   const cast = uuid
     ? "uuid"
-    : ["p_unit", "p_query"].includes(key)
+    : ["p_unit", "p_query", "p_display_name"].includes(key)
       ? "text"
       : "jsonb";
   const text = cast === "jsonb" ? JSON.stringify(value) : String(value);
@@ -127,12 +127,20 @@ async function fixture(t: TestContext, initialize = true) {
   url.pathname = "/" + database;
   const sql = (statement: string) => psql(url, statement);
 
-  // Model the Supabase-owned roles, auth.users and JWT claims which PostgREST
+  // Model the Supabase-owned tables and JWT claims which PostgREST
   // sets on each request. Run the application migrations unmodified.
   await sql(`
     create schema auth;
-    create table auth.users (id uuid primary key);
-    insert into auth.users values ('${alice.id}'), ('${bob.id}');
+    create table auth.users (
+      id uuid primary key, is_anonymous boolean not null default false, raw_user_meta_data jsonb
+    );
+    insert into auth.users (id) values ('${alice.id}'), ('${bob.id}');
+    create schema storage;
+    create table storage.buckets (
+      id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]
+    );
+    create table storage.objects (bucket_id text, name text, owner_id text, updated_at timestamptz);
+    alter table storage.objects enable row level security;
     create function auth.jwt() returns jsonb language sql stable as $$
       select nullif(current_setting('request.jwt.claims', true), '')::jsonb;
     $$;
@@ -232,21 +240,20 @@ async function fixture(t: TestContext, initialize = true) {
     }
 
     assert.ok(url.startsWith(provider + "/auth/v1/"));
-    if (url.endsWith("/otp")) {
-      assert.equal(payload.create_user, true);
-      return Response.json({});
-    }
-    if (url.endsWith("/verify") || url.endsWith("grant_type=refresh_token")) {
+    if (
+      url.endsWith("grant_type=password") ||
+      url.endsWith("grant_type=refresh_token")
+    ) {
       const identity =
         payload.email === alice.email ||
         payload.refresh_token === "alice_refresh"
           ? alice
           : bob;
       if (
-        url.endsWith("/verify") &&
-        (payload.token !== "123456" || payload.type !== "email")
+        url.endsWith("grant_type=password") &&
+        payload.password !== "test-password"
       )
-        return Response.json({ code: "otp_expired" }, { status: 403 });
+        return Response.json({ code: "invalid_credentials" }, { status: 400 });
       return Response.json({
         access_token: identity === alice ? "alice_access" : "bob_access",
         refresh_token: identity === alice ? "alice_refresh" : "bob_refresh",
@@ -586,29 +593,33 @@ test("pantry state and shopping sessions survive across devices and stay account
   );
 });
 
-test("email code sessions initialize one private empty account per provider identity", async (t) => {
+test("password sessions initialize one private empty kitchen per provider identity", async (t) => {
   const { api, response, sql } = await fixture(t, false);
-  assert.equal(await sql("select count(*) from cookd_private.accounts"), "0");
+  assert.equal(await sql("select count(*) from cookd_private.drafts"), "0");
   await api("me", "", "GET", undefined, 401);
   await api("me", "cookd_access=alice_access", "GET", undefined, 401);
   await api("me", sessionCookies("forged"), "GET", undefined, 401);
-  const otp = await response("auth/send-code", "", "POST", {
-    email: alice.email,
-  });
-  assert.equal(otp.status, 204);
   await api(
-    "auth/verify-code",
+    "auth/sign-in",
     "",
     "POST",
-    { email: alice.email, token: "000000" },
+    { email: alice.email, password: "wrong-password" },
     401,
   );
-  const signedIn = await response("auth/verify-code", "", "POST", {
+  const signedIn = await response("auth/sign-in", "", "POST", {
     email: alice.email,
-    token: "123456",
+    password: "test-password",
   });
-  assert.equal(signedIn.status, 204);
-  assert.equal(await sql("select id from cookd_private.accounts"), alice.id);
+  assert.equal(signedIn.status, 200);
+  assert.deepEqual(await signedIn.json(), {
+    ...alice,
+    displayName: "Compte " + alice.id,
+    avatarVersion: null,
+  });
+  assert.equal(
+    await sql("select account_id from cookd_private.drafts"),
+    alice.id,
+  );
   const cookies = signedIn.headers.getSetCookie();
   assert.equal(cookies.length, 3);
   assert.ok(
@@ -617,8 +628,14 @@ test("email code sessions initialize one private empty account per provider iden
     ),
   );
   const session = cookies.map((cookie) => cookie.split(";")[0]).join("; ");
-  assert.equal((await response("auth/refresh", session, "POST", {})).status, 204);
-  assert.equal((await response("auth/sign-out", session, "POST", {})).status, 204);
+  assert.equal(
+    (await response("auth/refresh", session, "POST", {})).status,
+    204,
+  );
+  assert.equal(
+    (await response("auth/sign-out", session, "POST", {})).status,
+    204,
+  );
   const first = await api<{ id: string }>("me", session);
   assert.equal(first.id, alice.id);
   assert.deepEqual(await api("me", a), first);
@@ -626,7 +643,9 @@ test("email code sessions initialize one private empty account per provider iden
   assert.equal(await sql("select count(*) from cookd_private.accounts"), "2");
   assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
   assert.equal(
-    await sql("select to_regprocedure('public.cookd_list_recipes(integer,bigint,uuid)') is null"),
+    await sql(
+      "select to_regprocedure('public.cookd_list_recipes(integer,bigint,uuid)') is null",
+    ),
     "t",
   );
   assert.deepEqual(await api("ingredients", a), []);
@@ -721,7 +740,7 @@ test("final saves enforce shared validation, preserve order and prevent late aut
       { revision: 1, draft: { ...draft, form: { ...form, ...invalid } } },
       422,
     );
-  assert.deepEqual(await api("draft", aliceSecondDevice), {
+    assert.deepEqual(await api("draft", aliceSecondDevice), {
       revision: 1,
       draft,
     });
@@ -820,6 +839,113 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.deepEqual(updated.steps, editing.form.steps);
   assert.deepEqual(await api("draft", a), { revision: 6, draft: null });
   await api("draft", a, "PUT", { revision: 5, draft: editing }, 409);
+});
+
+test("a favourite change updates the filter and preserves the current draft and recipe", async (t) => {
+  const { api } = await fixture(t);
+  const ingredient = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom(),
+    201,
+  );
+  const draft = { form: ready(ingredient.id), base: null };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  const { recipe } = await api<{ recipe: StoredRecipe }>(
+    "recipes",
+    a,
+    "POST",
+    { revision: 1, draft },
+    201,
+  );
+  const path = "recipes/" + recipe.id;
+  const editing = {
+    base: { recipeId: recipe.id, version: recipe.version },
+    form: { ...draft.form, description: "Description en cours" },
+  };
+  await api("draft", a, "PUT", { revision: 2, draft: editing });
+
+  const toggle = { version: recipe.version, favourite: true };
+  await api(path, b, "PATCH", toggle, 404);
+  const changed = await api<{ recipe: StoredRecipe; draftState: DraftState }>(
+    path,
+    a,
+    "PATCH",
+    toggle,
+  );
+  assert.deepEqual(changed.recipe, { ...recipe, favourite: true, version: 2 });
+  assert.deepEqual(changed.draftState, {
+    revision: 4,
+    draft: {
+      base: { ...editing.base, version: 2 },
+      form: { ...editing.form, favourite: true },
+    },
+  });
+  assert.deepEqual(await api(path, aliceSecondDevice), changed.recipe);
+  const filtered = await api<{ items: StoredRecipe[] }>(
+    "recipes?favourites=true",
+    a,
+  );
+  assert.deepEqual(
+    filtered.items.map((item) => item.id),
+    [recipe.id],
+  );
+  await api(path, a, "PATCH", toggle, 409);
+  await api("draft", a, "PUT", { revision: 3, draft: editing }, 409);
+  assert.deepEqual(await api("draft", aliceSecondDevice), changed.draftState);
+
+  const unfavourited = await api<{
+    recipe: StoredRecipe;
+    draftState: DraftState;
+  }>(path, a, "PATCH", { version: 2, favourite: false });
+  assert.equal(unfavourited.recipe.favourite, false);
+  assert.equal(unfavourited.draftState.draft?.form.favourite, false);
+  assert.deepEqual(await api("recipes?favourites=true", a), {
+    items: [],
+    nextCursor: null,
+  });
+});
+
+test("display names are required and case-insensitively unique at registration and rename", async (t) => {
+  const { api, direct, sql } = await fixture(t);
+  const newId = crypto.randomUUID();
+  const duplicateId = crypto.randomUUID();
+  await sql(`insert into auth.users (id, raw_user_meta_data)
+    values ('${newId}', '{"display_name":"Jules"}');`);
+  await assert.rejects(
+    sql(`insert into auth.users (id, raw_user_meta_data)
+      values ('${duplicateId}', '{"display_name":" jULES "}');`),
+    /23505.*accounts_display_name_ci/,
+  );
+  assert.equal(
+    await sql(`select count(*) from auth.users where id = '${duplicateId}'`),
+    "0",
+  );
+  await assert.rejects(
+    sql(`insert into auth.users (id, raw_user_meta_data)
+      values ('${duplicateId}', jsonb_build_object('display_name', ' ' || chr(9))); `),
+    /23514.*valid_display_name/,
+  );
+  await assert.rejects(
+    direct(alice, "rename_profile", { p_display_name: "　" }),
+    /PT422/,
+  );
+  await api("me", a, "PATCH", { displayName: "jules" }, 409);
+  await api("me", a, "PATCH", { displayName: " " }, 422);
+  const renamed = await api("me", a, "PATCH", { displayName: "  Anaïs  " });
+  assert.deepEqual(renamed, {
+    ...alice,
+    displayName: "Anaïs",
+    avatarVersion: null,
+  });
+  await api("me", b, "PATCH", { displayName: "ANAÏS" }, 409);
+  assert.deepEqual(await api("me", a), renamed);
+  assert.deepEqual(await api("me", b), {
+    ...bob,
+    displayName: "Compte " + bob.id,
+    avatarVersion: null,
+  });
 });
 
 test("version races, rollback and cross-account references leave both kitchens intact", async (t) => {
@@ -977,7 +1103,7 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
   );
   await assert.rejects(direct(null, "list_ingredients"), /42501/);
   await assert.rejects(direct(null, "account"), /42501/);
-  for (const name of ["account", "get_draft", "get_shopping"]) {
+  for (const name of ["account", "profile", "get_draft", "get_shopping"]) {
     await assert.rejects(
       asUser(alice, `select public.cookd_${name}();`, true),
       /PT401.*session_required/,

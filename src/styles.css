@@ -183,6 +183,7 @@ label > textarea {
 .topbar nav {
   display: flex;
   gap: 28px;
+  margin-inline-start: auto;
   align-self: stretch;
   align-items: stretch;
 }
@@ -207,6 +208,129 @@ label > textarea {
 }
 .account-email {
   overflow-wrap: anywhere;
+}
+.profile-menu {
+  position: relative;
+  flex: none;
+}
+.profile-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+}
+.profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  overflow: hidden;
+  border: 1px solid #b9c8b7;
+  border-radius: 50%;
+  background: #e6ede0;
+  color: var(--green);
+  font-size: 14px;
+  font-weight: 700;
+}
+.profile-avatar img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-trigger:hover .profile-avatar,
+.profile-trigger[aria-expanded="true"] .profile-avatar {
+  border-color: var(--green);
+}
+.profile-dropdown {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  top: calc(100% + 8px);
+  min-width: 172px;
+  max-width: calc(100vw - 2 * var(--page-gutter));
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  box-shadow: 0 8px 20px #293e321a;
+}
+.profile-dropdown button {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 5px;
+  text-align: start;
+  font-size: 13px;
+  font-weight: 600;
+}
+.profile-dropdown button:hover,
+.profile-dropdown button[aria-current="page"] {
+  background: #e6ede0;
+}
+.profile-photo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 16px;
+}
+.profile-photo .profile-avatar {
+  width: 72px;
+  height: 72px;
+  font-size: 21px;
+}
+.profile-photo .form-stack {
+  gap: 8px;
+}
+.avatar-crop-image {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--white);
+  cursor: crosshair;
+  touch-action: none;
+}
+.avatar-crop-image canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+.avatar-crop-frame {
+  position: absolute;
+  border: 2px solid white;
+  box-shadow: 0 0 0 100vmax #0009;
+  pointer-events: none;
+}
+.avatar-crop-frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px dashed white;
+  border-radius: 50%;
+}
+.avatar-crop-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 12px;
+}
+.avatar-crop-controls input[type="range"] {
+  display: block;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  accent-color: var(--green);
+}
+.field-hint {
+  color: var(--muted);
+  display: block;
+  font-size: 13px;
+  font-weight: 400;
 }
 main {
   max-width: var(--page-width);
@@ -534,9 +658,20 @@ small {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.recipe-favourite {
-  color: var(--orange);
-  font-size: 0.65em;
+.recipe-heading-actions .recipe-favourite-toggle {
+  width: 46px;
+  padding: 0;
+}
+.recipe-favourite-toggle[data-favourite="true"] {
+  background: #dbe8da;
+  border-color: #92a892;
+}
+.recipe-favourite-toggle[data-favourite="true"]:hover {
+  background: #cbdcc9;
+}
+.recipe-favourite-toggle[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .recipe-information {
   display: grid;
@@ -730,6 +865,81 @@ small {
   display: grid;
   grid-template-columns: 1.3fr 0.8fr 1fr;
   gap: 14px;
+}
+.entry-row.ingredient-card {
+  container-type: inline-size;
+  padding: 0;
+  gap: 0;
+  border-color: #c5d3bf;
+  background: #f1f5e9;
+}
+.ingredient-card-fields {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+}
+.ingredient-card .field-label {
+  margin-bottom: 4px;
+  font-size: 15px;
+  color: var(--green);
+}
+.ingredient-card .ingredient-choice {
+  padding: 7px 10px;
+}
+.ingredient-card .ingredient-choice span {
+  line-height: 1;
+}
+.ingredient-card .quantity-row {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 0.8fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.ingredient-card .quantity-row > label:first-child {
+  grid-column: auto;
+}
+.ingredient-card .quantity-row :is(input, select) {
+  margin-top: 3px;
+  padding: 7px 8px;
+}
+.ingredient-footer,
+.ingredient-conversion {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.ingredient-footer {
+  padding-inline: 12px 6px;
+  border-top: 1px solid #d7e2d1;
+  border-radius: 0 0 7px 7px;
+  background: #eaf1e3;
+}
+.ingredient-conversion {
+  color: var(--green);
+  font-size: 13px;
+}
+.ingredient-conversion > p {
+  font-weight: 600;
+}
+.conversion-short-label,
+.conversion-action-compact {
+  display: none;
+}
+.ingredient-footer .row-actions {
+  gap: 0;
+  margin-inline-start: auto;
+}
+.ingredient-footer .row-actions .icon {
+  background: transparent;
+  border-color: transparent;
+  font-size: 20px;
+}
+.ingredient-footer .row-actions .icon:not(:disabled):hover,
+.ingredient-footer .text-button:not(:disabled):hover {
+  background: #dce8d6;
+  border-radius: 6px;
+}
+.ingredient-footer .row-actions .text-button {
+  color: var(--green);
 }
 .row-actions {
   display: flex;
@@ -929,10 +1139,10 @@ dialog > p {
     margin: 16px 0;
   }
   .topbar nav {
-    order: 3;
-    width: 100%;
+    width: calc(100% - 56px);
+    margin-inline: 0 12px;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     min-height: 58px;
     gap: 8px;
   }
@@ -1009,6 +1219,38 @@ dialog > p {
     border-top: 1px solid var(--line);
     padding: 12px 0 0;
     gap: 8px;
+  }
+}
+@media (max-width: 500px) {
+  .ingredient-card-fields {
+    padding-inline: 8px;
+  }
+  .ingredient-card .quantity-row {
+    grid-template-columns: minmax(0, 1.5fr) minmax(48px, 0.6fr) minmax(0, 1fr);
+    align-items: end;
+    gap: 6px;
+  }
+  .ingredient-card .quantity-row :is(input, select) {
+    padding-inline: 4px;
+  }
+  .ingredient-footer {
+    padding-inline: 6px 4px;
+    gap: 0;
+  }
+  .ingredient-conversion {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .ingredient-footer .text-button {
+    min-width: 44px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
+  .conversion-wide-label {
+    display: none;
+  }
+  .conversion-short-label {
+    display: inline;
   }
 }
 @media (max-width: 450px) {
@@ -1093,6 +1335,20 @@ dialog > p {
   .primary,
   .secondary {
     font-size: 13px;
+  }
+}
+@container (max-width: 315px) {
+  .ingredient-conversion > p,
+  .conversion-action-label {
+    display: none;
+  }
+  .conversion-action-compact {
+    display: inline;
+  }
+}
+@container (max-width: 245px) {
+  .ingredient-card .quantity-row > label {
+    font-size: 12px;
   }
 }
 .plan-grid,
@@ -1220,6 +1476,7 @@ dialog > p {
 
 .ingredient-mention {
   padding: 0;
+  min-height: 0;
   max-width: 100%;
   border-radius: 4px;
   -webkit-tap-highlight-color: transparent;

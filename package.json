@@ -13,6 +13,7 @@
     "test:postgres": "tsx --test tests/postgres.test.ts"
   },
   "dependencies": {
+    "libheif-js": "^1.23.7",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "^4.0.0"

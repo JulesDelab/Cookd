@@ -310,6 +310,7 @@ export function RecipeDetails({
   busy,
   back,
   edit,
+  toggleFavourite,
   remove,
   reload,
   request,
@@ -321,6 +322,7 @@ export function RecipeDetails({
   busy: boolean;
   back: () => void;
   edit: () => void;
+  toggleFavourite: () => void;
   remove: () => Promise<void>;
   reload: () => void;
   request: ReturnType<typeof apiClient>;
@@ -337,6 +339,9 @@ export function RecipeDetails({
   const [scalingRetry, setScalingRetry] = useState(0);
   const [showScaling, setShowScaling] = useState(false);
   const [preview, setPreview] = useState<ScalingForm>();
+  const favouriteLabel = recipe.favourite
+    ? "Retirer des favoris"
+    : "Ajouter aux favoris";
   const sessionPath = `shopping/${recipe.id}`;
   const currentRecipe = editorRecipe(recipe);
   const cookingKitchen = {
@@ -400,20 +405,32 @@ export function RecipeDetails({
       </button>
       <div className="page-heading">
         <div>
-          <h1>
-            {recipe.title}
-            {recipe.favourite && (
-              <span className="recipe-favourite" role="img" aria-label="Favori">
-                {" "}
-                ♥
-              </span>
-            )}
-          </h1>
+          <h1>{recipe.title}</h1>
           {recipe.tags.length > 0 && <p>{recipe.tags.join(" · ")}</p>}
         </div>
-        <button className="primary" disabled={busy} onClick={edit}>
-          Modifier la recette
-        </button>
+        <div className="actions recipe-heading-actions">
+          <button className="primary" disabled={busy} onClick={edit}>
+            Modifier la recette
+          </button>
+          <button
+            type="button"
+            className="secondary recipe-favourite-toggle"
+            data-favourite={recipe.favourite}
+            aria-disabled={busy}
+            aria-label={favouriteLabel}
+            title={favouriteLabel}
+            onClick={() => {
+              if (!busy) toggleFavourite();
+            }}
+          >
+            <img
+              src={recipe.favourite ? "/favorites-filled.svg" : "/favorites.svg"}
+              alt=""
+              width={24}
+              height={24}
+            />
+          </button>
+        </div>
       </div>
       {recipe.description && (
         <p className="recipe-intro">{recipe.description}</p>

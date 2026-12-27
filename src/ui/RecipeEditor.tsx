@@ -380,89 +380,94 @@ export function RecipeEditor({
               );
             })}
             {form.ingredients.map((l, n) => (
-              <div className="entry-row" key={l.id}>
-                <IngredientPicker
-                  buttonId={`ingredient-${l.id}`}
-                  index={n}
-                  ingredients={kitchen.ingredients}
-                  value={l.ingredientId}
-                  onChange={(ingredientId, created) =>
-                    chooseIngredient(l.id, ingredientId, created)
-                  }
-                  onCreate={(i) =>
-                    update(() => ({ ingredients: { put: [i] } }))
-                  }
-                />
-                <ErrorText>{errors[`ingredient-${n}`]}</ErrorText>
-                <div className="quantity-row">
-                  <label>
-                    Type de quantité
-                    <select
-                      aria-label={`Type de quantité de l’ingrédient ${n + 1}`}
-                      value={l.kind}
-                      onChange={(e) =>
-                        row(n, { kind: e.target.value as "amount" | "taste" })
-                      }
-                    >
-                      <option value="amount">Quantité mesurée</option>
-                      <option value="taste">Au goût</option>
-                    </select>
-                  </label>
-                  {l.kind === "amount" && (
-                    <>
-                      <label>
-                        Quantité
-                        <input
-                          id={`amount-${l.id}`}
-                          aria-label={`Quantité de l’ingrédient ${n + 1}`}
-                          type="text"
-                          maxLength={250}
-                          value={l.amount}
-                          aria-invalid={!!errors[`amount-${n}`]}
-                          onChange={(e) => row(n, { amount: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              addIngredient();
-                            }
-                          }}
-                        />
-                      </label>
-                      <UnitSelect
-                        label={`Unité de l’ingrédient ${n + 1}`}
-                        value={l.unit}
-                        onChange={(unit) =>
-                          row(n, {
-                            unit,
-                          })
-                        }
-                      />
-                    </>
-                  )}
-                </div>
-                {l.kind === "amount" && (
-                  <QuantityDetails
-                    update={update}
-                    kitchen={kitchen}
-                    ingredientId={l.ingredientId}
-                    quantity={{ ...l, amount: parseAmount(l.amount) }}
+              <div className="entry-row ingredient-card" key={l.id}>
+                <div className="ingredient-card-fields">
+                  <IngredientPicker
+                    buttonId={`ingredient-${l.id}`}
+                    index={n}
+                    ingredients={kitchen.ingredients}
+                    value={l.ingredientId}
+                    onChange={(ingredientId, created) =>
+                      chooseIngredient(l.id, ingredientId, created)
+                    }
+                    onCreate={(i) =>
+                      update(() => ({ ingredients: { put: [i] } }))
+                    }
                   />
-                )}
-                <ErrorText>{errors[`amount-${n}`]}</ErrorText>
-                <OrderButtons
-                  index={n}
-                  length={form.ingredients.length}
-                  noun="ingredient"
-                  onMove={(to) =>
-                    patch("ingredients", move(form.ingredients, n, to))
-                  }
-                  onRemove={() =>
-                    patch(
-                      "ingredients",
-                      form.ingredients.filter((_, i) => i !== n),
-                    )
-                  }
-                />
+                  <ErrorText>{errors[`ingredient-${n}`]}</ErrorText>
+                  <div className="quantity-row">
+                    <label>
+                      Type de quantité
+                      <select
+                        aria-label={`Type de quantité de l’ingrédient ${n + 1}`}
+                        value={l.kind}
+                        onChange={(e) =>
+                          row(n, { kind: e.target.value as "amount" | "taste" })
+                        }
+                      >
+                        <option value="amount">Quantité mesurée</option>
+                        <option value="taste">Au goût</option>
+                      </select>
+                    </label>
+                    {l.kind === "amount" && (
+                      <>
+                        <label>
+                          Quantité
+                          <input
+                            id={`amount-${l.id}`}
+                            aria-label={`Quantité de l’ingrédient ${n + 1}`}
+                            type="text"
+                            maxLength={250}
+                            value={l.amount}
+                            aria-invalid={!!errors[`amount-${n}`]}
+                            onChange={(e) => row(n, { amount: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                addIngredient();
+                              }
+                            }}
+                          />
+                        </label>
+                        <UnitSelect
+                          ariaLabel={`Unité de l’ingrédient ${n + 1}`}
+                          value={l.unit}
+                          onChange={(unit) =>
+                            row(n, {
+                              unit,
+                            })
+                          }
+                        />
+                      </>
+                    )}
+                  </div>
+                  <ErrorText>{errors[`amount-${n}`]}</ErrorText>
+                </div>
+                <div className="ingredient-footer">
+                  {l.kind === "amount" && (
+                    <QuantityDetails
+                      compact
+                      update={update}
+                      kitchen={kitchen}
+                      ingredientId={l.ingredientId}
+                      quantity={{ ...l, amount: parseAmount(l.amount) }}
+                    />
+                  )}
+                  <OrderButtons
+                    index={n}
+                    length={form.ingredients.length}
+                    noun="ingredient"
+                    onMove={(to) =>
+                      patch("ingredients", move(form.ingredients, n, to))
+                    }
+                    onRemove={() =>
+                      patch(
+                        "ingredients",
+                        form.ingredients.filter((_, i) => i !== n),
+                      )
+                    }
+                  />
+                </div>
               </div>
             ))}
             <button

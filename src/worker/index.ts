@@ -1,4 +1,4 @@
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
 import { ingredientId, recipeId } from "../app/schema";
 import {
   authAction,
@@ -8,6 +8,7 @@ import {
   type Env,
 } from "./auth";
 import { HttpError, missing } from "./database";
+import { avatarRequest, getProfile, renameProfile } from "./profile";
 import {
   getPreferences,
   listIngredients,
@@ -22,6 +23,7 @@ import {
   listRecipes,
   putDraft,
   saveRecipe,
+  setRecipeFavourite,
 } from "./recipes";
 import {
   deletePantry,
@@ -33,19 +35,24 @@ import {
   putShoppingCheck,
 } from "./planning";
 
-async function readBody(request: Request) {
-  // All mutations come from Cookd's same-origin JSON client.
+function requireSameOrigin(request: Request) {
   const origin = request.headers.get("Origin");
   if (origin !== new URL(request.url).origin)
     throw new HttpError(403, "Cette requête doit provenir de Cookd.");
+}
+
+async function readBody(request: Request) {
+  requireSameOrigin(request);
   if (
     request.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() !==
     "application/json"
   )
     throw new HttpError(415, "Envoyez les données au format JSON.");
-  const maxBytes = new URL(request.url).pathname.startsWith("/api/auth/")
-    ? 4096
-    : 62 * 1024 * 1024;
+  const path = new URL(request.url).pathname;
+  const maxBytes =
+    path.startsWith("/api/auth/") || path === "/api/me"
+      ? 4096
+      : 62 * 1024 * 1024;
   if (Number(request.headers.get("Content-Length")) > maxBytes)
     throw new HttpError(413, "Ce formulaire est trop volumineux.");
   const reader = request.body?.getReader();
@@ -107,9 +114,10 @@ export async function handle(request: Request, env: Env) {
     const kitchen =
       id === undefined
         ? kitchenRoots.has(resource)
-        : kitchenRecords.has(resource) &&
-          ((resource === "shopping" && id === "checks") ||
-            recipeId.safeParse(id).success);
+        : (resource === "me" && id === "avatar") ||
+          (kitchenRecords.has(resource) &&
+            ((resource === "shopping" && id === "checks") ||
+              recipeId.safeParse(id).success));
     if (!auth?.success && !kitchen) throw missing();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method))
       throw new HttpError(405, "Cette méthode est indisponible.");
@@ -119,11 +127,27 @@ export async function handle(request: Request, env: Env) {
       return await authAction(request, env, auth.data, await readBody(request));
     }
 
-    const { account, store } = await sessionFor(request, env);
+    const { account, store, access } = await sessionFor(request, env);
     requireExpectedAccount(request, account.id);
-    if (resource === "me" && !id && method === "GET") {
-      await store.call<string>("account");
-      return json(account);
+    if (resource === "me") {
+      if (!id && method === "GET")
+        return json(await getProfile(store, account));
+      if (!id && method === "PATCH") {
+        const { displayName } = z
+          .strictObject({ displayName: z.string() })
+          .parse(await readBody(request));
+        return json(await renameProfile(store, account, displayName));
+      }
+      if (id === "avatar") {
+        if (method === "GET") {
+          return await avatarRequest(request, env, account, access);
+        }
+        if (method === "PUT" || method === "DELETE") {
+          requireSameOrigin(request);
+          await avatarRequest(request, env, account, access);
+          return json(await getProfile(store, account));
+        }
+      }
     }
     if (resource === "draft" && !id) {
       if (method === "GET") return json(await getDraft(store));
@@ -142,6 +166,10 @@ export async function handle(request: Request, env: Env) {
         return json(await getRecipe(store, recipe));
       if (recipe && method === "PUT")
         return json(await saveRecipe(store, await readBody(request), recipe));
+      if (recipe && method === "PATCH")
+        return json(
+          await setRecipeFavourite(store, recipe, await readBody(request)),
+        );
       if (recipe && method === "DELETE")
         return json(await deleteRecipe(store, recipe, await readBody(request)));
     }

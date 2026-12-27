@@ -1,5 +1,13 @@
 import { z } from "zod";
+import {
+  displayNameTaken,
+  maximumPasswordBytes,
+  minimumPasswordLength,
+  passwordError,
+  passwordLengthError,
+} from "../app/profile";
 import { HttpError, Store, projectUrl, type SupabaseConfig } from "./database";
+import { readDisplayName, getProfile } from "./profile";
 
 export type Env = SupabaseConfig & {
   ASSETS: { fetch(request: Request): Promise<Response> };
@@ -24,8 +32,11 @@ const unavailable = () =>
   );
 
 export const authActions = z.enum([
-  "send-code",
-  "verify-code",
+  "sign-up",
+  "sign-in",
+  "confirm-email",
+  "request-password-reset",
+  "reset-password",
   "refresh",
   "sign-out",
 ]);
@@ -46,23 +57,47 @@ async function registeredSession(response: Response) {
 
 async function authFailure(
   response: Response,
-  action: "user" | "verify-code" | "refresh" | "send-code",
+  action: z.infer<typeof authActions> | "user",
 ): Promise<never> {
   const body = (await response.json().catch(() => null)) as {
     code?: unknown;
+    error_code?: unknown;
   } | null;
-  const code = typeof body?.code === "string" ? body.code : "";
+  const errorCode = body?.error_code ?? body?.code;
+  const code = typeof errorCode === "string" ? errorCode : "";
   if (response.status === 429)
     throw new HttpError(429, "Trop de requêtes. Réessayez dans un instant.");
-  if (action === "send-code" || action === "verify-code") {
+  if (action === "sign-up" || action === "request-password-reset") {
     if (code === "email_address_invalid")
       throw new HttpError(422, "Utilisez une autre adresse courriel.");
     if (code === "email_address_not_authorized")
       throw new HttpError(
         403,
-        "Le service de connexion ne peut pas envoyer de code à cette adresse courriel.",
+        "Le service de connexion ne peut pas envoyer de message à cette adresse courriel.",
       );
   }
+  if (action === "sign-in" && code === "invalid_credentials")
+    throw new HttpError(
+      401,
+      "L’adresse courriel ou le mot de passe est invalide.",
+    );
+  if (action === "sign-in" && code === "email_not_confirmed")
+    throw new HttpError(
+      403,
+      "Confirmez votre adresse courriel avant de vous connecter.",
+    );
+  if (code === "weak_password")
+    throw new HttpError(422, "Choisissez un mot de passe plus robuste.");
+  if (action === "reset-password" && code === "same_password")
+    throw new HttpError(
+      422,
+      "Choisissez un mot de passe différent du mot de passe actuel.",
+    );
+  if (
+    (action === "confirm-email" || action === "reset-password") &&
+    ["otp_expired", "validation_failed"].includes(code)
+  )
+    throw new HttpError(401, "Ce lien est invalide ou expiré.");
   const expired =
     action === "user"
       ? ["bad_jwt", "session_expired", "session_not_found"]
@@ -73,16 +108,9 @@ async function authFailure(
             "session_expired",
             "session_not_found",
           ]
-        : action === "verify-code"
-          ? ["otp_expired"]
-          : [];
+        : [];
   if (expired.includes(code))
-    throw new HttpError(
-      401,
-      action === "verify-code"
-        ? "Le code est invalide ou expiré."
-        : "Votre session a expiré. Reconnectez-vous.",
-    );
+    throw new HttpError(401, "Votre session a expiré. Reconnectez-vous.");
   console.error("Cookd Auth provider failure", {
     action,
     status: response.status,
@@ -95,13 +123,14 @@ async function provider(
   path: string,
   payload?: unknown,
   access?: string,
+  method = payload === undefined ? "GET" : "POST",
 ) {
   const headers = new Headers({ apikey: env.SUPABASE_PUBLISHABLE_KEY ?? "" });
   if (access) headers.set("Authorization", "Bearer " + access);
   if (payload !== undefined) headers.set("Content-Type", "application/json");
   const url = projectUrl(env, "/auth/v1" + path);
   const response = await fetch(url.href, {
-    method: payload === undefined ? "GET" : "POST",
+    method,
     headers,
     body: payload === undefined ? undefined : JSON.stringify(payload),
     redirect: "manual",
@@ -111,10 +140,7 @@ async function provider(
     });
     throw unavailable();
   });
-  if (
-    response.status >= 500 ||
-    (response.status >= 300 && response.status < 400)
-  ) {
+  if (response.status >= 300 && response.status < 400) {
     console.error("Cookd Auth provider failure", {
       operation: path.split("?")[0],
       status: response.status,
@@ -122,6 +148,37 @@ async function provider(
     throw unavailable();
   }
   return response;
+}
+
+const link = z.string().regex(/^[a-z0-9_-]{16,160}$/i);
+
+function readPassword(password: string, minimum = 1) {
+  if ([...password].length < minimum) throw new HttpError(422, passwordError);
+  if (new TextEncoder().encode(password).byteLength > maximumPasswordBytes)
+    throw new HttpError(422, passwordLengthError);
+  return password;
+}
+
+function emailRedirect(request: Request) {
+  const url = new URL("/", request.url);
+  return "?redirect_to=" + encodeURIComponent(url.href);
+}
+
+async function verifyLink(
+  env: Env,
+  tokenHash: string,
+  type: "email" | "recovery",
+) {
+  const response = await provider(env, "/verify", {
+    token_hash: tokenHash,
+    type,
+  });
+  if (!response.ok)
+    await authFailure(
+      response,
+      type === "email" ? "confirm-email" : "reset-password",
+    );
+  return registeredSession(response);
 }
 
 function cookie(request: Request, name: string) {
@@ -188,6 +245,14 @@ function sessionCookies(request: Request) {
         session?.refresh_token ?? "",
         "/api/auth",
         session ? 30 * 86400 : 0,
+      );
+    },
+    setRecovery(tokenHash: string, access?: string) {
+      set(
+        "cookd_recovery",
+        access ? tokenHash + "." + access : "",
+        "/api/auth/reset-password",
+        access ? 600 : 0,
       );
     },
   };
@@ -296,18 +361,64 @@ export async function authAction(
   body: unknown,
 ) {
   if (action === "sign-out") return signOut(request, env);
-  if (action === "send-code") {
-    const fields = z.strictObject({ email }).parse(body);
-    const response = await provider(env, "/otp", {
-      ...fields,
-      create_user: true,
+  const noContent = () =>
+    new Response(null, {
+      status: 204,
+      headers: { "Cache-Control": "no-store" },
     });
-    if (!response.ok) await authFailure(response, "send-code");
-    return new Response(null, { status: 204 });
+  if (action === "request-password-reset") {
+    const fields = z.strictObject({ email }).parse(body);
+    const response = await provider(
+      env,
+      "/recover" + emailRedirect(request),
+      fields,
+    );
+    if (!response.ok) await authFailure(response, action);
+    return noContent();
   }
 
   const current = requestSession(request);
   const cookies = sessionCookies(request);
+  if (action === "reset-password") {
+    const fields = z
+      .strictObject({ tokenHash: link, password: z.string() })
+      .parse(body);
+    const password = readPassword(fields.password, minimumPasswordLength);
+    const stored = cookie(request, "cookd_recovery");
+    const prefix = fields.tokenHash + ".";
+    const access = stored?.startsWith(prefix)
+      ? stored.slice(prefix.length)
+      : (await verifyLink(env, fields.tokenHash, "recovery")).access_token;
+    try {
+      const response = await provider(
+        env,
+        "/user",
+        { password },
+        access,
+        "PUT",
+      );
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 403)
+          throw new HttpError(401, "Ce lien est invalide ou expiré.");
+        await authFailure(response, action);
+      }
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+      cookies.setRecovery(
+        fields.tokenHash,
+        error.status === 401 ? undefined : access,
+      );
+      return Response.json(
+        { error: error.message },
+        { status: error.status, headers: cookies.headers },
+      );
+    }
+    cookies.setRecovery(fields.tokenHash);
+    // The recovery grant can only update the password through Cookd. The user
+    // signs in separately with the new password.
+    await provider(env, "/logout?scope=local", {}, access).catch(() => {});
+    return new Response(null, { status: 204, headers: cookies.headers });
+  }
   if (action === "refresh") {
     if (!current.refresh || !current.names)
       throw new HttpError(401, "Votre session a expiré. Reconnectez-vous.");
@@ -316,27 +427,62 @@ export async function authAction(
     cookies.setTokens(current.names, await registeredSession(response));
     return new Response(null, { status: 204, headers: cookies.headers });
   }
-  const fields = z
-    .strictObject({ email, token: z.string().regex(/^\d{6}$/) })
-    .parse(body);
-  const response = await provider(env, "/verify", { ...fields, type: "email" });
-  if (!response.ok) await authFailure(response, action);
-  const session = await registeredSession(response);
-  await new Store(env, session.access_token).call<string>("account");
+  let session: ProviderSession;
+  if (action === "sign-up") {
+    const fields = z
+      .strictObject({ email, password: z.string(), displayName: z.string() })
+      .parse(body);
+    const password = readPassword(fields.password, minimumPasswordLength);
+    const name = readDisplayName(fields.displayName);
+    const checkName = async () => {
+      if (
+        !(await new Store(env).call<boolean>("display_name_available", {
+          p_display_name: name,
+        }))
+      )
+        throw new HttpError(409, displayNameTaken);
+    };
+    await checkName();
+    const response = await provider(env, "/signup" + emailRedirect(request), {
+      email: fields.email,
+      password,
+      data: { display_name: name },
+    });
+    if (!response.ok) {
+      // Two signups can pass the availability check before Auth inserts them.
+      if (response.status >= 500) await checkName();
+      await authFailure(response, action);
+    }
+    const result: unknown = await response.json();
+    if (!providerSession.safeParse(result).success) return noContent();
+    session = providerSession.parse(result);
+    requireRegisteredUser(session.user);
+  } else if (action === "confirm-email") {
+    const { tokenHash } = z.strictObject({ tokenHash: link }).parse(body);
+    session = await verifyLink(env, tokenHash, "email");
+  } else {
+    const fields = z.strictObject({ email, password: z.string() }).parse(body);
+    const response = await provider(env, "/token?grant_type=password", {
+      ...fields,
+      password: readPassword(fields.password),
+    });
+    if (!response.ok) await authFailure(response, action);
+    session = await registeredSession(response);
+  }
+  const user = providerUser.parse(session.user);
+  requireExpectedAccount(request, user.id);
+  const account = await getProfile(new Store(env, session.access_token), user);
   if (current.names && (current.access || current.refresh))
     cookies.setTokens(current.names);
   const next = crypto.randomUUID();
   cookies.setActive(next);
   cookies.setTokens(tokenCookieNames(next), session);
-  return new Response(null, {
-    status: 204,
-    headers: cookies.headers,
-  });
+  return Response.json(account, { headers: cookies.headers });
 }
 
 export async function sessionFor(request: Request, env: Env) {
   const { access } = requestSession(request);
   if (!access) throw new HttpError(401, "Connectez-vous à Cookd.");
   const account = await accountForAccess(env, access);
-  return { account, store: new Store(env, access) };
+  return { account, store: new Store(env, access), access };
 }

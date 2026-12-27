@@ -35,6 +35,7 @@ function renderDetails(kitchen: ReturnType<typeof fixture>) {
       busy: false,
       back() {},
       edit() {},
+      toggleFavourite() {},
       reload() {},
       async remove() {},
       async request() {

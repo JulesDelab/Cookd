@@ -18,9 +18,10 @@
 
 ### Sign-in and profile
 
-- Use email and password for sign-in and email for password reset. The release starts with new accounts.
+- Use email and password for signup and sign-in. Send email links for address confirmation and password reset. Existing email-code accounts keep their kitchens and can set a password by requesting a reset.
 - Require a nonblank display name at signup and on profile edits. Enforce uniqueness across accounts without regard to case and retain the user’s capitalization for display. **Jules** and **jules** count as the same name. Include `displayName` in the signed-in account response.
-- Show **Se connecter** when signed out. Use the display name as the signed-in menu label and include **Ma cuisine** and **Se déconnecter**. Keep the email, display-name editing and preferences on **Ma cuisine**.
+- Show **Se connecter** when signed out. Use a circular profile button with the account photo or initials in the signed-in header. Include the display name in its accessible label. The menu offers **Ma cuisine** and **Se déconnecter** and supports keyboard navigation and Escape.
+- Keep the email, display-name editing and preferences on **Ma cuisine**. Let cooks add, replace or remove a JPEG, PNG, WebP, HEIC or HEIF photo. The browser accepts originals up to 20 MiB and 30 megapixels. Preview the square crop and move its centre or adjust the zoom before saving. A browser worker decodes HEIC and HEIF locally using [libheif-js](https://github.com/catdad-experiments/libheif-js). The browser re-encodes the crop at up to 512 × 512 pixels without the original metadata. The upload has a 2 MiB limit and is stored in private Supabase Storage with one account-scoped object per profile.
 
 ### Recipe drafts
 

@@ -29,7 +29,7 @@ export function projectUrl(config: SupabaseConfig, path: string) {
 export class Store {
   constructor(
     private config: SupabaseConfig,
-    private accessToken: string,
+    private accessToken?: string,
   ) {}
 
   async call<T>(
@@ -41,7 +41,9 @@ export class Store {
       method: "POST",
       headers: {
         apikey: this.config.SUPABASE_PUBLISHABLE_KEY!,
-        Authorization: "Bearer " + this.accessToken,
+        ...(this.accessToken
+          ? { Authorization: "Bearer " + this.accessToken }
+          : {}),
         "Content-Type": "application/json",
       },
       body: JSON.stringify(parameters),
@@ -56,6 +58,8 @@ export class Store {
       .json()
       .catch(() => ({}));
     if (error.code === "PT404") throw missing();
+    if (error.code === "PT409" && error.message === "display_name_taken")
+      throw new HttpError(409, displayNameTaken);
     if (error.code === "PT409")
       throw new HttpError(
         409,
@@ -76,3 +80,4 @@ export class Store {
     throw databaseUnavailable();
   }
 }
+import { displayNameTaken } from "../app/profile";

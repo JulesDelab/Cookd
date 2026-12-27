@@ -68,22 +68,30 @@ export function apiClient(account?: string, onExpired?: () => void) {
     body?: unknown,
   ): Promise<T> {
     const headers = new Headers();
-    if (body !== undefined) headers.set("Content-Type", "application/json");
+    const file = body instanceof Blob ? body : undefined;
+    if (body !== undefined)
+      headers.set("Content-Type", file ? file.type : "application/json");
     if (account) headers.set("X-Cookd-Account", account);
     const run = () =>
       fetchApi(path, {
         headers,
         method,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
       });
-    const changesSession =
-      path === "auth/sign-out" || path === "auth/verify-code";
+    const changesSession = [
+      "auth/sign-out",
+      "auth/sign-in",
+      "auth/sign-up",
+      "auth/confirm-email",
+    ].includes(path);
     let result = await (changesSession ? withSessionLock(run) : run());
     if (result.status === 401 && !path.startsWith("auth/")) {
       if (await refreshSession()) result = await run();
       if (result.status === 401) onExpired?.();
     }
     if (result.status === 204) return undefined as T;
+    if (result.ok && path === "me/avatar" && method === "GET")
+      return (await result.blob()) as T;
     const data = await result.json().catch(() => {
       throw new ApiError(
         result.status,

@@ -120,13 +120,21 @@ export const recipeDraftSchema = z
   .refine((draft) => !draft.base || draft.base.recipeId === draft.form.id);
 export type RecipeDraft = z.infer<typeof recipeDraftSchema>;
 export type DraftState = { revision: number; draft: RecipeDraft | null };
+export type RecipeFavouriteResult = {
+  recipe: StoredRecipe;
+  draftState: DraftState | null;
+};
 export const draftWrite = z.strictObject({
   revision,
   draft: recipeDraftSchema,
 });
 export const preferencesSchema = kitchenSchema.shape.preferences;
 export type Preferences = z.infer<typeof preferencesSchema>;
-export type Account = { id: string; email: string };
+export type AccountProfile = {
+  displayName: string;
+  avatarVersion: string | null;
+};
+export type Account = AccountProfile & { id: string; email: string };
 
 export function parseSavedForm(raw: RecipeDraft["form"]) {
   const {

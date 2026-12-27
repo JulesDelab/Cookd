@@ -7,6 +7,7 @@ import {
   revision,
   version,
   type DraftState,
+  type RecipeFavouriteResult,
   type RecipeSummary,
   type StoredRecipe,
 } from "../app/schema";
@@ -58,6 +59,17 @@ function decodeCursor(cursor: string): unknown {
 
 export function getRecipe(store: Store, id: string) {
   return store.call<StoredRecipe>("get_recipe", { p_id: id });
+}
+
+export function setRecipeFavourite(store: Store, id: string, payload: unknown) {
+  const fields = z
+    .strictObject({ version, favourite: z.boolean() })
+    .parse(payload);
+  return store.call<RecipeFavouriteResult>("set_recipe_favourite", {
+    p_id: id,
+    p_version: fields.version,
+    p_favourite: fields.favourite,
+  });
 }
 
 export function getDraft(store: Store) {
