@@ -19,7 +19,7 @@ export async function listRecipes(store: Store, search: URLSearchParams) {
     .int()
     .min(1)
     .max(50)
-    .parse(search.get("limit") ?? 25);
+    .parse(search.get("limit") ?? 6);
   const cursor = search.get("cursor");
   const query = z
     .string()
@@ -28,12 +28,10 @@ export async function listRecipes(store: Store, search: URLSearchParams) {
   const favourites = z
     .enum(["false", "true"])
     .parse(search.get("favourites") ?? "false");
-  const bound = cursor
-    ? z.tuple([revision, recipeId]).parse(decodeCursor(cursor))
-    : null;
-  const results = await store.call<RecipeSummary[]>("list_recipes", {
+  const bound = cursor ? decodeCursor(cursor) : null;
+  const results = await store.call<RecipeSummary[]>("list_recipes_by_title", {
     p_limit: limit + 1,
-    p_updated_at: bound?.[0] ?? null,
+    p_after_title: bound?.[0] ?? null,
     p_id: bound?.[1] ?? null,
     p_query: query,
     p_favourites: favourites === "true",
@@ -44,14 +42,26 @@ export async function listRecipes(store: Store, search: URLSearchParams) {
     items,
     nextCursor:
       results.length > limit && last
-        ? btoa(JSON.stringify([last.updatedAt, last.id]))
+        ? btoa(
+            String.fromCharCode(
+              ...new TextEncoder().encode(
+                JSON.stringify([last.title, last.id]),
+              ),
+            ),
+          )
         : null,
   };
 }
 
-function decodeCursor(cursor: string): unknown {
+function decodeCursor(cursor: string) {
   try {
-    return JSON.parse(atob(cursor));
+    if (cursor.length > 4096) throw new Error();
+    const value: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        Uint8Array.from(atob(cursor), (character) => character.charCodeAt(0)),
+      ),
+    );
+    return z.tuple([z.string().min(1).max(250), recipeId]).parse(value);
   } catch {
     throw new HttpError(400, "Le curseur de pagination est invalide.");
   }

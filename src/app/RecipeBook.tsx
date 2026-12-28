@@ -1,15 +1,19 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { CookingSession, Kitchen, ScalingForm } from "../domain/model";
+import { foldName } from "../domain/ingredients";
 import { recipeIngredientReferences } from "../domain/ingredientMentions";
-import { quantityText } from "../domain/display";
-import { preparationInformation } from "../domain/recipeInformation";
-import { canConvertPreparationTemperatures } from "../domain/temperatures";
+import { decimalText, quantityText } from "../domain/display";
+import { preparationCues } from "../domain/recipeInformation";
+import {
+  canConvertPreparationTemperatures,
+  displayTemperatures,
+} from "../domain/temperatures";
 import { errorMessage } from "../messages";
 import type { Update } from "../storage/changes";
 import { ErrorNotice, ErrorText, Loader, Modal } from "../ui/common";
 import { InstructionView } from "../ui/Instructions";
-import { RecipeInformation } from "../ui/RecipeInformation";
-import { SessionControls, SessionSummary } from "../ui/SessionControls";
+import { RecipeScaling } from "../ui/RecipeScaling";
+import { SessionSummary } from "../ui/SessionControls";
 import { ApiError, type apiClient } from "./client";
 import type { StoredSession } from "./planning";
 import {
@@ -21,11 +25,35 @@ import {
 
 export type RecipePage = { items: RecipeSummary[]; nextCursor: string | null };
 
+type CardProps = {
+  kitchen: Kitchen;
+  busy: boolean;
+  open: (id: string) => void;
+};
+
+export function pagesTogether(
+  previous: RecipePage | undefined,
+  next: RecipePage,
+) {
+  const seen = new Set(previous?.items.map(({ id }) => id));
+  return {
+    ...next,
+    items: [
+      ...(previous?.items ?? []),
+      ...next.items.filter(({ id }) => !seen.has(id)),
+    ],
+  };
+}
+
+const headingInitial = (title: string) =>
+  Array.from(foldName(title))[0]?.toLocaleUpperCase("fr-CA") || "#";
+
 export function RecipeBook({
   page,
   kitchen,
   actionError,
-  dismissActionError,
+  pageError,
+  retryPage,
   draftTitle,
   busy,
   query,
@@ -37,13 +65,12 @@ export function RecipeBook({
   resume,
   open,
   more,
-}: {
+}: CardProps & {
   page: RecipePage;
-  kitchen: Kitchen;
   actionError: string;
-  dismissActionError: (message: string) => void;
+  pageError: string;
+  retryPage: () => void;
   draftTitle: string | undefined;
-  busy: boolean;
   query: string;
   setQuery: (query: string) => void;
   favourites: boolean;
@@ -51,7 +78,6 @@ export function RecipeBook({
   request: ReturnType<typeof apiClient>;
   newRecipe: () => void;
   resume: () => void;
-  open: (id: string) => void;
   more: () => void;
 }) {
   const search = new URLSearchParams();
@@ -59,51 +85,57 @@ export function RecipeBook({
   if (favourites) search.set("favourites", "true");
   const filters = search.toString();
   const hasDraft = draftTitle !== undefined;
-  const empty = page.items.length === 0 && !page.nextCursor;
+  const empty = !page.items.length && !page.nextCursor && !pageError;
   const cards = { kitchen, busy, open };
   return (
-    <>
-      {(!filters || empty) && <ErrorNotice message={actionError} />}
-      <div className="page-heading">
+    <section className="cookbook cookbook-index">
+      <div className="cookbook-heading cookbook-page-heading">
         <h1>Vos recettes</h1>
-        {!hasDraft && !empty && (
-          <button className="primary" disabled={busy} onClick={newRecipe}>
-            + Ajouter une recette
-          </button>
-        )}
-      </div>
-      {hasDraft && (
-        <div className="notice draft-banner">
-          <div>
-            <strong>Reprenez là où vous en étiez.</strong>
-            <p>{draftTitle?.trim() || "Votre recette en cours"}</p>
-          </div>
-          <button className="secondary" onClick={resume} disabled={busy}>
-            Reprendre le brouillon →
-          </button>
+        <div className="actions">
+          {hasDraft ? (
+            <>
+              <span className="cookbook-draft-title">
+                <small>Brouillon en cours</small>
+                <strong>{draftTitle.trim() || "Votre recette en cours"}</strong>
+              </span>
+              <button
+                type="button"
+                className="primary"
+                disabled={busy}
+                onClick={resume}
+              >
+                Reprendre
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={newRecipe}
+            >
+              {empty
+                ? "+ Ajouter votre première recette"
+                : "+ Ajouter une recette"}
+            </button>
+          )}
         </div>
-      )}
+      </div>
+      <ErrorNotice message={actionError} />
+      <ErrorNotice message={pageError} onRetry={retryPage} />
       {empty ? (
-        <section className="empty-library">
-          <div className="book-art" aria-hidden="true">
-            <span>✳</span>
-          </div>
+        <div className="cookbook-empty">
           <h2>
             Une page blanche.
             <br />
             De bons repas à venir.
           </h2>
           <p>Aucune recette enregistrée pour le moment.</p>
-          {!hasDraft && (
-            <button className="primary" disabled={busy} onClick={newRecipe}>
-              + Ajouter votre première recette
-            </button>
-          )}
-        </section>
+        </div>
       ) : (
         <>
-          <div className="library-tools">
-            <label className="search-label">
+          <div className="cookbook-tools">
+            <label>
               <span className="sr-only">Rechercher une recette</span>
               <input
                 type="search"
@@ -113,18 +145,16 @@ export function RecipeBook({
                 onChange={(event) => setQuery(event.target.value)}
               />
             </label>
-            <div
-              className="filters"
-              role="group"
-              aria-label="Filtres de recettes"
-            >
+            <div role="group" aria-label="Filtres de recettes">
               <button
+                type="button"
                 aria-pressed={!favourites}
                 onClick={() => setFavourites(false)}
               >
                 Toutes
               </button>
               <button
+                type="button"
                 aria-pressed={favourites}
                 onClick={() => setFavourites(true)}
               >
@@ -137,77 +167,68 @@ export function RecipeBook({
               key={filters}
               filters={filters}
               request={request}
-              actionError={actionError}
-              dismissActionError={dismissActionError}
               {...cards}
             />
           ) : (
-            <RecipeCards page={page} more={more} {...cards} />
+            <RecipeContents
+              page={page}
+              {...cards}
+              busy={busy || !!pageError}
+              more={more}
+            />
           )}
         </>
       )}
-    </>
+    </section>
   );
 }
-
-type CardProps = {
-  kitchen: Kitchen;
-  busy: boolean;
-  open: (id: string) => void;
-};
 
 function FilteredRecipes({
   filters,
   request,
-  actionError,
-  dismissActionError,
   ...cards
 }: CardProps & {
   filters: string;
   request: ReturnType<typeof apiClient>;
-  actionError: string;
-  dismissActionError: (message: string) => void;
 }) {
   const [page, setPage] = useState<RecipePage>();
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const requestId = useRef(0);
 
   async function load(cursor?: string) {
+    const id = ++requestId.current;
     setLoading(true);
     setError("");
     const params = new URLSearchParams(filters);
     if (cursor) params.set("cursor", cursor);
     try {
       const next = await request<RecipePage>(`recipes?${params}`);
-      setPage((previous) => ({
-        ...next,
-        items:
-          cursor && previous ? [...previous.items, ...next.items] : next.items,
-      }));
+      if (id === requestId.current)
+        setPage((previous) => (cursor ? pagesTogether(previous, next) : next));
     } catch (error) {
-      setError(errorMessage(error));
+      if (id === requestId.current) setError(errorMessage(error));
     } finally {
-      setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
   }
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 200);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      requestId.current++;
+    };
   }, [filters, request]);
 
   return (
     <>
-      {actionError !== error && <ErrorNotice message={actionError} />}
       <ErrorNotice
         message={error}
-        onRetry={() => {
-          dismissActionError(error);
-          void load(page?.nextCursor ?? undefined);
-        }}
+        onRetry={() => void load(page?.nextCursor ?? undefined)}
       />
       {page && (
-        <RecipeCards
+        <RecipeContents
           {...cards}
           page={page}
           busy={cards.busy || loading || !!error}
@@ -219,81 +240,97 @@ function FilteredRecipes({
   );
 }
 
-function RecipeCards({
+function RecipeContents({
   page,
   kitchen,
   busy,
   open,
   more,
 }: CardProps & { page: RecipePage; more: () => void }) {
-  const names = useMemo(
-    () => new Map(kitchen.ingredients.map(({ id, name }) => [id, name])),
-    [kitchen.ingredients],
-  );
+  const names = new Map(kitchen.ingredients.map(({ id, name }) => [id, name]));
   return (
     <>
-      {page.items.length > 0 ? (
-        <div className="recipe-grid">
-          {page.items.map((recipe) => {
-            const preview = recipe.ingredientPreview
-              .map((id) => names.get(id))
-              .filter(Boolean);
+      {page.items.length ? (
+        <ol className="cookbook-contents">
+          {page.items.map((recipe, index) => {
+            const letter = headingInitial(recipe.title);
+            const previous = page.items[index - 1];
+            const preview = recipe.ingredientPreview.flatMap((id) =>
+              id && names.has(id) ? [names.get(id)!] : [],
+            );
+            const remaining = recipe.ingredientCount - preview.length;
             return (
-              <button
-                className="recipe-card"
-                key={recipe.id}
-                disabled={busy}
-                onClick={() => open(recipe.id)}
-              >
-                <span className="card-top">
-                  <span>Votre recette</span>
-                  {recipe.favourite ? (
-                    <span role="img" aria-label="Favori">
-                      ♥
+              <li key={recipe.id}>
+                <a
+                  href={`?view=recipe&recipe=${encodeURIComponent(recipe.id)}`}
+                  aria-disabled={busy || undefined}
+                  onClick={(event) => {
+                    if (busy) {
+                      event.preventDefault();
+                      return;
+                    }
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    open(recipe.id);
+                  }}
+                >
+                  <span className="cookbook-initial" aria-hidden="true">
+                    {(!previous || headingInitial(previous.title) !== letter) &&
+                      letter}
+                  </span>
+                  <span className="cookbook-entry">
+                    <span className="cookbook-leader">
+                      <strong>{recipe.title}</strong>
+                      {recipe.favourite && (
+                        <span
+                          role="img"
+                          aria-label="Favori"
+                          className="cookbook-heart"
+                        >
+                          ♥
+                        </span>
+                      )}
+                      <span className="cookbook-dots" aria-hidden="true" />
+                      <em>
+                        {decimalText(recipe.portions)}{" "}
+                        {recipe.portions === 1 ? "portion" : "portions"}
+                      </em>
                     </span>
-                  ) : (
-                    <span aria-hidden="true">↗</span>
-                  )}
-                </span>
-                <span className="recipe-card-body">
-                  <span className="recipe-card-content">
-                    <span className="recipe-card-title">{recipe.title}</span>
-                    {recipe.description && (
-                      <span className="recipe-card-description">
-                        {recipe.description}
-                      </span>
-                    )}
-                    {preview.length > 0 && (
-                      <span className="recipe-card-ingredients">
+                    {recipe.description && <small>{recipe.description}</small>}
+                    {!!preview.length && (
+                      <small>
                         {preview.join(", ")}
-                        {preview.length < recipe.ingredientCount ? "…" : ""}
-                      </span>
+                        {remaining > 0 &&
+                          ` et ${remaining} autre${remaining === 1 ? "" : "s"}`}
+                      </small>
                     )}
-                    {recipe.tags.length > 0 && (
-                      <span className="tags">
-                        {recipe.tags.slice(0, 3).join(" · ")}
-                      </span>
+                    {!!recipe.tags.length && (
+                      <small className="cookbook-tags">
+                        {recipe.tags.slice(0, 3).join(", ")}
+                      </small>
                     )}
                   </span>
-                  <RecipeInformation
-                    portions={recipe.portions}
-                    ingredientCount={recipe.ingredientCount}
-                    preferences={kitchen.preferences}
-                  />
-                </span>
-              </button>
+                </a>
+              </li>
             );
           })}
-        </div>
+        </ol>
       ) : (
-        <div className="empty" role="status">
+        <div className="cookbook-empty" role="status">
           <h2>Aucune recette trouvée.</h2>
           <p>Essayez un autre nom, mot-clé ou filtre.</p>
         </div>
       )}
       {page.nextCursor && (
         <button
-          className="secondary recipe-more"
+          type="button"
+          className="text-button"
           disabled={busy}
           onClick={more}
         >
@@ -339,9 +376,7 @@ export function RecipeDetails({
   const [scalingRetry, setScalingRetry] = useState(0);
   const [showScaling, setShowScaling] = useState(false);
   const [preview, setPreview] = useState<ScalingForm>();
-  const favouriteLabel = recipe.favourite
-    ? "Retirer des favoris"
-    : "Ajouter aux favoris";
+  const adapt = useRef<HTMLButtonElement>(null);
   const sessionPath = `shopping/${recipe.id}`;
   const currentRecipe = editorRecipe(recipe);
   const cookingKitchen = {
@@ -353,14 +388,9 @@ export function RecipeDetails({
     cookingKitchen,
     preview,
   );
-  const refsByLine = new Map(
-    refs.map((reference) => [reference.lineId, reference]),
-  );
+  const refsByLine = new Map(refs.map((line) => [line.lineId, line]));
   const convert = canConvertPreparationTemperatures(recipe.steps);
-  const preparation = useMemo(
-    () => preparationInformation(recipe.steps),
-    [recipe.steps],
-  );
+  const cues = recipe.steps.flatMap(({ text }) => preparationCues(text));
 
   useEffect(() => {
     let current = true;
@@ -381,6 +411,7 @@ export function RecipeDetails({
   function closeScaling() {
     setShowScaling(false);
     setPreview(undefined);
+    requestAnimationFrame(() => adapt.current?.focus());
   }
 
   async function saveScaling(session: CookingSession) {
@@ -399,156 +430,179 @@ export function RecipeDetails({
   }
 
   return (
-    <>
-      <button className="text-button back" onClick={back} disabled={busy}>
-        ← Toutes les recettes
-      </button>
-      <div className="page-heading">
-        <div>
-          <h1>{recipe.title}</h1>
-          {recipe.tags.length > 0 && <p>{recipe.tags.join(" · ")}</p>}
-        </div>
-        <div className="actions recipe-heading-actions">
-          <button className="primary" disabled={busy} onClick={edit}>
-            Modifier la recette
+    <article className="cookbook cookbook-detail">
+      <div className="cookbook-heading cookbook-page-heading">
+        <button
+          type="button"
+          className="text-button"
+          onClick={back}
+          disabled={busy}
+        >
+          ← Toutes les recettes
+        </button>
+        <div className="actions">
+          <button
+            type="button"
+            className="text-button danger"
+            disabled={busy}
+            onClick={() => {
+              setFailure("");
+              setConfirming(true);
+            }}
+          >
+            Supprimer la recette
           </button>
           <button
             type="button"
-            className="secondary recipe-favourite-toggle"
-            data-favourite={recipe.favourite}
-            aria-disabled={busy}
-            aria-label={favouriteLabel}
-            title={favouriteLabel}
-            onClick={() => {
-              if (!busy) toggleFavourite();
-            }}
+            className="primary"
+            disabled={busy}
+            onClick={edit}
           >
-            <img
-              src={recipe.favourite ? "/favorites-filled.svg" : "/favorites.svg"}
-              alt=""
-              width={24}
-              height={24}
-            />
+            Modifier la recette
           </button>
         </div>
       </div>
-      {recipe.description && (
-        <p className="recipe-intro">{recipe.description}</p>
+      <div className="cookbook-heading">
+        <h1>{recipe.title}</h1>
+        <button
+          type="button"
+          className="cookbook-favourite"
+          aria-pressed={recipe.favourite}
+          aria-label={
+            recipe.favourite ? "Retirer des favoris" : "Ajouter aux favoris"
+          }
+          disabled={busy}
+          onClick={toggleFavourite}
+        >
+          {recipe.favourite ? "♥" : "♡"}
+        </button>
+      </div>
+      {!!recipe.tags.length && (
+        <p className="cookbook-tags">{recipe.tags.join(", ")}</p>
       )}
-      <div className="recipe-detail-layout">
-        <RecipeInformation
-          portions={recipe.portions}
-          ingredientCount={recipe.ingredients.length}
-          preferences={kitchen.preferences}
-          preparation={preparation}
-        />
-        <div className="detail-grid">
-          <section className="paper">
-            <h2>Ingrédients</h2>
-            <div className="ingredient-scaling">
-              {showScaling ? (
-                <>
-                  <SessionControls
+      {recipe.description && <p className="preserve">{recipe.description}</p>}
+      <dl className="cookbook-facts">
+        <div>
+          <dt>Ingrédients</dt>
+          <dd>{recipe.ingredients.length}</dd>
+        </div>
+        {!!cues.length && (
+          <div>
+            <dt>Durées et températures</dt>
+            <dd>
+              {(convert
+                ? cues.map((cue) =>
+                    displayTemperatures(cue, kitchen.preferences),
+                  )
+                : cues
+              ).join(", ")}
+            </dd>
+          </div>
+        )}
+      </dl>
+      <div className="cookbook-columns">
+        <section>
+          <h2>Ingrédients</h2>
+          {showScaling ? (
+            <RecipeScaling
+              recipe={currentRecipe}
+              kitchen={cookingKitchen}
+              update={update}
+              busy={busy}
+              onPreview={setPreview}
+              onCancel={closeScaling}
+              onSave={saveScaling}
+            />
+          ) : (
+            <>
+              <div className="cookbook-heading cookbook-scale-summary">
+                {storedSession ? (
+                  <SessionSummary
                     recipe={currentRecipe}
                     kitchen={cookingKitchen}
-                    update={update}
-                    onSave={saveScaling}
-                    onPreviewChange={setPreview}
-                    allowShopping
-                    disabled={busy}
+                    session={{ ...storedSession, inputDraft: null }}
                   />
-                  <button
-                    className="text-button"
-                    onClick={closeScaling}
-                    disabled={busy}
-                  >
-                    Annuler l’ajustement
-                  </button>
-                </>
-              ) : (
-                <>
-                  {storedSession && (
-                    <SessionSummary
-                      recipe={currentRecipe}
-                      kitchen={cookingKitchen}
-                      session={storedSession}
-                    />
-                  )}
-                  <button
-                    className="secondary"
-                    onClick={() => setShowScaling(true)}
-                    disabled={busy || storedSession === undefined}
-                  >
-                    Adapter les quantités
-                  </button>
-                  {scalingError && (
-                    <>
-                      <ErrorText>{scalingError}</ErrorText>
-                      <button
-                        className="text-button"
-                        onClick={() => setScalingRetry((retry) => retry + 1)}
-                      >
-                        Recharger les quantités
-                      </button>
-                    </>
-                  )}
-                </>
+                ) : (
+                  <span>
+                    {decimalText(recipe.portions)}{" "}
+                    {recipe.portions === 1 ? "portion" : "portions"}
+                  </span>
+                )}
+                <button
+                  ref={adapt}
+                  type="button"
+                  className="text-button"
+                  onClick={() => setShowScaling(true)}
+                  disabled={busy || storedSession === undefined}
+                >
+                  Adapter
+                </button>
+              </div>
+              {storedSession?.includedInShopping && (
+                <p className="cookbook-shopping-note">
+                  Sur la liste d’épicerie
+                </p>
               )}
-            </div>
-            <ul className="ingredient-list">
-              {recipe.ingredients.map((line) => {
-                const reference = refsByLine.get(line.id);
-                return (
-                  <li key={line.id}>
-                    <span>{reference?.name ?? "Ingrédient introuvable"}</span>
-                    <strong>
-                      {reference?.quantity ??
-                        (line.kind === "taste"
-                          ? "Au goût"
-                          : quantityText(line, kitchen.preferences.rounding))}
-                    </strong>
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <section className="paper">
-            <h2>Préparation</h2>
-            <ol className="steps-list">
-              {recipe.steps.map((step) => (
-                <li key={step.id}>
-                  <InstructionView
-                    step={step}
-                    ingredients={refs}
-                    preferences={kitchen.preferences}
-                    convertTemperatures={convert}
-                  />
-                </li>
-              ))}
-            </ol>
-            {recipe.notes && (
-              <>
-                <h3>Notes</h3>
-                <p className="preserve">{recipe.notes}</p>
-              </>
-            )}
-            {recipe.source && (
-              <>
-                <h3>Source ou auteur</h3>
-                <p className="preserve">{recipe.source}</p>
-              </>
-            )}
-          </section>
-        </div>
-      </div>
-      <div className="actions detail-actions">
-        <button
-          className="text-button danger"
-          onClick={() => setConfirming(true)}
-          disabled={busy}
-        >
-          Supprimer la recette
-        </button>
+              {storedSession?.inputDraft && (
+                <p className="cookbook-tip">Saisie enregistrée à compléter.</p>
+              )}
+              <ErrorNotice
+                message={scalingError}
+                onRetry={() => setScalingRetry((retry) => retry + 1)}
+              />
+              <ul className="cookbook-ingredients">
+                {currentRecipe.ingredients.map((line) => {
+                  const reference = refsByLine.get(line.id);
+                  const original =
+                    line.kind === "taste"
+                      ? "Au goût"
+                      : quantityText(line, kitchen.preferences.rounding);
+                  const now = reference?.quantity ?? original;
+                  return (
+                    <li key={line.id}>
+                      <span>{reference?.name ?? "Ingrédient introuvable"}</span>
+                      <span
+                        className={
+                          now !== original ? "cookbook-changed" : undefined
+                        }
+                      >
+                        {now !== original && <s>{original}</s>}
+                        {now}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </section>
+        <section>
+          <h2>Préparation</h2>
+          <ol className="cookbook-instructions">
+            {recipe.steps.map((step) => (
+              <li key={step.id}>
+                <InstructionView
+                  step={step}
+                  ingredients={refs}
+                  preferences={kitchen.preferences}
+                  convertTemperatures={convert}
+                />
+              </li>
+            ))}
+          </ol>
+          {recipe.notes && (
+            <>
+              <h3>Notes</h3>
+              <p className="preserve">{recipe.notes}</p>
+            </>
+          )}
+          {recipe.source && (
+            <>
+              <h3>Source ou auteur</h3>
+              <p className="preserve">{recipe.source}</p>
+            </>
+          )}
+        </section>
       </div>
       {confirming && (
         <Modal
@@ -556,19 +610,22 @@ export function RecipeDetails({
           onClose={() => {
             if (!busy) setConfirming(false);
           }}
+          className="cookbook-dialog"
         >
           <p>Cette action est définitive.</p>
           <ErrorText>{failure}</ErrorText>
           <div className="actions">
             <button
+              type="button"
               className="secondary"
               disabled={busy}
               onClick={() => setConfirming(false)}
             >
               Annuler
             </button>
-            {failure ? (
+            {failure && (
               <button
+                type="button"
                 className="secondary"
                 disabled={busy}
                 onClick={() => {
@@ -578,22 +635,22 @@ export function RecipeDetails({
               >
                 Charger la dernière copie
               </button>
-            ) : (
-              <button
-                className="danger-button"
-                disabled={busy}
-                onClick={() =>
-                  void remove().catch((error: Error) =>
-                    setFailure(error.message),
-                  )
-                }
-              >
-                Supprimer
-              </button>
             )}
+            <button
+              type="button"
+              className="danger-button"
+              disabled={busy}
+              onClick={() =>
+                void remove().catch((error: unknown) =>
+                  setFailure(errorMessage(error)),
+                )
+              }
+            >
+              Supprimer
+            </button>
           </div>
         </Modal>
       )}
-    </>
+    </article>
   );
 }

@@ -14,10 +14,14 @@ export function Modal({
   title,
   children,
   onClose,
+  className,
+  dismissBackdrop = false,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
+  className?: string;
+  dismissBackdrop?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null),
     close = useRef(onClose);
@@ -39,7 +43,22 @@ export function Modal({
     ref.current?.querySelector<HTMLElement>("[data-autofocus]")?.focus();
   }, [title]);
   return (
-    <dialog ref={ref} aria-label={title}>
+    <dialog
+      ref={ref}
+      className={className}
+      aria-label={title}
+      onClick={(event) => {
+        if (!dismissBackdrop || event.target !== event.currentTarget) return;
+        const rect = event.currentTarget.getBoundingClientRect();
+        if (
+          event.clientX < rect.left ||
+          event.clientX > rect.right ||
+          event.clientY < rect.top ||
+          event.clientY > rect.bottom
+        )
+          onClose();
+      }}
+    >
       <header className="dialog-head">
         <h2>{title}</h2>
         <button

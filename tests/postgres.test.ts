@@ -103,7 +103,7 @@ function parameter(key: string, value: unknown) {
   const uuid = key === "p_id" || key === "p_recipe_id";
   const cast = uuid
     ? "uuid"
-    : ["p_unit", "p_query", "p_display_name"].includes(key)
+    : ["p_unit", "p_query", "p_after_title", "p_display_name"].includes(key)
       ? "text"
       : "jsonb";
   const text = cast === "jsonb" ? JSON.stringify(value) : String(value);
@@ -337,6 +337,84 @@ function ready(ingredientId: string, title = "Crêpes"): RecipeForm {
     steps: [{ ...form.steps[0], text: "Mélanger." }],
   };
 }
+
+test("recipe book pages use French titles and stable IDs, including accent ties", async (t) => {
+  const { api } = await fixture(t);
+  const item = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Cœur de palmier"),
+    201,
+  );
+  const titles = [
+    "Zeste",
+    "Éclair",
+    "Eclair",
+    "Éclair",
+    "Abricot",
+    "Chou",
+    "Œufs",
+    "Biscuit",
+  ];
+  const forms = titles.map((title) => ready(item.id, title));
+  let revision = 0;
+  for (const form of forms) {
+    const draft = { base: null, form };
+    await api("draft", a, "PUT", { revision, draft });
+    await api("recipes", a, "POST", { revision: revision + 1, draft }, 201);
+    revision += 2;
+  }
+  const compare = new Intl.Collator("fr-CA", { sensitivity: "base" });
+  const expected = [...forms].sort(
+    (a, b) => compare.compare(a.title, b.title) || a.id.localeCompare(b.id),
+  );
+  type Page = {
+    items: { id: string; title: string }[];
+    nextCursor: string | null;
+  };
+  const first = await api<Page>("recipes?q=COEUR", a);
+  assert.equal(first.items.length, 6);
+  assert.ok(first.nextCursor);
+  const next = await api<Page>(
+    "recipes?q=COEUR&cursor=" + encodeURIComponent(first.nextCursor),
+    a,
+  );
+  assert.equal(next.nextCursor, null);
+  assert.deepEqual(
+    [...first.items, ...next.items].map(({ id }) => id),
+    expected.map(({ id }) => id),
+  );
+  const match = await api<Page>("recipes?q=oeufs", a);
+  assert.deepEqual(
+    match.items.map(({ title }) => title),
+    ["Œufs"],
+  );
+  assert.deepEqual(await api("recipes?q=COEUR", b), {
+    items: [],
+    nextCursor: null,
+  });
+});
+
+test("pasted ingredient creation rolls back as a batch and resolves retries by name", async (t) => {
+  const { api } = await fixture(t);
+  const item = custom("Œufs");
+  await api(
+    "ingredients/paste",
+    a,
+    "POST",
+    [item, { ...item, name: "Farine" }],
+    409,
+  );
+  assert.deepEqual(await api("ingredients", a), []);
+  const first = await api<Ingredient[]>("ingredients/paste", a, "POST", [item]);
+  const retry = await api<Ingredient[]>("ingredients/paste", a, "POST", [
+    custom("oeufs"),
+  ]);
+  assert.deepEqual(first, retry);
+  assert.equal(first[0].id, item.id);
+  assert.deepEqual(await api("ingredients", b), []);
+});
 
 test("pantry state and shopping sessions survive across devices and stay account scoped", async (t) => {
   const { api, direct, asUser, sql } = await fixture(t);

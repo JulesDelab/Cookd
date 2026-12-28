@@ -18,16 +18,20 @@ import { ingredientSuggestions } from "../app/suggestions";
 export function IngredientEditor({
   initial,
   name = "",
+  defaultUnit = "g",
   onSave,
   onCancel,
 }: {
   initial?: Ingredient;
   name?: string;
+  defaultUnit?: BaseUnit;
   onSave: (ingredient: Ingredient) => Promise<void>;
   onCancel: () => void;
 }) {
   const [value, setValue] = useState(initial?.name || name);
-  const [unit, setUnit] = useState<BaseUnit>(initial?.defaultUnit ?? "g");
+  const [unit, setUnit] = useState<BaseUnit>(
+    initial?.defaultUnit ?? defaultUnit,
+  );
   const [pack, setPack] = useState(
     initial?.packageAmount == null ? "" : String(initial.packageAmount),
   );

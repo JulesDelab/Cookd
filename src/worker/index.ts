@@ -13,6 +13,7 @@ import {
   getPreferences,
   listIngredients,
   putPreferences,
+  resolvePastedIngredients,
   saveIngredient,
 } from "./ingredients";
 import {
@@ -115,6 +116,7 @@ export async function handle(request: Request, env: Env) {
       id === undefined
         ? kitchenRoots.has(resource)
         : (resource === "me" && id === "avatar") ||
+          (resource === "ingredients" && id === "paste") ||
           (kitchenRecords.has(resource) &&
             ((resource === "shopping" && id === "checks") ||
               recipeId.safeParse(id).success));
@@ -174,10 +176,14 @@ export async function handle(request: Request, env: Env) {
         return json(await deleteRecipe(store, recipe, await readBody(request)));
     }
     if (resource === "ingredients") {
+      if (id === "paste" && method === "POST")
+        return json(
+          await resolvePastedIngredients(store, await readBody(request)),
+        );
       if (!id && method === "GET") return json(await listIngredients(store));
       if (!id && method === "POST")
         return json(await saveIngredient(store, await readBody(request)), 201);
-      if (id && method === "PATCH")
+      if (id && id !== "paste" && method === "PATCH")
         return json(
           await saveIngredient(
             store,

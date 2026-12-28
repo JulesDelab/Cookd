@@ -172,7 +172,7 @@ test("The homepage is public and sign-in establishes the session used to open th
     );
     if (path === "/auth/v1/user") return Response.json(registeredIdentity);
     if (path === "/rest/v1/rpc/cookd_profile") return Response.json(profile);
-    assert.equal(path, "/rest/v1/rpc/cookd_list_recipes");
+    assert.equal(path, "/rest/v1/rpc/cookd_list_recipes_by_title");
     return Response.json([]);
   });
   const signedIn = await handle(
@@ -215,7 +215,7 @@ test("The homepage is public and sign-in establishes the session used to open th
     "/auth/v1/user",
     "/rest/v1/rpc/cookd_profile",
     "/auth/v1/user",
-    "/rest/v1/rpc/cookd_list_recipes",
+    "/rest/v1/rpc/cookd_list_recipes_by_title",
   ]);
 });
 

@@ -18,6 +18,12 @@ export function listIngredients(store: Store) {
   return store.call<Ingredient[]>("list_ingredients");
 }
 
+export function resolvePastedIngredients(store: Store, payload: unknown) {
+  return store.call<Ingredient[]>("resolve_pasted_ingredients", {
+    p_fields: z.array(ingredientSchema).min(1).max(500).parse(payload),
+  });
+}
+
 export function saveIngredient(store: Store, payload: unknown, id?: string) {
   const update = id ? ingredientChanges.parse(payload) : null;
   return store.call<Ingredient>("write_ingredient", {

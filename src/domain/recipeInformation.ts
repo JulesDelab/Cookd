@@ -1,6 +1,21 @@
 import { type Step, type TemperatureUnit } from "./model";
 import { recognizeTemperatures } from "./temperatures";
 
+export function preparationCues(text: string): string[] {
+  const durations = [
+    ...text.matchAll(
+      /(?<![\p{L}\p{N}.,])\d+(?:[.,]\d+)?\s*(?:min(?:ute)?s?|h(?:eures?)?|sec(?:onde)?s?|m)(?![\p{L}\p{N}])/giu,
+    ),
+  ].map((match) => ({ start: match.index, text: match[0] }));
+  const temperatures = recognizeTemperatures(text).map((mention) => ({
+    start: mention.start,
+    text: text.slice(mention.start, mention.end),
+  }));
+  return [...durations, ...temperatures]
+    .sort((a, b) => a.start - b.start)
+    .map((cue) => cue.text);
+}
+
 export interface PreparationInformation {
   minutes: number | null;
   temperature: { value: number; unit: TemperatureUnit } | null;

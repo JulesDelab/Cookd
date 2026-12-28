@@ -15,26 +15,28 @@ import {
   displayNumber,
   unitLabel,
 } from "../domain/model";
-import { IngredientPicker } from "./IngredientPicker";
+import { RecipeIngredientInput } from "./RecipeIngredientInput";
+import { RecipeQuantity, recipeQuantityLabel } from "./RecipeQuantity";
+import { RecipeReorderHandle } from "./RecipeReorderHandle";
+import { RecipeActions } from "./RecipeActions";
+import { RecipePasteDialog } from "./RecipePasteDialog";
+import { foldName } from "../domain/ingredients";
 import {
-  ErrorText,
-  UnitSelect,
-  OrderButtons,
-  move,
-  download,
-  Modal,
-} from "./common";
+  parseRecipeIngredient,
+  pastedIngredientLines,
+  pastedIngredientBaseUnit,
+} from "../domain/pastedIngredients";
+import { ErrorText, move, download, Modal } from "./common";
 import { fullBackup } from "../domain/backup";
 import { combineQuantities } from "../domain/units";
 import { InstructionEditor } from "./Instructions";
-import { QuantityDetails } from "./QuantityDetails";
 import { appendPreparationSteps } from "../domain/pastedPreparation";
-import { PastedPreparation } from "./PastedPreparation";
 import { parseSavedForm, rawTagsLimit, recipeDraftSchema } from "../app/schema";
 export function RecipeEditor({
   initial,
   kitchen,
   update,
+  resolvePasteIngredients,
   onClose,
   flush,
   leaving,
@@ -48,6 +50,7 @@ export function RecipeEditor({
   initial: RecipeForm;
   kitchen: Kitchen;
   update: Update;
+  resolvePasteIngredients: (proposed: Ingredient[]) => Promise<Ingredient[]>;
   onClose: (message: string, recipeId?: string) => void;
   flush: () => Promise<void>;
   leaving: boolean;
@@ -67,11 +70,15 @@ export function RecipeEditor({
     [saveError, setSaveError] = useState(""),
     [saving, setSaving] = useState(false),
     [discarding, setDiscarding] = useState(false),
-    [pasting, setPasting] = useState(false),
-    [pasteNotice, setPasteNotice] = useState(""),
+    [pasting, setPasting] = useState<"ingredients" | "steps">(),
+    [quantityId, setQuantityId] = useState<string>(),
+    [dropTarget, setDropTarget] = useState<string>(),
+    [preparationNotice, setPreparationNotice] = useState(""),
     [editorNotice, setEditorNotice] = useState("");
   const latest = useRef(form),
-    pasteButton = useRef<HTMLButtonElement>(null);
+    ingredientPasteButton = useRef<HTMLButtonElement>(null),
+    stepPasteButton = useRef<HTMLButtonElement>(null),
+    editor = useRef<HTMLElement>(null);
   function change(next: RecipeForm) {
     setSaveError("");
     if (Object.keys(errors).length) {
@@ -84,11 +91,15 @@ export function RecipeEditor({
   }
   const patch = (key: keyof RecipeForm, value: unknown) =>
     change({ ...form, [key]: value });
-  const row = (index: number, changes: Partial<FormLine>) =>
-    patch(
-      "ingredients",
-      form.ingredients.map((l, i) => (i === index ? { ...l, ...changes } : l)),
-    );
+  function row(lineId: string, changes: Partial<FormLine>) {
+    const current = latest.current;
+    change({
+      ...current,
+      ingredients: current.ingredients.map((line) =>
+        line.id === lineId ? { ...line, ...changes } : line,
+      ),
+    });
+  }
   function addIngredient() {
     if (form.ingredients.length >= 500) return;
     const next = newLine();
@@ -165,7 +176,9 @@ export function RecipeEditor({
         "Vérifiez les champs indiqués. Vous pouvez revenir à « Mes recettes » et reprendre votre brouillon plus tard.",
       );
       requestAnimationFrame(() =>
-        document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus(),
+        editor.current
+          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+          ?.focus(),
       );
       return;
     }
@@ -183,6 +196,14 @@ export function RecipeEditor({
           ? "Utilisez au plus 100 mots-clés de 250 caractères chacun."
           : "Vérifiez le contenu et les limites du formulaire.",
       );
+      if (invalidTags) {
+        setErrors({
+          tags: "Utilisez au plus 100 mots-clés de 250 caractères chacun.",
+        });
+        requestAnimationFrame(() =>
+          document.getElementById("cookbook-tags")?.focus(),
+        );
+      }
       return;
     }
     setSaving(true);
@@ -223,37 +244,132 @@ export function RecipeEditor({
       setSaving(false);
     }
   }
+  const quantityLine = form.ingredients.find(({ id }) => id === quantityId);
+  function closeQuantity() {
+    setQuantityId(undefined);
+    requestAnimationFrame(() =>
+      document.getElementById(`amount-${quantityId}`)?.focus(),
+    );
+  }
+  function removeIngredient(lineId: string) {
+    const index = form.ingredients.findIndex(({ id }) => id === lineId);
+    const next = form.ingredients[index + 1] ?? form.ingredients[index - 1];
+    setQuantityId(undefined);
+    patch(
+      "ingredients",
+      form.ingredients.filter(({ id }) => id !== lineId),
+    );
+    requestAnimationFrame(() =>
+      document
+        .getElementById(
+          next ? `ingredient-${next.id}` : "cookbook-add-ingredient",
+        )
+        ?.focus(),
+    );
+  }
+  function removeStep(stepId: string) {
+    const index = form.steps.findIndex(({ id }) => id === stepId);
+    const next = form.steps[index + 1] ?? form.steps[index - 1];
+    patch(
+      "steps",
+      form.steps.filter(({ id }) => id !== stepId),
+    );
+    requestAnimationFrame(() =>
+      document
+        .getElementById(next ? `step-${next.id}` : "cookbook-add-step")
+        ?.focus(),
+    );
+  }
+  function closePaste() {
+    const trigger =
+      pasting === "ingredients" ? ingredientPasteButton : stepPasteButton;
+    setPasting(undefined);
+    requestAnimationFrame(() => trigger.current?.focus());
+  }
+
+  async function applyIngredientPaste(preview: string, replace: boolean) {
+    const current = latest.current;
+    const parsed = pastedIngredientLines(preview).map(parseRecipeIngredient);
+    if (!parsed.length) throw new Error("Indiquez au moins un ingrédient.");
+    const invalid = parsed.find(({ problem }) => problem);
+    if (invalid) throw new Error(invalid.problem);
+    const starter =
+      current.ingredients.length === 1 &&
+      !current.ingredients[0].ingredientId &&
+      !current.ingredients[0].amount.trim();
+    const existing = replace || starter ? [] : current.ingredients;
+    if (existing.length + parsed.length > 500)
+      throw new Error("Une recette peut contenir au maximum 500 ingrédients.");
+    const catalog = new Map(
+      kitchen.ingredients.map((item) => [foldName(item.name), item]),
+    );
+    const proposed = new Map<string, Ingredient>();
+    for (const item of parsed) {
+      const key = foldName(item.name);
+      if (!catalog.has(key) && !proposed.has(key))
+        proposed.set(key, {
+          id: id(),
+          name: item.name[0].toLocaleUpperCase("fr-CA") + item.name.slice(1),
+          defaultUnit: pastedIngredientBaseUnit(item.unit),
+          conversionRates: [],
+          packageAmount: null,
+        });
+    }
+    if (proposed.size) {
+      for (const item of await resolvePasteIngredients([...proposed.values()]))
+        catalog.set(foldName(item.name), item);
+    }
+    const added = parsed.map((item): FormLine => ({
+      id: id(),
+      ingredientId: catalog.get(foldName(item.name))!.id,
+      amount: item.amount,
+      kind: item.kind,
+      unit: item.unit,
+    }));
+    change({ ...current, ingredients: [...existing, ...added] });
+    setPasting(undefined);
+    setEditorNotice("Ingrédients importés.");
+    requestAnimationFrame(() =>
+      document.getElementById(`ingredient-${added[0].id}`)?.focus(),
+    );
+  }
+
+  function applyStepPaste(preview: string, replace: boolean) {
+    const current = latest.current;
+    const result = appendPreparationSteps(
+      replace ? { ...current, steps: [] } : current,
+      preview,
+    );
+    change(result.form);
+    setPasting(undefined);
+    setPreparationNotice("Étapes importées.");
+    requestAnimationFrame(() =>
+      document.getElementById(`step-${result.firstStepId}`)?.focus(),
+    );
+  }
+
   return (
-    <section className="editor" inert={leaving}>
+    <section ref={editor} className="cookbook cookbook-editor" inert={leaving}>
       <button
+        type="button"
         className="text-button back"
         disabled={saving}
         onClick={() => void leave()}
       >
         ← Retour à mes recettes
       </button>
-      <div className="page-heading">
-        <div>
-          <h1>
-            {recipeActions.editing
-              ? "Modifier la recette"
-              : "Ajouter une recette"}
-          </h1>
-          <p>
-            Notez ce que vous savez. Vous pourrez compléter le reste plus tard.
-          </p>
-        </div>
-      </div>
+      <h1>
+        {recipeActions.editing ? "Modifier la recette" : "Ajouter une recette"}
+      </h1>
       <form
-        onSubmit={(e) => {
-          e.preventDefault();
+        onSubmit={(event) => {
+          event.preventDefault();
           void save();
         }}
         noValidate
       >
-        <fieldset disabled={saving} style={{ display: "contents" }}>
-          <section className="paper form-stack">
-            <h2>L’essentiel</h2>
+        <fieldset disabled={saving} className="cookbook-editor-fields">
+          <section className="cookbook-form-fields">
             <label>
               Nom de la recette <span className="required">obligatoire</span>
               <input
@@ -261,338 +377,317 @@ export function RecipeEditor({
                 value={form.title}
                 maxLength={250}
                 aria-invalid={!!errors.title}
-                onChange={(e) => patch("title", e.target.value)}
+                onChange={(event) => patch("title", event.target.value)}
                 placeholder="Comment appelez-vous cette recette?"
               />
+              <ErrorText>{errors.title}</ErrorText>
             </label>
-            <ErrorText>{errors.title}</ErrorText>
-            <div className="two-fields">
+            <div className="cookbook-field-pair">
               <label>
                 Nombre de portions <span className="required">obligatoire</span>
                 <input
                   type="text"
+                  inputMode="decimal"
                   maxLength={250}
                   value={form.portions}
                   aria-invalid={!!errors.portions}
-                  onChange={(e) => patch("portions", e.target.value)}
+                  onChange={(event) => patch("portions", event.target.value)}
                   placeholder="Ex. : 4"
                 />
                 <ErrorText>{errors.portions}</ErrorText>
               </label>
-              <label className="check-label favourite-field">
+              <label className="check-label">
                 <input
                   type="checkbox"
                   checked={form.favourite}
-                  onChange={(e) => patch("favourite", e.target.checked)}
+                  onChange={(event) => patch("favourite", event.target.checked)}
                 />
                 Ajouter aux favoris
               </label>
             </div>
             <label>
-              Description <span className="optional">facultative</span>
+              Description
               <textarea
-                rows={2}
+                rows={1}
                 maxLength={20000}
                 value={form.description}
-                onChange={(e) => patch("description", e.target.value)}
+                onChange={(event) => patch("description", event.target.value)}
                 placeholder="Son histoire ou ce qui la rend si bonne."
               />
             </label>
           </section>
-          <section className="paper form-stack">
-            <div className="section-head">
-              <div>
+          <div className="cookbook-columns">
+            <section>
+              <div className="cookbook-heading cookbook-section-heading">
                 <h2>Ingrédients</h2>
-                <p>
-                  Réutilisez les ingrédients de votre cuisine. Exemples de
-                  quantités : 0,5, 1/2, ½ ou 1 1/2.
-                </p>
+                <button
+                  ref={ingredientPasteButton}
+                  type="button"
+                  className="secondary"
+                  onClick={() => setPasting("ingredients")}
+                >
+                  Coller des ingrédients
+                </button>
               </div>
-              <span className="step-badge">01</span>
-            </div>
-            <ErrorText>{errors.ingredients}</ErrorText>
-            {editorNotice && (
-              <p className="notice" role="status">
-                {editorNotice}
-              </p>
-            )}
-            {duplicateIds.map((ingredientId) => {
-              const lines = form.ingredients.filter(
-                (l) => l.ingredientId === ingredientId,
-              );
-              const combined = lines.every((l) => l.kind === "amount")
-                ? combineQuantities(
-                    lines.map((l) => ({ ...l, amount: parseAmount(l.amount) })),
-                    kitchen.preferences.measures,
-                    kitchen.ingredients.find((i) => i.id === ingredientId),
-                  )
-                : null;
-              return (
-                <div className="notice warning" key={ingredientId}>
-                  <p>
-                    {
-                      kitchen.ingredients.find((i) => i.id === ingredientId)
-                        ?.name
-                    }{" "}
-                    figure plusieurs fois.
-                  </p>
-                  {combined && !("error" in combined) ? (
-                    <>
+              <ErrorText>{errors.ingredients}</ErrorText>
+              {editorNotice && (
+                <p className="cookbook-tip" role="status">
+                  {editorNotice}
+                </p>
+              )}
+              {duplicateIds.map((ingredientId) => {
+                const lines = form.ingredients.filter(
+                  (line) => line.ingredientId === ingredientId,
+                );
+                const ingredient = kitchen.ingredients.find(
+                  (item) => item.id === ingredientId,
+                );
+                const combined = lines.every((line) => line.kind === "amount")
+                  ? combineQuantities(
+                      lines.map((line) => ({
+                        ...line,
+                        amount: parseAmount(line.amount),
+                      })),
+                      kitchen.preferences.measures,
+                      ingredient,
+                    )
+                  : null;
+                return (
+                  <div className="notice warning" key={ingredientId}>
+                    <p>{ingredient?.name} figure plusieurs fois.</p>
+                    {combined && !("error" in combined) ? (
+                      <>
+                        <p>
+                          Quantité regroupée proposée :{" "}
+                          {displayNumber(combined.amount)}{" "}
+                          {unitLabel(combined.unit, combined.amount)}. La
+                          première ligne sera conservée.
+                        </p>
+                        <button
+                          type="button"
+                          className="text-button"
+                          onClick={() =>
+                            patch(
+                              "ingredients",
+                              form.ingredients.flatMap((line) =>
+                                line.ingredientId !== ingredientId
+                                  ? [line]
+                                  : line.id === lines[0].id
+                                    ? [
+                                        {
+                                          ...line,
+                                          amount: String(combined.amount),
+                                          unit: combined.unit,
+                                        },
+                                      ]
+                                    : [],
+                              ),
+                            )
+                          }
+                        >
+                          Regrouper les quantités
+                        </button>
+                      </>
+                    ) : (
                       <p>
-                        Quantité regroupée proposée :{" "}
-                        {displayNumber(combined.amount)}{" "}
-                        {unitLabel(combined.unit)}. La première ligne sera
-                        conservée.
+                        Les quantités ne peuvent pas être additionnées.
+                        Choisissez une quantité ou « Au goût », puis retirez les
+                        lignes inutilisées.
                       </p>
-                      <button
-                        type="button"
-                        className="secondary"
-                        onClick={() =>
+                    )}
+                  </div>
+                );
+              })}
+              <ol className="cookbook-editor-list">
+                {form.ingredients.map((line, index) => (
+                  <li
+                    key={line.id}
+                    data-row-id={line.id}
+                    data-drop-target={dropTarget === line.id}
+                  >
+                    <span className="cookbook-row-number" aria-hidden="true">
+                      {index + 1}
+                    </span>
+                    <div>
+                      <RecipeIngredientInput
+                        id={`ingredient-${line.id}`}
+                        index={index}
+                        ingredients={kitchen.ingredients}
+                        value={line.ingredientId}
+                        invalid={!!errors[`ingredient-${index}`]}
+                        onSelect={(ingredientId, created) =>
+                          chooseIngredient(line.id, ingredientId, created)
+                        }
+                        onCreate={(ingredient) =>
+                          update(() => ({ ingredients: { put: [ingredient] } }))
+                        }
+                      />
+                      <ErrorText>{errors[`ingredient-${index}`]}</ErrorText>
+                      <ErrorText>{errors[`amount-${index}`]}</ErrorText>
+                    </div>
+                    <button
+                      type="button"
+                      id={`amount-${line.id}`}
+                      className={`cookbook-quantity${line.kind === "taste" ? " cookbook-qualitative" : ""}`}
+                      aria-label={`Quantité de l’ingrédient ${index + 1} : ${recipeQuantityLabel(line)}`}
+                      aria-haspopup="dialog"
+                      aria-invalid={!!errors[`amount-${index}`]}
+                      onClick={() => setQuantityId(line.id)}
+                    >
+                      {recipeQuantityLabel(line)}
+                    </button>
+                    <RecipeReorderHandle
+                      rowId={line.id}
+                      index={index}
+                      length={form.ingredients.length}
+                      noun="l’ingrédient"
+                      onPreview={setDropTarget}
+                      onMove={(to) =>
+                        patch("ingredients", move(form.ingredients, index, to))
+                      }
+                    />
+                  </li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                id="cookbook-add-ingredient"
+                className="text-button"
+                disabled={form.ingredients.length >= 500}
+                onClick={addIngredient}
+              >
+                + Ajouter un ingrédient
+              </button>
+            </section>
+            <section>
+              <div className="cookbook-heading cookbook-section-heading">
+                <h2>Préparation</h2>
+                <button
+                  ref={stepPasteButton}
+                  type="button"
+                  className="secondary"
+                  onClick={() => setPasting("steps")}
+                >
+                  Coller des étapes
+                </button>
+              </div>
+              <ErrorText>{errors.steps}</ErrorText>
+              <p role="status" className="cookbook-tip">
+                {preparationNotice}
+              </p>
+              <ol className="cookbook-editor-list cookbook-editor-steps">
+                {form.steps.map((step, index) => (
+                  <li
+                    key={step.id}
+                    data-row-id={step.id}
+                    data-drop-target={dropTarget === step.id}
+                  >
+                    <span className="cookbook-row-number" aria-hidden="true">
+                      {index + 1}
+                    </span>
+                    <div
+                      onKeyDown={(event) => {
+                        if (
+                          event.key === "Enter" &&
+                          (event.ctrlKey || event.metaKey)
+                        ) {
+                          event.preventDefault();
+                          addStep();
+                        }
+                      }}
+                    >
+                      <InstructionEditor
+                        compact
+                        step={step}
+                        index={index}
+                        error={errors[`step-${index}`]}
+                        onChange={(next) =>
                           patch(
-                            "ingredients",
-                            form.ingredients.flatMap((l) =>
-                              l.ingredientId !== ingredientId
-                                ? [l]
-                                : l.id === lines[0].id
-                                  ? [
-                                      {
-                                        ...l,
-                                        amount: String(combined.amount),
-                                        unit: combined.unit,
-                                      },
-                                    ]
-                                  : [],
+                            "steps",
+                            form.steps.map((item) =>
+                              item.id === step.id ? next : item,
                             ),
                           )
                         }
+                      />
+                    </div>
+                    <div className="cookbook-step-actions">
+                      <button
+                        type="button"
+                        className="cookbook-remove-step"
+                        aria-label={`Supprimer l’étape ${index + 1}`}
+                        title="Supprimer l’étape"
+                        onClick={() => removeStep(step.id)}
                       >
-                        Regrouper les quantités
+                        ×
                       </button>
-                    </>
-                  ) : (
-                    <p>
-                      Les quantités ne peuvent pas être additionnées. Choisissez
-                      explicitement une quantité ou « Au goût », puis retirez
-                      les lignes inutilisées. Le brouillon reste disponible.
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-            {form.ingredients.map((l, n) => (
-              <div className="entry-row ingredient-card" key={l.id}>
-                <div className="ingredient-card-fields">
-                  <IngredientPicker
-                    buttonId={`ingredient-${l.id}`}
-                    index={n}
-                    ingredients={kitchen.ingredients}
-                    value={l.ingredientId}
-                    onChange={(ingredientId, created) =>
-                      chooseIngredient(l.id, ingredientId, created)
-                    }
-                    onCreate={(i) =>
-                      update(() => ({ ingredients: { put: [i] } }))
-                    }
-                  />
-                  <ErrorText>{errors[`ingredient-${n}`]}</ErrorText>
-                  <div className="quantity-row">
-                    <label>
-                      Type de quantité
-                      <select
-                        aria-label={`Type de quantité de l’ingrédient ${n + 1}`}
-                        value={l.kind}
-                        onChange={(e) =>
-                          row(n, { kind: e.target.value as "amount" | "taste" })
+                      <RecipeReorderHandle
+                        rowId={step.id}
+                        index={index}
+                        length={form.steps.length}
+                        noun="l’étape"
+                        onPreview={setDropTarget}
+                        onMove={(to) =>
+                          patch("steps", move(form.steps, index, to))
                         }
-                      >
-                        <option value="amount">Quantité mesurée</option>
-                        <option value="taste">Au goût</option>
-                      </select>
-                    </label>
-                    {l.kind === "amount" && (
-                      <>
-                        <label>
-                          Quantité
-                          <input
-                            id={`amount-${l.id}`}
-                            aria-label={`Quantité de l’ingrédient ${n + 1}`}
-                            type="text"
-                            maxLength={250}
-                            value={l.amount}
-                            aria-invalid={!!errors[`amount-${n}`]}
-                            onChange={(e) => row(n, { amount: e.target.value })}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter") {
-                                e.preventDefault();
-                                addIngredient();
-                              }
-                            }}
-                          />
-                        </label>
-                        <UnitSelect
-                          ariaLabel={`Unité de l’ingrédient ${n + 1}`}
-                          value={l.unit}
-                          onChange={(unit) =>
-                            row(n, {
-                              unit,
-                            })
-                          }
-                        />
-                      </>
-                    )}
-                  </div>
-                  <ErrorText>{errors[`amount-${n}`]}</ErrorText>
-                </div>
-                <div className="ingredient-footer">
-                  {l.kind === "amount" && (
-                    <QuantityDetails
-                      compact
-                      update={update}
-                      kitchen={kitchen}
-                      ingredientId={l.ingredientId}
-                      quantity={{ ...l, amount: parseAmount(l.amount) }}
-                    />
-                  )}
-                  <OrderButtons
-                    index={n}
-                    length={form.ingredients.length}
-                    noun="ingredient"
-                    onMove={(to) =>
-                      patch("ingredients", move(form.ingredients, n, to))
-                    }
-                    onRemove={() =>
-                      patch(
-                        "ingredients",
-                        form.ingredients.filter((_, i) => i !== n),
-                      )
-                    }
-                  />
-                </div>
-              </div>
-            ))}
-            <button
-              type="button"
-              className="add-row"
-              disabled={form.ingredients.length >= 500}
-              onClick={addIngredient}
-            >
-              + Ajouter un ingrédient
-            </button>
-          </section>
-          <section className="paper form-stack">
-            <div className="section-head">
-              <div>
-                <h2>Préparation</h2>
-                <p>
-                  Une étape claire à la fois. La durée et la température sont
-                  reconnues automatiquement dans le texte (ex. : 20 min à 180 °C
-                  ou 350 °F). À la lecture, les températures suivent vos
-                  réglages d’unité et d’arrondi. Le texte saisi reste conservé.
-                  Une recette qui mélange °C et °F garde ses températures telles
-                  qu’elles sont écrites. Chaque étape peut contenir jusqu’à 20
-                  000 caractères.
-                </p>
-              </div>
-              <span className="step-badge">02</span>
-            </div>
-            <ErrorText>{errors.steps}</ErrorText>
-            <div className="actions">
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ol>
               <button
-                ref={pasteButton}
                 type="button"
-                className="secondary"
-                disabled={saving}
-                onClick={() => setPasting(true)}
+                id="cookbook-add-step"
+                className="text-button"
+                disabled={form.steps.length >= 500}
+                onClick={addStep}
               >
-                Coller des étapes
+                + Ajouter une étape
               </button>
-            </div>
-            <p role="status" className="small muted">
-              {pasteNotice}
-            </p>
-            {form.steps.map((s, n) => (
-              <div className="entry-row" key={s.id}>
-                <div
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
-                      e.preventDefault();
-                      addStep();
-                    }
-                  }}
-                >
-                  <InstructionEditor
-                    step={s}
-                    index={n}
-                    error={errors[`step-${n}`]}
-                    onChange={(next) =>
-                      patch(
-                        "steps",
-                        form.steps.map((v) => (v.id === s.id ? next : v)),
-                      )
-                    }
-                  />
-                </div>
-                <OrderButtons
-                  index={n}
-                  length={form.steps.length}
-                  noun="step"
-                  onMove={(to) => patch("steps", move(form.steps, n, to))}
-                  onRemove={() => {
-                    change({
-                      ...form,
-                      steps: form.steps.filter((v) => v.id !== s.id),
-                    });
-                  }}
-                />
-              </div>
-            ))}
-            <button
-              type="button"
-              className="add-row"
-              disabled={form.steps.length >= 500}
-              onClick={addStep}
-            >
-              + Ajouter une étape
-            </button>
-          </section>
-          <section className="paper form-stack">
-            <h2>
-              Les petits détails <span className="optional">facultatifs</span>
-            </h2>
+            </section>
+          </div>
+          <section className="cookbook-form-fields">
+            <h2>Les petits détails</h2>
             <label>
               Notes
               <textarea
                 maxLength={20000}
                 value={form.notes}
-                onChange={(e) => patch("notes", e.target.value)}
-                rows={3}
+                rows={1}
+                placeholder="Conseils, variantes ou rappels…"
+                onChange={(event) => patch("notes", event.target.value)}
               />
             </label>
-            <label>
-              Mots-clés{" "}
-              <span className="optional">séparés par des virgules</span>
-              <input
-                maxLength={rawTagsLimit}
-                value={form.tags}
-                onChange={(e) => patch("tags", e.target.value)}
-                placeholder="Soir de semaine, recette familiale"
-              />
-            </label>
-            <label>
-              Source ou auteur
-              <input
-                maxLength={20000}
-                value={form.source}
-                onChange={(e) => patch("source", e.target.value)}
-                placeholder="Un livre, une personne ou le lien d’origine"
-              />
-            </label>
+            <div className="cookbook-field-pair">
+              <label>
+                Mots-clés{" "}
+                <span className="optional">séparés par des virgules</span>
+                <input
+                  id="cookbook-tags"
+                  maxLength={rawTagsLimit}
+                  value={form.tags}
+                  aria-invalid={!!errors.tags}
+                  onChange={(event) => patch("tags", event.target.value)}
+                  placeholder="Soir de semaine, recette familiale"
+                />
+                <ErrorText>{errors.tags}</ErrorText>
+              </label>
+              <label>
+                Source ou auteur
+                <input
+                  maxLength={20000}
+                  value={form.source}
+                  onChange={(event) => patch("source", event.target.value)}
+                  placeholder="Un livre, une personne ou le lien d’origine"
+                />
+              </label>
+            </div>
           </section>
-          <div className="save-bar">
-            <div>
+          <RecipeActions>
+            <span className="cookbook-draft-status">
               <strong role="status">
                 {saving
-                  ? "Enregistrement de la recette…"
+                  ? "Enregistrement…"
                   : draftState === "saving"
                     ? "Enregistrement du brouillon…"
                     : draftState === "unsaved"
@@ -604,17 +699,16 @@ export function RecipeEditor({
               <small>
                 Revenez à « Mes recettes » pour continuer plus tard.
               </small>
-            </div>
+            </span>
             <div className="actions">
               <button
                 type="button"
                 className="text-button danger"
-                disabled={saving}
                 onClick={() => setDiscarding(true)}
               >
                 Abandonner le brouillon
               </button>
-              <button type="submit" className="primary" disabled={saving}>
+              <button type="submit" className="primary">
                 Enregistrer la recette
               </button>
             </div>
@@ -643,13 +737,16 @@ export function RecipeEditor({
                 Télécharger une copie du brouillon (JSON)
               </button>
             )}
-          </div>
+          </RecipeActions>
         </fieldset>
       </form>
       {discarding && (
         <Modal
           title="Abandonner le brouillon ?"
-          onClose={() => setDiscarding(false)}
+          onClose={() => {
+            if (!saving) setDiscarding(false);
+          }}
+          className="cookbook-dialog"
         >
           <p>
             Les modifications en cours seront perdues. Les recettes déjà
@@ -657,6 +754,7 @@ export function RecipeEditor({
           </p>
           <div className="actions">
             <button
+              type="button"
               className="secondary"
               disabled={saving}
               onClick={() => setDiscarding(false)}
@@ -664,6 +762,7 @@ export function RecipeEditor({
               Continuer la rédaction
             </button>
             <button
+              type="button"
               className="danger-button"
               disabled={saving}
               onClick={() => void discard()}
@@ -673,23 +772,31 @@ export function RecipeEditor({
           </div>
         </Modal>
       )}
+      {quantityLine && (
+        <RecipeQuantity
+          line={quantityLine}
+          kitchen={kitchen}
+          update={update}
+          onChange={(changes) => row(quantityLine.id, changes)}
+          onClose={closeQuantity}
+          onRemove={() => removeIngredient(quantityLine.id)}
+          onNext={() => {
+            if (form.ingredients.length >= 500) closeQuantity();
+            else {
+              setQuantityId(undefined);
+              addIngredient();
+            }
+          }}
+        />
+      )}
       {pasting && (
-        <PastedPreparation
-          onClose={() => {
-            setPasting(false);
-            requestAnimationFrame(() => pasteButton.current?.focus());
-          }}
-          onApply={(preview) => {
-            const result = appendPreparationSteps(latest.current, preview);
-            change(result.form);
-            setPasteNotice(
-              `${result.count} ${result.count === 1 ? "étape ajoutée" : "étapes ajoutées"}. Vérifiez les instructions avant d’enregistrer la recette.`,
-            );
-            setPasting(false);
-            requestAnimationFrame(() =>
-              document.getElementById(`step-${result.firstStepId}`)?.focus(),
-            );
-          }}
+        <RecipePasteDialog
+          section={pasting}
+          ingredients={kitchen.ingredients}
+          onClose={closePaste}
+          onApply={
+            pasting === "ingredients" ? applyIngredientPaste : applyStepPaste
+          }
         />
       )}
     </section>

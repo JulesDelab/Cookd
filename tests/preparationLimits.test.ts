@@ -14,10 +14,60 @@ import {
   appendPreparationSteps,
 } from "../src/domain/pastedPreparation";
 import { InstructionEditor } from "../src/ui/Instructions";
+import {
+  parseRecipeIngredient,
+  pastedIngredientLines,
+} from "../src/domain/pastedIngredients";
 import { fixture } from "./fixtures";
 
 const atLimit = "x".repeat(MAX_PREPARATION_TEXT_LENGTH);
 const tooLong = atLimit + "x";
+
+test("ingredient paste accepts list headings and interprets amounts and taste", () => {
+  const preview = pastedIngredientLines(
+    [
+      "**Ingredients**",
+      "- 1½ cups de farine",
+      "- Lait : 0,5 L",
+      "- 1/4 kg de sucre",
+      "- [ ] Sel to taste",
+      "5. 2 c. à thé de vanille",
+    ].join("\r\n"),
+  );
+  assert.deepEqual(
+    preview.map((line) => {
+      const { name, amount, unit, kind, problem } = parseRecipeIngredient(line);
+      assert.equal(problem, "");
+      return [name, amount, unit, kind];
+    }),
+    [
+      ["farine", "1½", "cup", "amount"],
+      ["Lait", "500", "ml", "amount"],
+      ["sucre", "250", "g", "amount"],
+      ["Sel", "", "piece", "taste"],
+      ["vanille", "2", "tsp", "amount"],
+    ],
+  );
+  assert.deepEqual(
+    pastedIngredientLines("## Ingrédients (pour 4) :\n\n- Sel"),
+    ["- Sel"],
+  );
+  assert.match(parseRecipeIngredient("2 oz de farine").problem, /unité/);
+  assert.match(parseRecipeIngredient("1/0 tasse de lait").problem, /positive/);
+});
+
+test("preparation paste recognizes unnumbered steps with or without bullets", () => {
+  assert.deepEqual(
+    parsePreparationText(
+      "Directions\nMélanger la sauce\n- Verser sur les pâtes\nCuire 10 min",
+    ),
+    ["Mélanger la sauce", "Verser sur les pâtes", "Cuire 10 min"],
+  );
+  assert.deepEqual(
+    parsePreparationText("- Égoutter les pâtes\n- Dresser les assiettes"),
+    ["Égoutter les pâtes", "Dresser les assiettes"],
+  );
+});
 
 function draftAtLimit() {
   const form = newForm();

@@ -1,4 +1,6 @@
+import { useLayoutEffect, useRef } from "react";
 import { type Step, MAX_PREPARATION_TEXT_LENGTH } from "../domain/model";
+import { preparationCues } from "../domain/recipeInformation";
 import {
   canConvertPreparationTemperatures,
   displayTemperatures,
@@ -49,19 +51,43 @@ export function InstructionEditor({
   index,
   onChange,
   error,
+  compact = false,
 }: {
   step: Step;
   index: number;
   onChange: (step: Step) => void;
   error?: string;
+  compact?: boolean;
 }) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    if (!compact || CSS.supports("field-sizing", "content")) return;
+    const textarea = field.current!;
+    const grow = () => {
+      textarea.style.height = "auto";
+      textarea.style.height = textarea.scrollHeight + 2 + "px";
+    };
+    grow();
+    let width = textarea.offsetWidth;
+    const observer = new ResizeObserver(() => {
+      if (width === textarea.offsetWidth) return;
+      width = textarea.offsetWidth;
+      grow();
+    });
+    observer.observe(textarea);
+    return () => observer.disconnect();
+  }, [step.text, compact]);
+  const cues = compact ? preparationCues(step.text) : [];
   return (
     <div className="instruction-composer form-stack">
       <label>
-        Étape {index + 1}
+        <span className={compact ? "sr-only" : undefined}>
+          Étape {index + 1}
+        </span>
         <textarea
+          ref={field}
           id={`step-${step.id}`}
-          rows={3}
+          rows={compact ? 1 : 3}
           maxLength={MAX_PREPARATION_TEXT_LENGTH}
           value={step.text}
           aria-invalid={!!error}
@@ -75,6 +101,16 @@ export function InstructionEditor({
       <div id={`step-error-${step.id}`}>
         <ErrorText>{error}</ErrorText>
       </div>
+      {!!cues.length && (
+        <div
+          className="cookbook-cues"
+          aria-label="Durées et températures reconnues"
+        >
+          {cues.map((cue, index) => (
+            <span key={index}>{cue}</span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

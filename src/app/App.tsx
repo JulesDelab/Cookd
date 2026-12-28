@@ -5,6 +5,7 @@ import {
   newForm,
   recipeToForm,
   type RecipeForm,
+  type Ingredient as EditorIngredient,
 } from "../domain/model";
 import { errorMessage } from "../messages";
 import { DraftAutosave, type AutosaveState } from "../storage/autosave";
@@ -24,7 +25,12 @@ import {
 import { IngredientManagement, PantrySection } from "./PantrySection";
 import { MealPlanning } from "./MealPlanning";
 import { saveCookingSession, type PreferenceState } from "./planning";
-import { RecipeBook, RecipeDetails, type RecipePage } from "./RecipeBook";
+import {
+  pagesTogether,
+  RecipeBook,
+  RecipeDetails,
+  type RecipePage,
+} from "./RecipeBook";
 import { readEmailLink, SignIn } from "./SignIn";
 import {
   editorIngredient,
@@ -177,6 +183,7 @@ function Kitchen({
   );
   const avatar = useAvatar(account, request);
   const [page, setPage] = useState<RecipePage>();
+  const [pageError, setPageError] = useState("");
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [preferences, setPreferences] = useState<PreferenceState>();
   const [storedDraft, setStoredDraft] = useState<DraftState>();
@@ -346,6 +353,7 @@ function Kitchen({
       request<DraftState>("draft"),
     ]);
     setPage(recipes);
+    setPageError("");
     setIngredients(picker);
     setPreferences(settings);
     acceptDraft(latest);
@@ -423,23 +431,8 @@ function Kitchen({
       { revision: current.revision, draft: { base, form } },
     );
     acceptDraft({ revision: result.revision, draft: null });
-    setPage(
-      (page) =>
-        page && {
-          ...page,
-          items: [
-            {
-              ...result.recipe,
-              ingredientCount: result.recipe.ingredients.length,
-              ingredientPreview: result.recipe.ingredients
-                .slice(0, 3)
-                .map((line) => line.ingredientId),
-            },
-            ...page.items.filter((recipe) => recipe.id !== result.recipe.id),
-          ],
-        },
-    );
     setRecipe(result.recipe);
+    await refreshRecipePage();
     return result.recipe.id;
   }
 
@@ -553,6 +546,27 @@ function Kitchen({
     }
   };
 
+  async function resolvePasteIngredients(proposed: EditorIngredient[]) {
+    const resolved = await action(async () => {
+      const saved = await request<Ingredient[]>(
+        "ingredients/paste",
+        "POST",
+        proposed,
+      );
+      setIngredients((list) => {
+        const byId = new Map(list.map((item) => [item.id, item]));
+        for (const item of saved) byId.set(item.id, item);
+        return [...byId.values()].sort((a, b) =>
+          a.name.localeCompare(b.name, "fr-CA"),
+        );
+      });
+      return saved.map(editorIngredient);
+    }, true);
+    if (!resolved)
+      throw new Error("Attendez la fin de l’enregistrement en cours.");
+    return resolved;
+  }
+
   function open(id: string) {
     openRoute({ screen: "recipe", id });
   }
@@ -566,6 +580,15 @@ function Kitchen({
     });
   }
 
+  async function refreshRecipePage() {
+    try {
+      setPage(await request<RecipePage>("recipes"));
+      setPageError("");
+    } catch (error) {
+      setPageError(errorMessage(error));
+    }
+  }
+
   function more() {
     const cursor = page?.nextCursor;
     if (!cursor) return;
@@ -573,16 +596,7 @@ function Kitchen({
       const next = await request<RecipePage>(
         "recipes?cursor=" + encodeURIComponent(cursor),
       );
-      setPage((previous) => ({
-        ...next,
-        items: [
-          ...(previous?.items ?? []),
-          ...next.items.filter(
-            (item) =>
-              !previous?.items.some((displayed) => displayed.id === item.id),
-          ),
-        ],
-      }));
+      setPage((previous) => pagesTogether(previous, next));
     });
   }
 
@@ -725,6 +739,7 @@ function Kitchen({
             initial={editor.form}
             kitchen={kitchen}
             update={update}
+            resolvePasteIngredients={resolvePasteIngredients}
             flush={() => autosave.flush()}
             leaving={navigation.leaving}
             scheduleDraft={schedule}
@@ -781,7 +796,7 @@ function Kitchen({
         ) : view === "recipes" ? (
           detail ? (
             <RecipeDetails
-              key={detail.id + ":" + detail.updatedAt}
+              key={detail.id}
               recipe={detail}
               kitchen={kitchen}
               busy={busy}
@@ -811,6 +826,7 @@ function Kitchen({
                         ),
                       },
                   );
+                  await refreshRecipePage();
                   if (navigation.isCurrent(route)) {
                     navigation.navigate({ screen: "recipes" }, true);
                     setNotice("Recette supprimée.");
@@ -824,9 +840,8 @@ function Kitchen({
               page={page}
               kitchen={kitchen}
               actionError={error}
-              dismissActionError={(message) =>
-                setError((current) => (current === message ? "" : current))
-              }
+              pageError={pageError}
+              retryPage={() => void action(refreshRecipePage)}
               draftTitle={storedDraft.draft?.form.title}
               busy={busy}
               query={query}

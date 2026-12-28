@@ -1,6 +1,8 @@
 import { id, type RecipeForm, MAX_PREPARATION_TEXT_LENGTH } from "./model";
 
 const maxSteps = 500;
+const instructionStart =
+  /^(?:ajouter|m[ée]langer|cuire|faire|verser|servir|pr[ée]chauffer|incorporer|add|mix|bake|cook|serve|preheat|stir)\b/iu;
 
 function checkLength(input: string) {
   if (input.length > MAX_PREPARATION_TEXT_LENGTH)
@@ -53,7 +55,9 @@ export function parsePreparationText(input: string): string[] {
     if (
       !line ||
       /^#{1,6}(?:\s|$)/.test(line) ||
-      /^(?:pr[ée]paration|[ée]tapes|instructions)\s*:?$/iu.test(line) ||
+      /^(?:pr[ée]paration|[ée]tapes?|instructions?|m[ée]thode|directions?|steps|method)\s*:?$/iu.test(
+        line,
+      ) ||
       /^[_*`#=-]+$/.test(line) ||
       setextHeading
     ) {
@@ -61,6 +65,7 @@ export function parsePreparationText(input: string): string[] {
       if (setextHeading) index++;
       continue;
     }
+    if (instructionStart.test(line)) flush();
     paragraph.push(line);
   }
   flush();
