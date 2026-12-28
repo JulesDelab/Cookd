@@ -1,5 +1,17 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  type ReactNode,
+} from "react";
 import { type Unit, units } from "../domain/model";
+
+export const DialogAnnouncementContext = createContext<{
+  message: string;
+  id: number;
+  visible: boolean;
+} | null>(null);
 
 export function Loader({ label = "Chargement" }: { label?: string }) {
   return (
@@ -16,13 +28,16 @@ export function Modal({
   onClose,
   className,
   dismissBackdrop = false,
+  showVisualAnnouncements = true,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
   dismissBackdrop?: boolean;
+  showVisualAnnouncements?: boolean;
 }) {
+  const announcement = useContext(DialogAnnouncementContext);
   const ref = useRef<HTMLDialogElement>(null),
     close = useRef(onClose);
   close.current = onClose;
@@ -70,6 +85,19 @@ export function Modal({
           ×
         </button>
       </header>
+      {announcement && (
+        <div
+          role="status"
+          aria-atomic="true"
+          className={
+            announcement.visible && showVisualAnnouncements
+              ? "notice"
+              : "sr-only"
+          }
+        >
+          <span key={announcement.id}>{announcement.message}</span>
+        </div>
+      )}
       {children}
     </dialog>
   );

@@ -10,6 +10,7 @@ import {
 import { defaultPreferences } from "../src/domain/model";
 import { temperatureText } from "../src/domain/display";
 import { InstructionView, InstructionEditor } from "../src/ui/Instructions";
+import { RecipeInformation } from "../src/ui/RecipeInformation";
 import { RecipeDetails } from "../src/app/RecipeBook";
 import { savedRecipeSchema } from "../src/app/schema";
 import { fullBackup } from "../src/domain/backup";
@@ -36,6 +37,8 @@ function renderDetails(kitchen: ReturnType<typeof fixture>) {
       back() {},
       edit() {},
       toggleFavourite() {},
+      startTimer() {},
+      activeTimerSources: new Set<string>(),
       reload() {},
       async remove() {},
       async request() {
@@ -209,10 +212,9 @@ test("mixed units around an ingredient hint disable conversion on both sides", (
   assert.match(markup, /class="ingredient-mention"/);
 });
 
-test("conversion uses the units across every preparation step, excluding notes and descriptions", () => {
+test("conversion uses the units across every preparation step and leaves notes literal", () => {
   const kitchen = fixture();
   const recipe = kitchen.recipes[0];
-  recipe.description = "Description : 400F";
   recipe.notes = "Notes : 400F";
   recipe.steps = [
     { id: "first", text: "Préchauffer à 181,5C." },
@@ -230,7 +232,6 @@ test("conversion uses the units across every preparation step, excluding notes a
   const markup = renderDetails(kitchen);
   assert.match(markup, /Préchauffer à 360 °F\./);
   assert.match(markup, /Puis cuire à 390 °F\./);
-  assert.match(markup, /Description : 400F/);
   assert.match(markup, /Notes : 400F/);
   assert.equal(canConvertPreparationTemperatures([]), false);
 });
@@ -258,7 +259,7 @@ test("unrelated values, malformed tokens and unsupported units remain literal wi
 
 test("surrounding wording, newlines, quantities and markup stay intact alongside ingredient hints", () => {
   const text =
-    "  Farine : 250 g.\nCuire 20 min à 200°C. <script>alert(1)</script>  ";
+    "  Farine : 250 g.\nCuire 15 a 20 minutes à 200°C. <script>alert(1)</script>  ";
   const step = { id: "step", text };
   const before = structuredClone(step);
   const markup = renderToStaticMarkup(
@@ -266,11 +267,19 @@ test("surrounding wording, newlines, quantities and markup stay intact alongside
       step,
       preferences: preferences("F"),
       ingredients: [{ lineId: "flour", name: "Farine", quantity: "250 g" }],
+      timerControls: {
+        recipeId: "recipe",
+        activeSources: new Set<string>(),
+        start() {},
+      },
     }),
   );
   assert.match(markup, /class="ingredient-mention"/);
   assert.match(markup, /Quantité pour « Farine »/);
-  assert.match(markup, /250 g\.\nCuire 20 min à 390 °F\./);
+  assert.match(
+    markup,
+    /250 g\.\nCuire <button[^>]+>15 a 20 minutes<\/button> à 390 °F\./,
+  );
   assert.ok(markup.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
   assert.match(markup, /  <button/);
   assert.match(markup, /&lt;\/script&gt;  <\/p>/);
@@ -281,8 +290,7 @@ test("preference changes re-render preparation and preserve the saved recipe and
   const kitchen = fixture();
   const recipe = kitchen.recipes[0];
   recipe.steps = [{ id: "oven", text: "Cheddar : cuire à 200C." }];
-  recipe.description = "Description originale : 200C";
-  recipe.notes = "Notes originales : 200C";
+  recipe.notes = "Description originale : 200C\n\nNotes originales : 200C";
   const original = structuredClone(recipe);
   kitchen.preferences = preferences("F");
   const markup = renderDetails(kitchen);
@@ -302,4 +310,67 @@ test("preference changes re-render preparation and preserve the saved recipe and
     }),
   );
   assert.match(editor, /Cheddar : cuire à 200C./);
+});
+
+test("recipe details show the four facts together above the ingredient and preparation sections", () => {
+  const kitchen = fixture();
+  kitchen.recipes[0].steps = [{ id: "oven", text: "Cuire 20 min à 200C." }];
+  kitchen.recipes[0].prepMinutes = 0;
+  kitchen.recipes[0].cookMinutes = 30;
+  const markup = renderDetails(kitchen);
+  const start = markup.indexOf('class="recipe-information"');
+  const end = markup.indexOf('class="cookbook-columns"');
+  assert.ok(start >= 0 && start < end);
+  const facts = markup.slice(start, end);
+  assert.match(facts, /Préparation<\/span><span[^>]*>0\u00a0min/);
+  assert.match(facts, /Cuisson<\/span><span[^>]*>30\u00a0min/);
+  assert.match(facts, /Portions?<\/span><span[^>]*>\d+/);
+  assert.match(facts, /Ingrédients?<\/span><span[^>]*>\d+/);
+  assert.doesNotMatch(
+    markup.slice(end),
+    /class="recipe-information"|0\u00a0min|30\u00a0min/,
+  );
+  assert.doesNotMatch(markup, /Durées et températures/);
+  assert.match(markup, /<button[^>]+>20 min<\/button> à 200 °C/);
+});
+
+test("cookbook facts leave the bottom left, top left and bottom right empty in order", () => {
+  const factSlots = (
+    prepMinutes?: number,
+    cookMinutes?: number,
+    ingredientCount?: number,
+  ) =>
+    [
+      ...renderToStaticMarkup(
+        createElement(RecipeInformation, {
+          cookbook: true,
+          portions: 4,
+          prepMinutes,
+          cookMinutes,
+          ingredientCount,
+        }),
+      ).matchAll(
+        /data-fact-slot="([^"]+)"[^>]*>.*?recipe-information-label">([^<]+)/g,
+      ),
+    ].map(([, slot, label]) => [slot, label]);
+
+  const counts = [
+    ["top-right", "Portions"],
+    ["bottom-right", "Ingrédients"],
+  ];
+  assert.deepEqual(factSlots(15, 30, 7), [
+    ...counts,
+    ["top-left", "Préparation"],
+    ["bottom-left", "Cuisson"],
+  ]);
+  assert.deepEqual(factSlots(15, undefined, 7), [
+    ...counts,
+    ["top-left", "Préparation"],
+  ]);
+  assert.deepEqual(factSlots(undefined, 30, 7), [
+    ...counts,
+    ["top-left", "Cuisson"],
+  ]);
+  assert.deepEqual(factSlots(undefined, undefined, 7), counts);
+  assert.deepEqual(factSlots(), [counts[0]]);
 });

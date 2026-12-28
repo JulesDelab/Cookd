@@ -5,11 +5,19 @@ import {
   quantityIncrements,
   temperatureIncrements,
   MAX_PREPARATION_TEXT_LENGTH,
+  MAX_RECIPE_TIME_MINUTES,
+  MAX_RECIPE_NOTES_LENGTH,
 } from "./model";
-const text = z.string().max(20000),
-  short = z.string().max(250),
+const short = z.string().max(250),
   identifier = z.string().min(1).max(100);
 const positive = z.number().finite().positive().max(1e9);
+export const recipeTimeMinutesSchema = z
+  .number()
+  .int()
+  .nonnegative()
+  .max(MAX_RECIPE_TIME_MINUTES)
+  .nullable()
+  .optional();
 const baseUnit = z.enum(["g", "ml", "piece"]);
 const unit = z.enum(units);
 const quantityFields = {
@@ -72,16 +80,15 @@ const step = z
 const recipeFields = {
   id: identifier,
   title: short,
-  description: text,
-  notes: text,
-  source: text,
+  notes: z.string().max(MAX_RECIPE_NOTES_LENGTH),
   favourite: z.boolean(),
 };
 const recipeSchema = z
   .object({
     ...recipeFields,
     portions: positive.nullable(),
-    tags: z.array(short).max(100),
+    prepMinutes: recipeTimeMinutesSchema,
+    cookMinutes: recipeTimeMinutesSchema,
     status: z.enum(["draft", "ready"]),
     ingredients: z.array(line).max(500),
     steps: z.array(step).max(500),
@@ -92,7 +99,8 @@ export const formSchema = z
   .object({
     ...recipeFields,
     portions: short,
-    tags: text,
+    prepMinutes: short.optional(),
+    cookMinutes: short.optional(),
     ingredients: z.array(formLine).max(500),
     steps: z.array(step).max(500),
   })

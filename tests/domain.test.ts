@@ -56,6 +56,32 @@ test("editing a saved recipe creates a valid recoverable form and preserves fiel
   assert.deepEqual({ ...saved, updatedAt: recipeA.updatedAt }, recipeA);
 });
 
+test("optional recipe times round-trip as whole minutes and blank values clear them", () => {
+  const kitchen = fixture();
+  const form = {
+    ...recipeToForm(kitchen.recipes[0]),
+    prepMinutes: " 15 ",
+    cookMinutes: "0",
+  };
+  const recipe = formToRecipe(form, "ready");
+  assert.equal(recipe.prepMinutes, 15);
+  assert.equal(recipe.cookMinutes, 0);
+  assert.equal(recipeToForm(recipe).prepMinutes, "15");
+  assert.equal(recipeToForm(recipe).cookMinutes, "0");
+  kitchen.recipes[0] = recipe;
+  kitchen.draft = { form, updatedAt: recipe.updatedAt };
+  assert.equal(fullBackup(kitchen).data.recipes[0].prepMinutes, 15);
+  assert.equal(fullBackup(kitchen).data.draft?.form.cookMinutes, "0");
+  assert.equal(
+    formToRecipe({ ...form, prepMinutes: "" }, "ready").prepMinutes,
+    null,
+  );
+  for (const invalid of ["-2", "2,5", "15 min", "2147483648"]) {
+    const recipe = formToRecipe({ ...form, cookMinutes: invalid }, "ready");
+    assert.ok(recipeErrors(recipe, kitchen.ingredients).cookMinutes, invalid);
+  }
+});
+
 test("scaling and pantry subtraction respect exact package boundaries and genuine excess", () => {
   const k = fixture();
   k.recipes[0].portions = 6;
@@ -248,8 +274,8 @@ test("dangling references, duplicate IDs and nonfinite quantities are rejected",
 test("the rescue export retains its version and validates its fields", () => {
   const k = fixture();
   const backup = fullBackup(k);
-  assert.equal(backup.version, 5);
-  assert.equal(backup.data.schemaVersion, 5);
+  assert.equal(backup.version, 7);
+  assert.equal(backup.data.schemaVersion, 7);
   assert.deepEqual(Object.keys(backup.data.ingredients[0]).sort(), [
     "conversionRates",
     "defaultUnit",

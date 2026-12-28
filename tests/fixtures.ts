@@ -19,10 +19,7 @@ export const recipeA: Recipe = {
   id: "recipe-a",
   title: "Test A",
   portions: 2,
-  description: "",
   notes: "",
-  tags: [],
-  source: "",
   favourite: false,
   status: "ready",
   ingredients: [

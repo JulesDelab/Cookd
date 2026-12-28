@@ -7,6 +7,7 @@ import {
   type Ingredient,
   type RecipeForm,
   type FormLine,
+  MAX_RECIPE_NOTES_LENGTH,
   newLine,
   id,
   formToRecipe,
@@ -19,6 +20,7 @@ import { RecipeIngredientInput } from "./RecipeIngredientInput";
 import { RecipeQuantity, recipeQuantityLabel } from "./RecipeQuantity";
 import { RecipeReorderHandle } from "./RecipeReorderHandle";
 import { RecipeActions } from "./RecipeActions";
+import { RecipeFavouriteButton } from "./RecipeFavouriteButton";
 import { RecipePasteDialog } from "./RecipePasteDialog";
 import { foldName } from "../domain/ingredients";
 import {
@@ -31,7 +33,7 @@ import { fullBackup } from "../domain/backup";
 import { combineQuantities } from "../domain/units";
 import { InstructionEditor } from "./Instructions";
 import { appendPreparationSteps } from "../domain/pastedPreparation";
-import { parseSavedForm, rawTagsLimit, recipeDraftSchema } from "../app/schema";
+import { parseSavedForm, recipeDraftSchema } from "../app/schema";
 export function RecipeEditor({
   initial,
   kitchen,
@@ -46,6 +48,7 @@ export function RecipeEditor({
   draftState,
   draftError,
   recipeActions,
+  onSaveBarHeightChange,
 }: {
   initial: RecipeForm;
   kitchen: Kitchen;
@@ -59,6 +62,7 @@ export function RecipeEditor({
   draftSaved: () => void;
   draftState: AutosaveState;
   draftError: string;
+  onSaveBarHeightChange: (height: number) => void;
   recipeActions: {
     editing: boolean;
     save: (currentForm: () => RecipeForm) => Promise<string>;
@@ -188,22 +192,7 @@ export function RecipeEditor({
     });
     const parsed = raw.success ? parseSavedForm(raw.data.form) : raw;
     if (!parsed.success) {
-      const invalidTags = parsed.error.issues.some(
-        ({ path }) => path[0] === "tags" || path[1] === "tags",
-      );
-      setSaveError(
-        invalidTags
-          ? "Utilisez au plus 100 mots-clés de 250 caractères chacun."
-          : "Vérifiez le contenu et les limites du formulaire.",
-      );
-      if (invalidTags) {
-        setErrors({
-          tags: "Utilisez au plus 100 mots-clés de 250 caractères chacun.",
-        });
-        requestAnimationFrame(() =>
-          document.getElementById("cookbook-tags")?.focus(),
-        );
-      }
+      setSaveError("Vérifiez le contenu et les limites du formulaire.");
       return;
     }
     setSaving(true);
@@ -358,9 +347,18 @@ export function RecipeEditor({
       >
         ← Retour à mes recettes
       </button>
-      <h1>
-        {recipeActions.editing ? "Modifier la recette" : "Ajouter une recette"}
-      </h1>
+      <div className="cookbook-heading">
+        <h1>
+          {recipeActions.editing
+            ? "Modifier la recette"
+            : "Ajouter une recette"}
+        </h1>
+        <RecipeFavouriteButton
+          favourite={form.favourite}
+          onToggle={() => patch("favourite", !form.favourite)}
+          disabled={saving}
+        />
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -382,7 +380,7 @@ export function RecipeEditor({
               />
               <ErrorText>{errors.title}</ErrorText>
             </label>
-            <div className="cookbook-field-pair">
+            <div className="cookbook-field-pair cookbook-recipe-times">
               <label>
                 Nombre de portions <span className="required">obligatoire</span>
                 <input
@@ -396,23 +394,35 @@ export function RecipeEditor({
                 />
                 <ErrorText>{errors.portions}</ErrorText>
               </label>
-              <label className="check-label">
-                <input
-                  type="checkbox"
-                  checked={form.favourite}
-                  onChange={(event) => patch("favourite", event.target.checked)}
-                />
-                Ajouter aux favoris
-              </label>
+              {(
+                [
+                  ["prepMinutes", "Temps de préparation (min)", "Ex. : 15"],
+                  ["cookMinutes", "Temps de cuisson (min)", "Ex. : 30"],
+                ] as const
+              ).map(([field, label, placeholder]) => (
+                <label key={field}>
+                  {label} <span className="optional">facultatif</span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={250}
+                    value={form[field] ?? ""}
+                    aria-invalid={!!errors[field]}
+                    onChange={(event) => patch(field, event.target.value)}
+                    placeholder={placeholder}
+                  />
+                  <ErrorText>{errors[field]}</ErrorText>
+                </label>
+              ))}
             </div>
             <label>
-              Description
+              Notes
               <textarea
                 rows={1}
-                maxLength={20000}
-                value={form.description}
-                onChange={(event) => patch("description", event.target.value)}
-                placeholder="Son histoire ou ce qui la rend si bonne."
+                maxLength={MAX_RECIPE_NOTES_LENGTH}
+                value={form.notes}
+                onChange={(event) => patch("notes", event.target.value)}
+                placeholder="Conseils, variantes ou rappels…"
               />
             </label>
           </section>
@@ -646,44 +656,7 @@ export function RecipeEditor({
               </button>
             </section>
           </div>
-          <section className="cookbook-form-fields">
-            <h2>Les petits détails</h2>
-            <label>
-              Notes
-              <textarea
-                maxLength={20000}
-                value={form.notes}
-                rows={1}
-                placeholder="Conseils, variantes ou rappels…"
-                onChange={(event) => patch("notes", event.target.value)}
-              />
-            </label>
-            <div className="cookbook-field-pair">
-              <label>
-                Mots-clés{" "}
-                <span className="optional">séparés par des virgules</span>
-                <input
-                  id="cookbook-tags"
-                  maxLength={rawTagsLimit}
-                  value={form.tags}
-                  aria-invalid={!!errors.tags}
-                  onChange={(event) => patch("tags", event.target.value)}
-                  placeholder="Soir de semaine, recette familiale"
-                />
-                <ErrorText>{errors.tags}</ErrorText>
-              </label>
-              <label>
-                Source ou auteur
-                <input
-                  maxLength={20000}
-                  value={form.source}
-                  onChange={(event) => patch("source", event.target.value)}
-                  placeholder="Un livre, une personne ou le lien d’origine"
-                />
-              </label>
-            </div>
-          </section>
-          <RecipeActions>
+          <RecipeActions onHeightChange={onSaveBarHeightChange}>
             <span className="cookbook-draft-status">
               <strong role="status">
                 {saving

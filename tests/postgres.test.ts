@@ -115,7 +115,14 @@ function parameter(key: string, value: unknown) {
   );
 }
 
-async function fixture(t: TestContext, initialize = true) {
+async function fixture(
+  t: TestContext,
+  initialize = true,
+  beforeMigration?: (
+    filename: string,
+    sql: (statement: string) => Promise<string>,
+  ) => Promise<void>,
+) {
   assert.ok(admin);
   const database = "cookd_test_" + crypto.randomUUID().replaceAll("-", "");
   await psql(
@@ -153,8 +160,10 @@ async function fixture(t: TestContext, initialize = true) {
   const migrations = new URL("../supabase/migrations/", import.meta.url);
   for (const filename of readdirSync(migrations)
     .filter((file) => file.endsWith(".sql"))
-    .sort())
+    .sort()) {
+    await beforeMigration?.(filename, sql);
     await sql(readFileSync(new URL(filename, migrations), "utf8"));
+  }
 
   const env: Env = {
     ASSETS: { fetch: async () => new Response("assets") },
@@ -337,6 +346,90 @@ function ready(ingredientId: string, title = "Crêpes"): RecipeForm {
     steps: [{ ...form.steps[0], text: "Mélanger." }],
   };
 }
+
+test("recipe upgrades preserve notes and remove attribution and tags from saved recipes and drafts", async (t) => {
+  const ingredient = custom("Farine");
+  const form = ready(ingredient.id);
+  const repeatedId = crypto.randomUUID();
+  const { ingredients: _ingredients, steps: _steps, ...fields } = form;
+  const legacyDraft = {
+    ...fields,
+    description: "Description du brouillon",
+    notes: "Notes du brouillon",
+    source: "Recopié d’un carnet",
+    tags: "Brouillon, Crêpes",
+  };
+  const { api, sql } = await fixture(t, true, async (filename, sql) => {
+    if (filename === "20261221001600_recipe_notes_and_attribution.sql") {
+      await sql(`
+    insert into cookd_private.ingredients(account_id, id, name, normalized_name, default_unit, version)
+      values ('${alice.id}', '${ingredient.id}', 'Farine', 'farine', 'g', 1);
+    insert into cookd_private.recipes
+      (account_id, id, title, portions, description, notes, source, favourite, tags, updated_at, version)
+      values
+        ('${alice.id}', '${form.id}', 'Crêpes', 4, 'Ancienne description', 'Anciennes notes', 'Carnet de Louise',
+          true, '["Déjeuner"]', 1, 1),
+        ('${alice.id}', '${repeatedId}', 'Galettes', 4, 'Texte en double', 'Texte en double', '',
+          false, '[]', 1, 1);
+    insert into cookd_private.drafts(account_id, revision, recipe_id, base_version, form)
+      values ('${alice.id}', 4, '${form.id}', 1, ${parameter("p_form", legacyDraft)});
+    insert into cookd_private.draft_lines(account_id, id, position, ingredient_id, kind, amount, unit)
+      values ('${alice.id}', '${form.ingredients[0].id}', 1, '${ingredient.id}', 'amount', '1/2', 'g');
+    insert into cookd_private.draft_steps(account_id, id, position, text)
+      values ('${alice.id}', '${form.steps[0].id}', 1, 'Mélanger.');
+      `);
+    }
+    if (filename === "20261221001700_drop_recipe_attribution_and_tags.sql") {
+      await sql(`
+        update cookd_private.recipes
+        set author = 'Louise', source = 'Carnet familial', tags = '["Catégorie retirée"]'
+        where id = '${form.id}';
+        update cookd_private.drafts
+        set form = form || '{"author":"Louise","source":"Carnet familial","tags":"Catégorie retirée"}'::jsonb
+        where recipe_id = '${form.id}';
+      `);
+    }
+  });
+  const path = "recipes/" + form.id;
+  const saved = await api<StoredRecipe>(path, a);
+  assert.equal(
+    saved.notes,
+    "Ancienne description\n\nAnciennes notes\n\nSource ou auteur : Carnet de Louise",
+  );
+  for (const field of ["author", "source", "tags", "description"]) {
+    assert.equal(field in saved, false);
+  }
+  assert.equal(
+    await sql(`
+    select count(*) from information_schema.columns
+    where table_schema = 'cookd_private' and table_name = 'recipes'
+      and column_name in ('author', 'source', 'tags');
+  `),
+    "0",
+  );
+  assert.deepEqual(await api("recipes?q=Categorie%20retiree", a), {
+    items: [],
+    nextCursor: null,
+  });
+  const repeated = await api<StoredRecipe>("recipes/" + repeatedId, a);
+  assert.equal(repeated.notes, "Texte en double");
+
+  const current = await api<DraftState>("draft", a);
+  assert.equal(current.revision, 6);
+  assert.ok(current.draft);
+  assert.equal(
+    current.draft.form.notes,
+    "Description du brouillon\n\nNotes du brouillon\n\nSource ou auteur : Recopié d’un carnet",
+  );
+  for (const field of ["author", "source", "tags", "description"]) {
+    assert.equal(field in current.draft.form, false);
+  }
+  const edited = await api<{ recipe: StoredRecipe }>(path, a, "PUT", {
+    revision: current.revision,
+    draft: current.draft,
+  });
+  assert.equal(edited.recipe.notes, current.draft.form.notes);
+});
 
 test("recipe book pages use French titles and stable IDs, including accent ties", async (t) => {
   const { api } = await fixture(t);
@@ -761,7 +854,7 @@ test("raw draft resumes across devices and discard keeps ingredients and advance
   form.ingredients.push(newForm().ingredients[0]);
   form.portions = "";
   form.steps[0].text = "";
-  form.tags = "Pâte, ";
+  form.notes = "Pâte, ";
   const draft = { form, base: null };
   await api("draft", a, "PUT", { revision: 0, draft });
   assert.deepEqual(await api("draft", aliceSecondDevice), {
@@ -791,9 +884,10 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   );
   const form = newForm();
   Object.assign(form, ready(first.id));
-  form.description = "Une pâte légère";
-  form.tags = "Déjeuner";
+  form.notes = "Une pâte légère\n\nServir tiède.";
   form.favourite = true;
+  form.prepMinutes = " 15 ";
+  form.cookMinutes = "30";
   form.ingredients.push({
     ...newForm().ingredients[0],
     ingredientId: second.id,
@@ -803,10 +897,9 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   const draft = { form, base: null };
   await api("draft", a, "PUT", { revision: 0, draft });
   for (const invalid of [
-    { tags: "x".repeat(251) },
-    {
-      tags: Array.from({ length: 101 }, (_, index) => "mot " + index).join(","),
-    },
+    { prepMinutes: "15,5" },
+    { cookMinutes: "-1" },
+    { notes: "x".repeat(60_101) },
     { ingredients: [{ ...form.ingredients[0], amount: "1/" }] },
     { ingredients: [{ ...form.ingredients[0], unit: "" }] },
     { steps: [{ ...form.steps[0], text: "  " }] },
@@ -835,6 +928,9 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.deepEqual(await api("draft", a), { revision: 2, draft: null });
   await api("draft", a, "PUT", { revision: 1, draft }, 409);
   assert.deepEqual(await api("recipes/" + form.id, a), result.recipe);
+  assert.equal(result.recipe.prepMinutes, 15);
+  assert.equal(result.recipe.cookMinutes, 30);
+  assert.equal(result.recipe.notes, form.notes);
   assert.equal(result.recipe.ingredients[0].amount, 0.5);
   assert.deepEqual(result.recipe.ingredients[1], {
     id: form.ingredients[1].id,
@@ -847,6 +943,9 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.equal(list.items[0].steps, undefined);
   assert.equal(list.items[0].ingredients, undefined);
   assert.equal(list.items[0].ingredientCount, 2);
+  assert.equal(list.items[0].prepMinutes, 15);
+  assert.equal(list.items[0].cookMinutes, 30);
+  assert.equal(list.items[0].notesPreview, "Une pâte légère");
   assert.deepEqual(list.items[0].ingredientPreview, [first.id, second.id]);
   const secondDraft = { form: ready(first.id, "Pain"), base: null };
   await api("draft", a, "PUT", { revision: 2, draft: secondDraft });
@@ -865,7 +964,7 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.equal(next.nextCursor, null);
 
   // The matching recipe is older than the first unfiltered page.
-  for (const query of ["crepes", "PATE LEGERE", "dejeuner", "sel"]) {
+  for (const query of ["crepes", "PATE LEGERE", "sel"]) {
     const result = await api<typeof page>(
       `recipes?limit=1&q=${encodeURIComponent(query)}`,
       a,
@@ -894,11 +993,13 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   });
 
   const path = "recipes/" + form.id;
+  const { cookMinutes: _cookMinutes, ...olderForm } = form;
   const editing = {
     form: {
-      ...form,
+      ...olderForm,
       title: "Recette modifiée",
       steps: [...form.steps].reverse(),
+      prepMinutes: "",
     },
     base: { recipeId: form.id, version: 1 },
   };
@@ -915,6 +1016,11 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.equal(updated.title, editing.form.title);
   assert.equal(updated.version, 2);
   assert.deepEqual(updated.steps, editing.form.steps);
+  assert.equal(updated.prepMinutes, undefined);
+  assert.equal(updated.cookMinutes, 30);
+  const updatedList = await api<typeof list>("recipes?favourites=true", a);
+  assert.equal(updatedList.items[0].prepMinutes, undefined);
+  assert.equal(updatedList.items[0].cookMinutes, 30);
   assert.deepEqual(await api("draft", a), { revision: 6, draft: null });
   await api("draft", a, "PUT", { revision: 5, draft: editing }, 409);
 });
@@ -940,7 +1046,7 @@ test("a favourite change updates the filter and preserves the current draft and 
   const path = "recipes/" + recipe.id;
   const editing = {
     base: { recipeId: recipe.id, version: recipe.version },
-    form: { ...draft.form, description: "Description en cours" },
+    form: { ...draft.form, notes: "Notes en cours" },
   };
   await api("draft", a, "PUT", { revision: 2, draft: editing });
 
@@ -1268,8 +1374,8 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
   const save = { ...plan, p_revision: 1 };
   for (const invalid of [
     { portions: 0 },
-    { tags: ["😀".repeat(126)] },
-    { tags: Array(101).fill("x") },
+    { notes: "😀".repeat(30_051) },
+    { tags: ["Ancien mot-clé"] },
     { ingredients: [{ ...parsed.data.ingredients[0], unit: null }] },
     { ingredients: [{ ...parsed.data.ingredients[0], amount: null }] },
     { ingredients: [{ ...parsed.data.ingredients[0], kind: "taste" }] },

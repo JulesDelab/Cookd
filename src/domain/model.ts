@@ -1,6 +1,8 @@
 import { DATA_VERSION } from "../version";
 
 export const MAX_PREPARATION_TEXT_LENGTH = 20_000;
+export const MAX_RECIPE_TIME_MINUTES = 2_147_483_647;
+export const MAX_RECIPE_NOTES_LENGTH = 60_100;
 
 export const units = [
   "g",
@@ -49,10 +51,9 @@ export interface Recipe {
   id: string;
   title: string;
   portions: number | null;
-  description: string;
+  prepMinutes?: number | null;
+  cookMinutes?: number | null;
   notes: string;
-  tags: string[];
-  source: string;
   favourite: boolean;
   status: "draft" | "ready";
   ingredients: Line[];
@@ -65,10 +66,17 @@ export interface FormLine extends Omit<Line, "amount" | "ingredientId"> {
 }
 export interface RecipeForm extends Omit<
   Recipe,
-  "status" | "updatedAt" | "portions" | "tags" | "ingredients" | "steps"
+  | "status"
+  | "updatedAt"
+  | "portions"
+  | "prepMinutes"
+  | "cookMinutes"
+  | "ingredients"
+  | "steps"
 > {
   portions: string;
-  tags: string;
+  prepMinutes?: string;
+  cookMinutes?: string;
   ingredients: FormLine[];
   steps: Step[];
 }
@@ -141,10 +149,7 @@ export const newForm = (): RecipeForm => ({
   id: id(),
   title: "",
   portions: "",
-  description: "",
   notes: "",
-  tags: "",
-  source: "",
   favourite: false,
   ingredients: [newLine()],
   steps: [{ id: id(), text: "" }],
@@ -213,12 +218,19 @@ export function recipeToForm(r: Recipe): RecipeForm {
   const {
     status: _status,
     updatedAt: _updatedAt,
+    prepMinutes,
+    cookMinutes,
     ...fields
   } = structuredClone(r);
   return {
     ...fields,
     portions: r.portions === null ? "" : String(r.portions),
-    tags: r.tags.join(", "),
+    ...(prepMinutes === undefined
+      ? {}
+      : { prepMinutes: prepMinutes?.toString() ?? "" }),
+    ...(cookMinutes === undefined
+      ? {}
+      : { cookMinutes: cookMinutes?.toString() ?? "" }),
     ingredients: r.ingredients.map((l) => ({
       ...structuredClone(l),
       ingredientId: l.ingredientId || "",
@@ -231,18 +243,24 @@ export function recipeToForm(r: Recipe): RecipeForm {
 function completedAmount(input: string) {
   return /[.,]$/.test(input.trim()) ? null : parseAmount(input);
 }
+
+function recipeMinutes(input: string) {
+  const text = input.trim();
+  if (!text) return null;
+  return /^\d+$/.test(text) ? Number(text) : NaN;
+}
+
 export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
+  const { prepMinutes, cookMinutes, ...fields } = structuredClone(f);
   return {
-    ...structuredClone(f),
+    ...fields,
     portions: completedAmount(f.portions),
-    tags: [
-      ...new Set(
-        f.tags
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-      ),
-    ],
+    ...(prepMinutes === undefined
+      ? {}
+      : { prepMinutes: recipeMinutes(prepMinutes) }),
+    ...(cookMinutes === undefined
+      ? {}
+      : { cookMinutes: recipeMinutes(cookMinutes) }),
     status,
     ingredients: f.ingredients.map((l) => ({
       ...structuredClone(l),
@@ -260,6 +278,16 @@ export function recipeErrors(
   if (!r.title.trim()) e.title = "Donnez un nom à votre recette.";
   if (!positive(r.portions) || r.portions > 1e9)
     e.portions = "Entrez un nombre de portions positif, jusqu’à 1 000 000 000.";
+  for (const field of ["prepMinutes", "cookMinutes"] as const) {
+    const minutes = r[field];
+    if (
+      minutes != null &&
+      (!Number.isInteger(minutes) ||
+        minutes < 0 ||
+        minutes > MAX_RECIPE_TIME_MINUTES)
+    )
+      e[field] = "Entrez un nombre entier de minutes valide.";
+  }
   if (!r.ingredients.length) e.ingredients = "Ajoutez au moins un ingrédient.";
   const seen = new Set<string>();
   r.ingredients.forEach((l, n) => {

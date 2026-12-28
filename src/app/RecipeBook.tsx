@@ -3,15 +3,18 @@ import type { CookingSession, Kitchen, ScalingForm } from "../domain/model";
 import { foldName } from "../domain/ingredients";
 import { recipeIngredientReferences } from "../domain/ingredientMentions";
 import { decimalText, quantityText } from "../domain/display";
-import { preparationCues } from "../domain/recipeInformation";
-import {
-  canConvertPreparationTemperatures,
-  displayTemperatures,
-} from "../domain/temperatures";
+import { resolveSession } from "../domain/sessions";
+import { canConvertPreparationTemperatures } from "../domain/temperatures";
 import { errorMessage } from "../messages";
 import type { Update } from "../storage/changes";
 import { ErrorNotice, ErrorText, Loader, Modal } from "../ui/common";
 import { InstructionView } from "../ui/Instructions";
+import {
+  filledFavouriteIcon,
+  RecipeFavouriteButton,
+} from "../ui/RecipeFavouriteButton";
+import { RecipeInformation } from "../ui/RecipeInformation";
+import type { CookingTimerStart } from "../domain/cookingTimers";
 import { RecipeScaling } from "../ui/RecipeScaling";
 import { SessionSummary } from "../ui/SessionControls";
 import { ApiError, type apiClient } from "./client";
@@ -139,7 +142,7 @@ export function RecipeBook({
               <span className="sr-only">Rechercher une recette</span>
               <input
                 type="search"
-                placeholder="Recette, mot-clé ou ingrédient…"
+                placeholder="Recette, note ou ingrédient…"
                 maxLength={recipeQueryLimit}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -290,31 +293,33 @@ function RecipeContents({
                       {recipe.favourite && (
                         <img
                           className="cookbook-heart"
-                          src="/favorites-filled.svg"
+                          src={filledFavouriteIcon}
                           alt="Favori"
                           width={18}
                           height={18}
                         />
                       )}
                       <span className="cookbook-dots" aria-hidden="true" />
-                      <em>
-                        {decimalText(recipe.portions)}{" "}
-                        {recipe.portions === 1 ? "portion" : "portions"}
-                      </em>
                     </span>
-                    {recipe.description && <small>{recipe.description}</small>}
-                    {!!preview.length && (
-                      <small>
-                        {preview.join(", ")}
-                        {remaining > 0 &&
-                          ` et ${remaining} autre${remaining === 1 ? "" : "s"}`}
-                      </small>
-                    )}
-                    {!!recipe.tags.length && (
-                      <small className="cookbook-tags">
-                        {recipe.tags.slice(0, 3).join(", ")}
-                      </small>
-                    )}
+                    <RecipeInformation
+                      cookbook
+                      prepMinutes={recipe.prepMinutes}
+                      cookMinutes={recipe.cookMinutes}
+                      portions={recipe.portions}
+                      ingredientCount={recipe.ingredientCount}
+                    />
+                    <span className="cookbook-entry-description">
+                      {recipe.notesPreview && (
+                        <small>{recipe.notesPreview}</small>
+                      )}
+                      {!!preview.length && (
+                        <small>
+                          {preview.join(", ")}
+                          {remaining > 0 &&
+                            ` et ${remaining} autre${remaining === 1 ? "" : "s"}`}
+                        </small>
+                      )}
+                    </span>
                   </span>
                 </a>
               </li>
@@ -324,7 +329,7 @@ function RecipeContents({
       ) : (
         <div className="cookbook-empty" role="status">
           <h2>Aucune recette trouvée.</h2>
-          <p>Essayez un autre nom, mot-clé ou filtre.</p>
+          <p>Essayez une autre recherche ou un autre filtre.</p>
         </div>
       )}
       {page.nextCursor && (
@@ -355,6 +360,8 @@ export function RecipeDetails({
   reload,
   request,
   update,
+  startTimer,
+  activeTimerSources,
   saveSession,
 }: {
   recipe: StoredRecipe;
@@ -370,6 +377,8 @@ export function RecipeDetails({
   reload: () => void;
   request: ReturnType<typeof apiClient>;
   update: Update;
+  startTimer: (timer: CookingTimerStart) => void;
+  activeTimerSources: ReadonlySet<string>;
   saveSession: (
     session: CookingSession,
     version: number | null,
@@ -396,7 +405,19 @@ export function RecipeDetails({
   );
   const refsByLine = new Map(refs.map((line) => [line.lineId, line]));
   const convert = canConvertPreparationTemperatures(recipe.steps);
-  const cues = recipe.steps.flatMap(({ text }) => preparationCues(text));
+  const savedScaling = storedSession && { ...storedSession, inputDraft: null };
+  const adjustment =
+    savedScaling &&
+    resolveSession(
+      currentRecipe,
+      savedScaling,
+      kitchen.preferences.measures,
+      kitchen.ingredients,
+    );
+  const scaled =
+    adjustment && !("error" in adjustment) ? adjustment : undefined;
+  const portions = scaled?.portions ?? recipe.portions;
+  const adjustmentFactor = scaled && decimalText(scaled.factor);
 
   useEffect(() => {
     let current = true;
@@ -470,49 +491,43 @@ export function RecipeDetails({
       </div>
       <div className="cookbook-heading">
         <h1>{recipe.title}</h1>
-        <button
-          type="button"
-          className="cookbook-favourite"
-          aria-pressed={favourite}
-          aria-label={favourite ? "Retirer des favoris" : "Ajouter aux favoris"}
-          aria-busy={favouriteSaving}
-          aria-disabled={favouriteSaving || undefined}
+        <RecipeFavouriteButton
+          favourite={favourite}
+          saving={favouriteSaving}
           disabled={busy}
-          onClick={() => {
-            if (!favouriteSaving) toggleFavourite();
-          }}
-        >
-          <img src="/favorites.svg" alt="" width={24} height={24} />
-          <img src="/favorites-filled.svg" alt="" width={24} height={24} />
-        </button>
+          onToggle={toggleFavourite}
+        />
       </div>
       <ErrorNotice message={favouriteError ?? ""} />
-      {!!recipe.tags.length && (
-        <p className="cookbook-tags">{recipe.tags.join(", ")}</p>
-      )}
-      {recipe.description && <p className="preserve">{recipe.description}</p>}
-      <dl className="cookbook-facts">
-        <div>
-          <dt>Ingrédients</dt>
-          <dd>{recipe.ingredients.length}</dd>
-        </div>
-        {!!cues.length && (
-          <div>
-            <dt>Durées et températures</dt>
-            <dd>
-              {(convert
-                ? cues.map((cue) =>
-                    displayTemperatures(cue, kitchen.preferences),
-                  )
-                : cues
-              ).join(", ")}
-            </dd>
-          </div>
-        )}
-      </dl>
+      <RecipeInformation
+        prepMinutes={recipe.prepMinutes}
+        cookMinutes={recipe.cookMinutes}
+        portions={portions}
+        ingredientCount={recipe.ingredients.length}
+      />
       <div className="cookbook-columns">
         <section>
-          <h2>Ingrédients</h2>
+          <div className="cookbook-heading cookbook-ingredients-heading">
+            <h2>Ingrédients</h2>
+            {!showScaling && (
+              <div className="actions cookbook-adjustment">
+                {adjustmentFactor && adjustmentFactor !== "1" && (
+                  <span className="cookbook-adjustment-factor">
+                    ×{adjustmentFactor}
+                  </span>
+                )}
+                <button
+                  ref={adapt}
+                  type="button"
+                  className="text-button"
+                  onClick={() => setShowScaling(true)}
+                  disabled={busy || storedSession === undefined}
+                >
+                  Adapter les quantités
+                </button>
+              </div>
+            )}
+          </div>
           {showScaling ? (
             <RecipeScaling
               recipe={currentRecipe}
@@ -525,29 +540,16 @@ export function RecipeDetails({
             />
           ) : (
             <>
-              <div className="cookbook-heading cookbook-scale-summary">
-                {storedSession ? (
+              {savedScaling && (
+                <div className="cookbook-scale-summary">
                   <SessionSummary
                     recipe={currentRecipe}
                     kitchen={cookingKitchen}
-                    session={{ ...storedSession, inputDraft: null }}
+                    session={savedScaling}
+                    showScale={false}
                   />
-                ) : (
-                  <span>
-                    {decimalText(recipe.portions)}{" "}
-                    {recipe.portions === 1 ? "portion" : "portions"}
-                  </span>
-                )}
-                <button
-                  ref={adapt}
-                  type="button"
-                  className="text-button"
-                  onClick={() => setShowScaling(true)}
-                  disabled={busy || storedSession === undefined}
-                >
-                  Adapter
-                </button>
-              </div>
+                </div>
+              )}
               {storedSession?.includedInShopping && (
                 <p className="cookbook-shopping-note">
                   Sur la liste d’épicerie
@@ -589,27 +591,32 @@ export function RecipeDetails({
         <section>
           <h2>Préparation</h2>
           <ol className="cookbook-instructions">
-            {recipe.steps.map((step) => (
+            {recipe.steps.map((step, index) => (
               <li key={step.id}>
                 <InstructionView
                   step={step}
                   ingredients={refs}
                   preferences={kitchen.preferences}
                   convertTemperatures={convert}
+                  timerControls={{
+                    recipeId: recipe.id,
+                    activeSources: activeTimerSources,
+                    start: (sourceId, milliseconds) =>
+                      startTimer({
+                        sourceId,
+                        recipeTitle: recipe.title,
+                        stepNumber: index + 1,
+                        milliseconds,
+                      }),
+                  }}
                 />
               </li>
             ))}
           </ol>
-          {recipe.notes && (
+          {recipe.notes.trim() && (
             <>
               <h3>Notes</h3>
               <p className="preserve">{recipe.notes}</p>
-            </>
-          )}
-          {recipe.source && (
-            <>
-              <h3>Source ou auteur</h3>
-              <p className="preserve">{recipe.source}</p>
             </>
           )}
         </section>

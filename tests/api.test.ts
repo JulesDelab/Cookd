@@ -91,7 +91,7 @@ test("The Worker sends raw drafts unchanged and surfaces Postgres revision confl
   const form = newForm();
   form.portions = "1/";
   form.ingredients[0].amount = "1/";
-  form.tags = "unfinished, ";
+  form.notes = "unfinished, ";
   const draft = { form, base: null };
   let rpcCalls = 0;
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {

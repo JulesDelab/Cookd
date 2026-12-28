@@ -12,11 +12,17 @@ import { DraftAutosave, type AutosaveState } from "../storage/autosave";
 import type { Update } from "../storage/changes";
 import { ConflictError } from "../storage/conflict";
 import { DisplaySettings } from "../ui/DisplaySettings";
+import { CookingTimerTray } from "../ui/CookingTimerTray";
 import { RecipeEditor } from "../ui/RecipeEditor";
-import { ErrorNotice, Loader, Modal } from "../ui/common";
+import {
+  DialogAnnouncementContext,
+  ErrorNotice,
+  Loader,
+  Modal,
+} from "../ui/common";
 import { AccountProfile, ProfileMenu, useAvatar } from "./AccountProfile";
 import { ApiError, apiClient } from "./client";
-import cookdWordmark from "./cookd-wordmark.svg";
+import cookdWordmark from "../assets/cookd-wordmark.svg";
 import {
   useKitchenNavigation,
   type KitchenRoute,
@@ -32,6 +38,7 @@ import {
   type RecipePage,
 } from "./RecipeBook";
 import { readEmailLink, SignIn } from "./SignIn";
+import { useCookingTimers } from "./useCookingTimers";
 import {
   editorIngredient,
   editorRecipe,
@@ -177,6 +184,9 @@ function Kitchen({
   onSignOut: (warning?: string) => void;
 }) {
   const [expired, setExpired] = useState(false);
+  const timers = useCookingTimers(account.id);
+  const [timerTrayOpen, setTimerTrayOpen] = useState(false);
+  const [saveBarHeight, setSaveBarHeight] = useState(0);
   const request = useMemo(
     () => apiClient(account.id, () => setExpired(true)),
     [account.id],
@@ -494,6 +504,8 @@ function Kitchen({
                     ...item,
                     favourite: changed.favourite,
                     version: changed.version,
+                    prepMinutes: changed.prepMinutes,
+                    cookMinutes: changed.cookMinutes,
                   }
                 : item,
             ),
@@ -678,7 +690,13 @@ function Kitchen({
   }
 
   return (
-    <>
+    <DialogAnnouncementContext.Provider
+      value={{
+        message: timers.announcement,
+        id: timers.announcementId,
+        visible: timers.announceCompletion,
+      }}
+    >
       <a
         className="skip-link"
         href="#main"
@@ -793,6 +811,7 @@ function Kitchen({
             }
             draftState={draftState}
             draftError={draftError}
+            onSaveBarHeightChange={setSaveBarHeight}
             recipeActions={{
               editing: !!editor.base,
               save: (currentForm) =>
@@ -858,6 +877,12 @@ function Kitchen({
               reload={() => setRecipeReload((previous) => previous + 1)}
               request={request}
               update={update}
+              activeTimerSources={timers.activeSources}
+              startTimer={(timer) => {
+                void timers.start(timer).then((existing) => {
+                  if (existing) setTimerTrayOpen(true);
+                });
+              }}
               saveSession={(session, version) =>
                 action(
                   () => saveCookingSession(request, session, version),
@@ -974,6 +999,16 @@ function Kitchen({
             </div>
           </>
         )}
+        <CookingTimerTray
+          open={timerTrayOpen}
+          setOpen={setTimerTrayOpen}
+          timers={timers.timers}
+          announcement={timers.announcement}
+          announcementId={timers.announcementId}
+          update={timers.update}
+          saveBarHeight={editor ? saveBarHeight : 0}
+          onEmptyClose={() => main.current?.focus({ preventScroll: true })}
+        />
         {expired && (
           <Modal title="Session expirée" onClose={() => setExpired(false)}>
             <SignIn
@@ -986,6 +1021,6 @@ function Kitchen({
           </Modal>
         )}
       </main>
-    </>
+    </DialogAnnouncementContext.Provider>
   );
 }

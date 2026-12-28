@@ -249,10 +249,12 @@ export function SessionSummary({
   recipe,
   kitchen,
   session,
+  showScale = true,
 }: {
   recipe: CookingRecipe;
   kitchen: Pick<Kitchen, "ingredients" | "preferences">;
   session: CookingSession;
+  showScale?: boolean;
 }) {
   const result = resolveSession(
     recipe,
@@ -267,16 +269,17 @@ export function SessionSummary({
   const anchor =
     scaling.method === "ingredient" &&
     kitchen.ingredients.find((item) => item.id === scaling.ingredientId);
-  return (
-    <p className="small muted">
-      {anchor && scaling.method === "ingredient" && (
-        <>
-          {anchor.name} ·{" "}
-          {quantityText(scaling.target, kitchen.preferences.rounding)} ·{" "}
-        </>
-      )}
-      {num(result.portions)} {result.portions === 1 ? "portion" : "portions"} ·
-      ×{num(result.factor)}
-    </p>
-  );
+  const parts: string[] = [];
+  if (anchor && scaling.method === "ingredient")
+    parts.push(
+      anchor.name,
+      quantityText(scaling.target, kitchen.preferences.rounding),
+    );
+  if (showScale) {
+    const unit = result.portions === 1 ? "portion" : "portions";
+    parts.push(`${num(result.portions)} ${unit}`, `×${num(result.factor)}`);
+  }
+  return parts.length ? (
+    <p className="small muted">{parts.join(" · ")}</p>
+  ) : null;
 }

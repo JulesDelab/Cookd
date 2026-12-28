@@ -108,17 +108,13 @@ export function canConvertPreparationTemperatures(
   return singleTemperatureUnit(mentions()) !== null;
 }
 
-/** Replace only recognized spans. Never write converted text back into a recipe. */
-export function displayTemperatures(
+export function displayTemperatureSpans(
   text: string,
   preferences: TemperaturePreferences,
-): string {
+) {
   const mentions = recognizeTemperatures(text);
-  if (singleTemperatureUnit(mentions) === null) return text;
-  let offset = 0;
-  const parts: string[] = [];
-  for (const mention of mentions) {
-    parts.push(text.slice(offset, mention.start));
+  if (singleTemperatureUnit(mentions) === null) return [];
+  return mentions.map((mention) => {
     const values = mention.values.map((value) =>
       temperatureText(
         value.value,
@@ -127,15 +123,26 @@ export function displayTemperatures(
         preferences.rounding,
       ),
     );
-    if (mention.sharedUnit) {
-      const suffix = ` °${preferences.temperatureDisplay}`;
-      parts.push(
-        values
+    const suffix = ` °${preferences.temperatureDisplay}`;
+    const display = mention.sharedUnit
+      ? values
           .map((value) => value.slice(0, -suffix.length))
-          .join(mention.separator) + suffix,
-      );
-    } else parts.push(values.join(mention.separator));
-    offset = mention.end;
+          .join(mention.separator) + suffix
+      : values.join(mention.separator);
+    return { start: mention.start, end: mention.end, display };
+  });
+}
+
+/** Replace only recognized spans. Never write converted text back into a recipe. */
+export function displayTemperatures(
+  text: string,
+  preferences: TemperaturePreferences,
+): string {
+  let offset = 0;
+  const parts: string[] = [];
+  for (const span of displayTemperatureSpans(text, preferences)) {
+    parts.push(text.slice(offset, span.start), span.display);
+    offset = span.end;
   }
   parts.push(text.slice(offset));
   return parts.join("");

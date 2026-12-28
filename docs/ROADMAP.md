@@ -110,6 +110,9 @@ Cookd shows draft save status, refreshes sessions, handles cross-device draft co
 Planned.
 
 - Add profiles, groups and bookmarks for selected recipes.
+- Require explicit acceptance of the Conditions d’utilisation at signup. Record the accepted version and timestamp.
+- Before sharing a recipe for the first time, require the user to confirm « Je confirme que j’ai le droit de partager le texte et les photos de cette recette. »
+- Give rights holders a copyright reporting form. Give moderators tools to unpublish and restore shares, notify the person who shared the recipe, review appeals, and restrict repeat infringers.
 - Add editable copies once permissions, source measurements and attribution survive copying and export.
 - Test withdrawal and group departure across recipes, photos and translations.
 

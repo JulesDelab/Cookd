@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { type Step, MAX_PREPARATION_TEXT_LENGTH } from "../domain/model";
-import { preparationCues } from "../domain/recipeInformation";
+import { recognizeCookingDurations } from "../domain/recipeInformation";
 import {
   canConvertPreparationTemperatures,
-  displayTemperatures,
+  displayTemperatureSpans,
   type TemperaturePreferences,
 } from "../domain/temperatures";
 import { ErrorText } from "./common";
@@ -12,36 +12,148 @@ import {
   splitIngredientMentions,
 } from "../domain/ingredientMentions";
 import { IngredientHint } from "./IngredientHint";
+
+function InstructionTimerButton({
+  label,
+  active,
+  onActivate,
+}: {
+  label: string;
+  active: boolean;
+  onActivate: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="instruction-timer"
+      aria-label={
+        active
+          ? `Voir la minuterie de ${label}`
+          : `Démarrer une minuterie de ${label}`
+      }
+      aria-haspopup={active ? "dialog" : undefined}
+      data-timer-active={active || undefined}
+      onKeyDown={(event) => {
+        if (event.repeat && event.key === "Enter") event.preventDefault();
+      }}
+      onClick={(event) => {
+        onActivate();
+        const button = event.currentTarget;
+        requestAnimationFrame(() =>
+          button.scrollIntoView({ block: "nearest" }),
+        );
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
 export function InstructionView({
   step,
   ingredients = [],
   preferences,
   convertTemperatures = true,
+  timerControls,
 }: {
   step: Step;
   ingredients?: IngredientReference[];
   preferences: TemperaturePreferences;
   convertTemperatures?: boolean;
+  timerControls?: {
+    recipeId: string;
+    activeSources: ReadonlySet<string>;
+    start: (sourceId: string, milliseconds: number) => void;
+  };
 }) {
   const text = step.text || "Étape à rédiger.";
   const convert =
     convertTemperatures && canConvertPreparationTemperatures([step]);
+  const occurrences = new Map<number, number>();
+  const durations = timerControls
+    ? recognizeCookingDurations(text).map((duration) => {
+        const occurrence = (occurrences.get(duration.milliseconds) ?? 0) + 1;
+        occurrences.set(duration.milliseconds, occurrence);
+        return {
+          ...duration,
+          sourceId: `${timerControls.recipeId}:${step.id}:${duration.milliseconds}:${occurrence}`,
+        };
+      })
+    : [];
+  let offset = 0;
+  let durationIndex = 0;
   return (
     <div className="instruction-view">
       <p className="preserve">
-        {splitIngredientMentions(text, ingredients).map((part, index) =>
-          part.ingredients.length ? (
-            <IngredientHint
-              key={index}
-              text={part.text}
-              ingredients={part.ingredients}
-            />
-          ) : convert ? (
-            displayTemperatures(part.text, preferences)
-          ) : (
-            part.text
-          ),
-        )}
+        {splitIngredientMentions(text, ingredients).map((part) => {
+          const start = offset;
+          offset += part.text.length;
+          const matches: { start: number; end: number; content: ReactNode }[] =
+            [];
+          while (
+            durationIndex < durations.length &&
+            durations[durationIndex].start < offset
+          ) {
+            const duration = durations[durationIndex++];
+            if (duration.end > offset || part.ingredients.length) continue;
+            const label = text.slice(duration.start, duration.end);
+            matches.push({
+              ...duration,
+              content: (
+                <InstructionTimerButton
+                  label={label}
+                  active={
+                    timerControls?.activeSources.has(duration.sourceId) ?? false
+                  }
+                  onActivate={() =>
+                    timerControls?.start(
+                      duration.sourceId,
+                      duration.milliseconds,
+                    )
+                  }
+                />
+              ),
+            });
+          }
+          if (part.ingredients.length)
+            return (
+              <IngredientHint
+                key={start}
+                text={part.text}
+                ingredients={part.ingredients}
+              />
+            );
+          if (convert) {
+            for (const span of displayTemperatureSpans(
+              part.text,
+              preferences,
+            )) {
+              matches.push({
+                start: start + span.start,
+                end: start + span.end,
+                content: span.display,
+              });
+            }
+            matches.sort((a, b) => a.start - b.start);
+          }
+          let cursor = start;
+          const rendered = matches.map((match) => {
+            const before = text.slice(cursor, match.start);
+            cursor = match.end;
+            return (
+              <Fragment key={match.start}>
+                {before}
+                {match.content}
+              </Fragment>
+            );
+          });
+          return (
+            <Fragment key={start}>
+              {rendered}
+              {text.slice(cursor, offset)}
+            </Fragment>
+          );
+        })}
       </p>
     </div>
   );
@@ -77,7 +189,6 @@ export function InstructionEditor({
     observer.observe(textarea);
     return () => observer.disconnect();
   }, [step.text, compact]);
-  const cues = compact ? preparationCues(step.text) : [];
   return (
     <div className="instruction-composer form-stack">
       <label>
@@ -101,16 +212,6 @@ export function InstructionEditor({
       <div id={`step-error-${step.id}`}>
         <ErrorText>{error}</ErrorText>
       </div>
-      {!!cues.length && (
-        <div
-          className="cookbook-cues"
-          aria-label="Durées et températures reconnues"
-        >
-          {cues.map((cue, index) => (
-            <span key={index}>{cue}</span>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

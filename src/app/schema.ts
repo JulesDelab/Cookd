@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { normalizeName } from "../domain/ingredients";
-import { formSchema, kitchenSchema } from "../domain/schema";
+import {
+  formSchema,
+  kitchenSchema,
+  recipeTimeMinutesSchema,
+} from "../domain/schema";
 import {
   formToRecipe,
   MAX_PREPARATION_TEXT_LENGTH,
@@ -17,10 +21,6 @@ const unit = z.enum(units);
 const amount = z.number().positive().max(1e12);
 export const revision = z.number().int().nonnegative();
 export const version = revision.positive();
-const maxTags = 100;
-const maxTagLength = 250;
-export const rawTagsLimit = maxTags * (maxTagLength + 2);
-const tags = z.array(z.string().trim().min(1).max(maxTagLength)).max(maxTags);
 const unique = (values: string[]) => new Set(values).size === values.length;
 
 export const ingredientSchema = kitchenSchema.shape.ingredients.element.extend({
@@ -34,11 +34,10 @@ const recipeFields = {
   id: recipeId,
   title: z.string().trim().min(1).max(250),
   portions: z.number().positive().max(1e9),
-  description: formSchema.shape.description,
+  prepMinutes: recipeTimeMinutesSchema,
+  cookMinutes: recipeTimeMinutesSchema,
   notes: formSchema.shape.notes,
-  source: formSchema.shape.source,
   favourite: z.boolean(),
-  tags,
 };
 const measured = z.strictObject({
   id: lineId,
@@ -86,12 +85,13 @@ export type RecipeSummary = Pick<
   | "id"
   | "title"
   | "portions"
-  | "description"
+  | "prepMinutes"
+  | "cookMinutes"
   | "favourite"
-  | "tags"
   | "version"
   | "updatedAt"
 > & {
+  notesPreview: string;
   ingredientCount: number;
   ingredientPreview: Recipe["ingredients"][number]["ingredientId"][];
 };
@@ -99,7 +99,6 @@ export const recipeQueryLimit = 250;
 
 const form = formSchema.extend({
   id: recipeId,
-  tags: z.string().max(rawTagsLimit),
   ingredients: z
     .array(
       formSchema.shape.ingredients.element.extend({
