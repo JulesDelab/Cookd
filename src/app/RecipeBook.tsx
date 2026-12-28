@@ -60,7 +60,7 @@ export function RecipeBook({
   setQuery,
   favourites,
   setFavourites,
-  request,
+  loadRecipes,
   newRecipe,
   resume,
   open,
@@ -75,7 +75,7 @@ export function RecipeBook({
   setQuery: (query: string) => void;
   favourites: boolean;
   setFavourites: (favourites: boolean) => void;
-  request: ReturnType<typeof apiClient>;
+  loadRecipes: (params: URLSearchParams) => Promise<RecipePage>;
   newRecipe: () => void;
   resume: () => void;
   more: () => void;
@@ -166,7 +166,7 @@ export function RecipeBook({
             <FilteredRecipes
               key={filters}
               filters={filters}
-              request={request}
+              loadRecipes={loadRecipes}
               {...cards}
             />
           ) : (
@@ -185,11 +185,11 @@ export function RecipeBook({
 
 function FilteredRecipes({
   filters,
-  request,
+  loadRecipes,
   ...cards
 }: CardProps & {
   filters: string;
-  request: ReturnType<typeof apiClient>;
+  loadRecipes: (params: URLSearchParams) => Promise<RecipePage>;
 }) {
   const [page, setPage] = useState<RecipePage>();
   const [error, setError] = useState("");
@@ -203,7 +203,7 @@ function FilteredRecipes({
     const params = new URLSearchParams(filters);
     if (cursor) params.set("cursor", cursor);
     try {
-      const next = await request<RecipePage>(`recipes?${params}`);
+      const next = await loadRecipes(params);
       if (id === requestId.current)
         setPage((previous) => (cursor ? pagesTogether(previous, next) : next));
     } catch (error) {
@@ -219,7 +219,7 @@ function FilteredRecipes({
       window.clearTimeout(timer);
       requestId.current++;
     };
-  }, [filters, request]);
+  }, [filters, loadRecipes]);
 
   return (
     <>
@@ -288,13 +288,13 @@ function RecipeContents({
                     <span className="cookbook-leader">
                       <strong>{recipe.title}</strong>
                       {recipe.favourite && (
-                        <span
-                          role="img"
-                          aria-label="Favori"
+                        <img
                           className="cookbook-heart"
-                        >
-                          ♥
-                        </span>
+                          src="/favorites-filled.svg"
+                          alt="Favori"
+                          width={18}
+                          height={18}
+                        />
                       )}
                       <span className="cookbook-dots" aria-hidden="true" />
                       <em>
@@ -345,6 +345,9 @@ export function RecipeDetails({
   recipe,
   kitchen,
   busy,
+  favourite = recipe.favourite,
+  favouriteSaving = false,
+  favouriteError,
   back,
   edit,
   toggleFavourite,
@@ -357,6 +360,9 @@ export function RecipeDetails({
   recipe: StoredRecipe;
   kitchen: Kitchen;
   busy: boolean;
+  favourite?: boolean;
+  favouriteSaving?: boolean;
+  favouriteError?: string;
   back: () => void;
   edit: () => void;
   toggleFavourite: () => void;
@@ -467,16 +473,20 @@ export function RecipeDetails({
         <button
           type="button"
           className="cookbook-favourite"
-          aria-pressed={recipe.favourite}
-          aria-label={
-            recipe.favourite ? "Retirer des favoris" : "Ajouter aux favoris"
-          }
+          aria-pressed={favourite}
+          aria-label={favourite ? "Retirer des favoris" : "Ajouter aux favoris"}
+          aria-busy={favouriteSaving}
+          aria-disabled={favouriteSaving || undefined}
           disabled={busy}
-          onClick={toggleFavourite}
+          onClick={() => {
+            if (!favouriteSaving) toggleFavourite();
+          }}
         >
-          {recipe.favourite ? "♥" : "♡"}
+          <img src="/favorites.svg" alt="" width={24} height={24} />
+          <img src="/favorites-filled.svg" alt="" width={24} height={24} />
         </button>
       </div>
+      <ErrorNotice message={favouriteError ?? ""} />
       {!!recipe.tags.length && (
         <p className="cookbook-tags">{recipe.tags.join(", ")}</p>
       )}

@@ -1794,10 +1794,12 @@ main:has(> .cookbook) {
   margin-top: 4px;
   line-height: 1.45;
 }
-.cookbook-tags,
-.cookbook-heart {
+.cookbook-tags {
   color: var(--orange);
   font-style: italic;
+}
+.cookbook-heart {
+  flex-shrink: 0;
 }
 .cookbook-empty {
   padding-block: 29px 42px;
@@ -1868,9 +1870,18 @@ main:has(> .cookbook) {
   margin-block: 8px;
 }
 .cookbook-favourite {
-  color: var(--orange);
-  font-size: 28px;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
   width: 44px;
+  padding: 0;
+}
+.cookbook-favourite img {
+  grid-area: 1 / 1;
+}
+.cookbook-favourite[aria-pressed="true"] img:first-child,
+.cookbook-favourite[aria-pressed="false"] img:last-child {
+  visibility: hidden;
 }
 .cookbook-detail > p {
   margin-bottom: 8px;
@@ -1986,6 +1997,7 @@ main:has(> .cookbook) {
   counter-increment: steps;
   display: grid;
   grid-template-columns: 29px minmax(0, 1fr);
+  align-items: baseline;
   gap: 9px;
   padding-block: 8px;
   border-bottom: 1px solid var(--line);
@@ -2039,6 +2051,7 @@ main:has(> .cookbook) {
 }
 .cookbook-editor-steps > li {
   grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
   min-height: 44px;
 }
 .cookbook-editor-list > li[data-drop-target="true"] {
@@ -2051,6 +2064,10 @@ main:has(> .cookbook) {
   border-right: 1px solid var(--line);
   font-size: 0.85em;
 }
+.cookbook-editor-steps .cookbook-row-number {
+  align-items: start;
+  line-height: 44px;
+}
 .cookbook .cookbook-ingredient-input input,
 .cookbook .cookbook-editor-steps textarea {
   border-bottom-color: transparent;
@@ -2062,14 +2079,15 @@ main:has(> .cookbook) {
 .cookbook .cookbook-editor-steps textarea {
   display: block;
   field-sizing: content;
-  min-height: 32px;
-  padding-block: 4px;
   margin-top: 0;
   resize: none;
   overflow: hidden;
 }
 .cookbook .cookbook-editor-steps .instruction-composer {
   gap: 0;
+}
+.cookbook-editor-steps .instruction-composer > label {
+  font: inherit;
 }
 .cookbook-cues {
   display: flex;
@@ -2085,7 +2103,6 @@ main:has(> .cookbook) {
 }
 .cookbook-step-actions {
   display: flex;
-  align-self: start;
 }
 .cookbook-remove-step {
   width: 32px;
@@ -2152,11 +2169,7 @@ main:has(> .cookbook) {
   backdrop-filter: none;
 }
 .cookbook-quantity-dialog {
-  width: min(500px, 100%);
-  max-height: 92dvh;
-  margin: auto auto 0;
-  border-radius: 20px 20px 0 0;
-  padding-bottom: calc(18px + env(safe-area-inset-bottom));
+  max-width: 500px;
 }
 .cookbook-stepper {
   display: grid;

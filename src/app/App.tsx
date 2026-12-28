@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   defaultPreferences,
   emptyKitchen,
@@ -200,6 +200,15 @@ function Kitchen({
     message: string;
   }>();
   const [recipeReload, setRecipeReload] = useState(0);
+  const [pendingFavourite, setPendingFavourite] = useState<{
+    recipeId: string;
+    favourite: boolean;
+  }>();
+  const [favouriteFailure, setFavouriteFailure] = useState<{
+    recipeId: string;
+    message: string;
+  }>();
+  const favouriteSave = useRef<Promise<StoredRecipe | undefined>>(undefined);
   const [query, setQuery] = useState(
     () =>
       new URLSearchParams(window.location.search)
@@ -289,7 +298,12 @@ function Kitchen({
     setRecipeFailure(undefined);
     void request<StoredRecipe>("recipes/" + route.id).then(
       (value) => {
-        if (current) setRecipe(value);
+        if (current)
+          setRecipe((loaded) =>
+            loaded?.id === value.id && loaded.version > value.version
+              ? loaded
+              : value,
+          );
       },
       (error) => {
         if (current) setRecipeFailure({ route, message: errorMessage(error) });
@@ -301,11 +315,12 @@ function Kitchen({
   }, [request, route, recipeReload]);
 
   useEffect(() => {
-    if (route.screen !== "draft" || !storedDraft || editor) return;
+    if (route.screen !== "draft" || !storedDraft || editor || pendingFavourite)
+      return;
     if (storedDraft.draft)
       setEditor({ ...storedDraft.draft, key: ++editorKey.current });
     else navigateHistory({ screen: "recipes" }, true);
-  }, [route, storedDraft, editor, navigateHistory]);
+  }, [route, storedDraft, editor, pendingFavourite, navigateHistory]);
   useEffect(() => {
     function protect(event: BeforeUnloadEvent) {
       if (autosave.unsaved) {
@@ -327,7 +342,7 @@ function Kitchen({
   }, [autosave]);
 
   async function action<Result>(
-    work: () => Promise<Result>,
+    work: (savedFavourite?: StoredRecipe) => Promise<Result>,
     propagate = false,
   ) {
     if (running.current) return;
@@ -335,7 +350,9 @@ function Kitchen({
     setBusy(true);
     setError("");
     try {
-      return await work();
+      const savedFavourite =
+        favouriteSave.current && (await favouriteSave.current);
+      return await work(savedFavourite);
     } catch (error) {
       if (propagate) throw error;
       setError(errorMessage(error));
@@ -372,9 +389,13 @@ function Kitchen({
     focusContent();
   }
 
-  async function begin(recipe?: StoredRecipe) {
-    await action(async () => {
+  async function begin(selected?: StoredRecipe) {
+    await action(async (savedFavourite) => {
       if (!navigation.isCurrent(route)) return;
+      const recipe =
+        savedFavourite && savedFavourite.id === selected?.id
+          ? savedFavourite
+          : selected;
       const current = draft.current!;
       if (current.draft) {
         showDraft(current.draft);
@@ -437,52 +458,64 @@ function Kitchen({
   }
 
   function toggleFavourite(recipe: StoredRecipe) {
-    void action(async () => {
-      try {
-        const result = await request<RecipeFavouriteResult>(
-          "recipes/" + recipe.id,
-          "PATCH",
-          {
-            version: recipe.version,
-            favourite: !recipe.favourite,
-          },
-        );
-        const changed = result.recipe;
-        setRecipe((current) =>
-          current?.id === changed.id && current.version <= changed.version
-            ? changed
-            : current,
-        );
-        setPage(
-          (page) =>
-            page && {
-              ...page,
-              items: page.items.map((item) =>
-                item.id === changed.id && item.version <= changed.version
-                  ? {
-                      ...item,
-                      favourite: changed.favourite,
-                      version: changed.version,
-                    }
-                  : item,
-              ),
-            },
-        );
-        if (
-          result.draftState &&
-          result.draftState.revision > (draft.current?.revision ?? -1)
-        )
-          acceptDraft(result.draftState);
-      } catch (error) {
-        if (error instanceof ConflictError && navigation.isCurrent(route)) {
-          setRecipeReload((previous) => previous + 1);
-          throw new Error(
-            "La recette a changé. Vérifiez son état avant de réessayer.",
-          );
-        }
-        throw error;
-      }
+    if (running.current || favouriteSave.current) return;
+    const favourite = !recipe.favourite;
+    setPendingFavourite({ recipeId: recipe.id, favourite });
+    setFavouriteFailure(undefined);
+    favouriteSave.current = saveFavourite(recipe, favourite).finally(() => {
+      favouriteSave.current = undefined;
+      setPendingFavourite(undefined);
     });
+  }
+
+  async function saveFavourite(recipe: StoredRecipe, favourite: boolean) {
+    try {
+      const result = await request<RecipeFavouriteResult>(
+        "recipes/" + recipe.id,
+        "PATCH",
+        {
+          version: recipe.version,
+          favourite,
+        },
+      );
+      const changed = result.recipe;
+      setRecipe((current) =>
+        current?.id === changed.id && current.version <= changed.version
+          ? changed
+          : current,
+      );
+      setPage(
+        (page) =>
+          page && {
+            ...page,
+            items: page.items.map((item) =>
+              item.id === changed.id && item.version <= changed.version
+                ? {
+                    ...item,
+                    favourite: changed.favourite,
+                    version: changed.version,
+                  }
+                : item,
+            ),
+          },
+      );
+      if (
+        result.draftState &&
+        result.draftState.revision > (draft.current?.revision ?? -1)
+      )
+        acceptDraft(result.draftState);
+      return changed;
+    } catch (error) {
+      if (error instanceof ConflictError && navigation.isCurrent(route))
+        setRecipeReload((previous) => previous + 1);
+      setFavouriteFailure({
+        recipeId: recipe.id,
+        message:
+          error instanceof ConflictError
+            ? "La recette a changé. Vérifiez son état avant de réessayer."
+            : errorMessage(error),
+      });
+    }
   }
 
   function discard() {
@@ -579,6 +612,14 @@ function Kitchen({
       else setNotice("Le brouillon a été terminé sur un autre appareil.");
     });
   }
+
+  const loadFilteredRecipes = useCallback(
+    async (params: URLSearchParams) => {
+      if (favouriteSave.current) await favouriteSave.current;
+      return request<RecipePage>(`recipes?${params}`);
+    },
+    [request],
+  );
 
   async function refreshRecipePage() {
     try {
@@ -802,6 +843,17 @@ function Kitchen({
               busy={busy}
               back={() => navigate("recipes")}
               edit={() => void begin(detail)}
+              favourite={
+                pendingFavourite?.recipeId === detail.id
+                  ? pendingFavourite.favourite
+                  : detail.favourite
+              }
+              favouriteSaving={!!pendingFavourite}
+              favouriteError={
+                favouriteFailure?.recipeId === detail.id
+                  ? favouriteFailure.message
+                  : undefined
+              }
               toggleFavourite={() => toggleFavourite(detail)}
               reload={() => setRecipeReload((previous) => previous + 1)}
               request={request}
@@ -813,9 +865,12 @@ function Kitchen({
                 )
               }
               remove={() =>
-                action(async () => {
+                action(async (savedFavourite) => {
                   await request("recipes/" + detail.id, "DELETE", {
-                    version: detail.version,
+                    version:
+                      savedFavourite?.id === detail.id
+                        ? savedFavourite.version
+                        : detail.version,
                   });
                   setPage(
                     (page) =>
@@ -848,7 +903,7 @@ function Kitchen({
               setQuery={setQuery}
               favourites={favourites}
               setFavourites={setFavourites}
-              request={request}
+              loadRecipes={loadFilteredRecipes}
               newRecipe={() => void begin()}
               resume={() => void resume()}
               open={(id) => void open(id)}
