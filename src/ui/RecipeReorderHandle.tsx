@@ -5,6 +5,7 @@ export function RecipeReorderHandle({
   index,
   length,
   noun,
+  disabled,
   onMove,
   onPreview,
 }: {
@@ -12,7 +13,8 @@ export function RecipeReorderHandle({
   index: number;
   length: number;
   noun: string;
-  onMove: (to: number) => void;
+  disabled?: boolean;
+  onMove: (to: number) => void | Promise<void>;
   onPreview: (id?: string) => void;
 }) {
   const pointer = useRef<
@@ -20,9 +22,9 @@ export function RecipeReorderHandle({
   >(undefined);
   const button = useRef<HTMLButtonElement>(null);
 
-  function moveTo(to: number) {
-    if (to < 0 || to >= length || to === index) return;
-    onMove(to);
+  async function moveTo(to: number) {
+    if (disabled || to < 0 || to >= length || to === index) return;
+    await onMove(to);
     requestAnimationFrame(() => button.current?.focus());
   }
 
@@ -31,7 +33,7 @@ export function RecipeReorderHandle({
     if (!drag || drag.id !== pointerId) return;
     pointer.current = undefined;
     if (!drag.moved) return;
-    if (commit) moveTo(drag.to);
+    if (commit) void moveTo(drag.to);
     onPreview();
   }
 
@@ -40,12 +42,13 @@ export function RecipeReorderHandle({
       ref={button}
       type="button"
       className="cookbook-handle"
+      disabled={disabled}
       aria-label={`Déplacer ${noun} ${index + 1}`}
       aria-keyshortcuts="ArrowUp ArrowDown"
       onKeyDown={(event) => {
         if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
         event.preventDefault();
-        moveTo(index + (event.key === "ArrowUp" ? -1 : 1));
+        void moveTo(index + (event.key === "ArrowUp" ? -1 : 1));
       }}
       onPointerDown={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
@@ -63,8 +66,10 @@ export function RecipeReorderHandle({
         if (!drag.moved && Math.abs(event.clientY - drag.start) < 5) return;
         drag.moved = true;
         const rows = Array.from(
-          event.currentTarget.closest("ol")?.children ?? [],
-        ) as HTMLElement[];
+          event.currentTarget
+            .closest("ol")
+            ?.querySelectorAll<HTMLElement>(":scope > [data-row-id]") ?? [],
+        );
         const other = rows.filter((row) => row.dataset.rowId !== rowId);
         const match = other.findIndex((row) => {
           const rect = row.getBoundingClientRect();

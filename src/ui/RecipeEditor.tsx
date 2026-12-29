@@ -580,19 +580,30 @@ export function RecipeEditor({
                           >
                             {recipeQuantityLabel(line)}
                           </button>
-                          <RecipeReorderHandle
-                            rowId={line.id}
-                            index={index}
-                            length={form.ingredients.length}
-                            noun="l’ingrédient"
-                            onPreview={setDropTarget}
-                            onMove={(to) =>
-                              patch(
-                                "ingredients",
-                                move(form.ingredients, index, to),
-                              )
-                            }
-                          />
+                          <div className="cookbook-row-actions">
+                            <button
+                              type="button"
+                              className="cookbook-remove-row"
+                              aria-label={`Supprimer l’ingrédient ${index + 1}`}
+                              title="Supprimer l’ingrédient"
+                              onClick={() => removeIngredient(line.id)}
+                            >
+                              ×
+                            </button>
+                            <RecipeReorderHandle
+                              rowId={line.id}
+                              index={index}
+                              length={form.ingredients.length}
+                              noun="l’ingrédient"
+                              onPreview={setDropTarget}
+                              onMove={(to) =>
+                                patch(
+                                  "ingredients",
+                                  move(form.ingredients, index, to),
+                                )
+                              }
+                            />
+                          </div>
                         </>
                       )}
                     </li>
@@ -652,10 +663,10 @@ export function RecipeEditor({
                         />
                       </div>
                       {!entry && (
-                        <div className="cookbook-step-actions">
+                        <div className="cookbook-row-actions">
                           <button
                             type="button"
-                            className="cookbook-remove-step"
+                            className="cookbook-remove-row"
                             aria-label={`Supprimer l’étape ${index + 1}`}
                             title="Supprimer l’étape"
                             onClick={() => removeStep(step.id)}
@@ -776,7 +787,6 @@ export function RecipeEditor({
           update={update}
           onChange={(changes) => row(quantityLine.id, changes)}
           onClose={closeQuantity}
-          onRemove={() => removeIngredient(quantityLine.id)}
           onNext={() => {
             if (form.ingredients.length >= recipeRowLimit) closeQuantity();
             else {

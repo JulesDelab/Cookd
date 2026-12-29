@@ -59,6 +59,8 @@ export function IngredientNameInput({
   ComponentProps<"input">,
   | "ref"
   | "value"
+  | "disabled"
+  | "title"
   | "placeholder"
   | "autoFocus"
   | "maxLength"

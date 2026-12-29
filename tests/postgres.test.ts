@@ -96,8 +96,14 @@ before(async () => {
   );
 });
 
-function parameter(key: string, value: unknown) {
+function parameter(key: string, value: unknown): string {
   if (value === null) return "null";
+  if (key === "p_item_ids")
+    return (
+      "array(select jsonb_array_elements_text(" +
+      parameter("json", value) +
+      ")::uuid)"
+    );
   if (typeof value === "boolean") return String(value);
   if (typeof value === "number" && Number.isSafeInteger(value))
     return String(value);
@@ -687,11 +693,55 @@ test("saved grocery items and the list note sync across devices and enforce list
     item: milkItem,
   });
   assert.deepEqual(third.items, [...second.items, { id: milkId, ...milkItem }]);
+  const orderPath = path + "/order";
+  const itemIds = [milkId, toothpasteId];
+  const reordered = await api<GroceryList>(orderPath, a, "PUT", {
+    version: third.version,
+    itemIds,
+  });
+  assert.ok(reordered.version > third.version);
+  assert.equal(reordered.note, third.note);
+  assert.deepEqual(reordered.items, [...third.items].reverse());
+  assert.deepEqual(await api(path, aliceSecondDevice), reordered);
+  assert.deepEqual(
+    await api(orderPath, a, "PUT", { version: reordered.version, itemIds }),
+    reordered,
+  );
+  await api(
+    orderPath,
+    aliceSecondDevice,
+    "PUT",
+    {
+      version: third.version,
+      itemIds: [...itemIds].reverse(),
+    },
+    409,
+  );
+  for (const invalid of [
+    [milkId],
+    [milkId, milkId],
+    [milkId, crypto.randomUUID()],
+  ]) {
+    await api(
+      orderPath,
+      a,
+      "PUT",
+      { version: reordered.version, itemIds: invalid },
+      422,
+    );
+  }
+  await api(orderPath, b, "PUT", { version: empty.version, itemIds }, 422);
+  await assert.rejects(
+    direct(null, "set_grocery_order", { p_version: 0, p_item_ids: [] }),
+    /42501/,
+  );
+  assert.deepEqual(await api(path, a), reordered);
+
   const fourth = await api<GroceryList>(
     `${path}/${toothpasteId}`,
     a,
     "DELETE",
-    { version: third.version },
+    { version: reordered.version },
   );
   assert.deepEqual(fourth.items, [{ id: milkId, ...milkItem }]);
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -144,7 +144,13 @@ async function launchBrowser(t) {
     }
 
     async function key(key) {
-      const keys = { Backspace: 8, Tab: 9, Enter: 13, ArrowDown: 40 };
+      const keys = {
+        Backspace: 8,
+        Tab: 9,
+        Enter: 13,
+        ArrowUp: 38,
+        ArrowDown: 40,
+      };
       const params = { key, code: key, windowsVirtualKeyCode: keys[key] };
       await call(
         "Input.dispatchKeyEvent",
@@ -159,6 +165,82 @@ async function launchBrowser(t) {
       evaluate,
       key,
       viewport,
+      async drag(handle, target, edge, touch = false) {
+        await call("Page.bringToFront");
+        const [start, end] = await evaluate(
+          (handle, target, edge) => {
+            const source = document.querySelector(handle);
+            const destination = document.querySelector(target);
+            destination.scrollIntoView({ block: "nearest" });
+            const from = source.getBoundingClientRect();
+            const to = destination.getBoundingClientRect();
+            const x = Math.round(from.left + from.width / 2);
+            return [
+              { x, y: Math.round(from.top + from.height / 2) },
+              { x, y: Math.round(edge === "top" ? to.top + 4 : to.bottom - 4) },
+            ];
+          },
+          handle,
+          target,
+          edge,
+        );
+        if (touch) {
+          await call("Input.dispatchTouchEvent", {
+            type: "touchStart",
+            touchPoints: [start],
+          });
+          await call("Input.dispatchTouchEvent", {
+            type: "touchMove",
+            touchPoints: [end],
+          });
+          await call("Input.dispatchTouchEvent", {
+            type: "touchEnd",
+            touchPoints: [],
+          });
+        } else {
+          await call("Input.dispatchMouseEvent", {
+            type: "mouseMoved",
+            ...start,
+          });
+          await call("Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            button: "left",
+            buttons: 1,
+            clickCount: 1,
+            ...start,
+          });
+          for (const point of [{ x: start.x, y: start.y + 8 }, end]) {
+            await call("Input.dispatchMouseEvent", {
+              type: "mouseMoved",
+              button: "left",
+              buttons: 1,
+              ...point,
+            });
+          }
+          await until(
+            () =>
+              evaluate(
+                () =>
+                  document.querySelector(
+                    ".grocery-items [data-drop-target=true]",
+                  ) !== null,
+              ),
+            "Dragging a grocery handle should highlight the drop row.",
+          );
+          await call("Input.dispatchMouseEvent", {
+            type: "mouseReleased",
+            button: "left",
+            clickCount: 1,
+            ...end,
+          });
+        }
+      },
+      async screenshot(path) {
+        const { data } = await call("Page.captureScreenshot", {
+          format: "png",
+        });
+        await writeFile(path, Buffer.from(data, "base64"));
+      },
       async open(path = "/") {
         await call("Page.navigate", { url: new URL(path, origin).href });
       },
@@ -281,7 +363,7 @@ async function signUp(page, account) {
 }
 
 async function openGroceries(page) {
-  await page.click("Repas & Épicerie", "nav button");
+  await page.click("Épicerie", "nav button");
   await page.text("Épicerie", "#grocery-heading");
 }
 
@@ -297,27 +379,128 @@ async function fieldValue(page, selector, value) {
   );
 }
 
-async function assertLayout(page, itemName, wraps) {
+async function groceryOrder(page, expected) {
+  await until(
+    () =>
+      page.evaluate((expected) => {
+        const inputs = document.querySelectorAll(
+          ".grocery-items [data-row-id] input",
+        );
+        return (
+          JSON.stringify(Array.from(inputs, (input) => input.value)) ===
+          JSON.stringify(expected)
+        );
+      }, expected),
+    "Expected the grocery order " + expected.join(", "),
+  );
+}
+
+async function assertLayout(page, itemName) {
   const layout = await page.evaluate((itemName) => {
-    const row = Array.from(document.querySelectorAll(".grocery-row")).find(
-      (row) => row.querySelector("strong").textContent === itemName,
-    );
-    const name = document.createRange();
-    name.selectNodeContents(row.querySelector("strong"));
-    const controls = Array.from(row.querySelectorAll("button"), (control) =>
-      control.getBoundingClientRect(),
+    const list = document.querySelector(".grocery-items");
+    const row = Array.from(
+      list.querySelectorAll(":scope > li[data-row-id]"),
+    ).find((row) => row.querySelector("input").value === itemName);
+    const bounds = list.getBoundingClientRect();
+    const controls = Array.from(
+      row.querySelectorAll("input, button"),
+      (control) => control.getBoundingClientRect(),
     );
     return {
       noOverflow: document.documentElement.scrollWidth <= innerWidth,
-      wraps: name.getClientRects().length > 1,
+      fillsContent:
+        bounds.width ===
+        list.closest(".grocery-page").getBoundingClientRect().width,
+      entryAtEnd: list.lastElementChild.dataset.entry === "true",
       controlsFit: controls.every(
-        ({ left, right, width, height }) =>
-          left >= 0 && right <= innerWidth && width >= 44 && height >= 44,
+        ({ left, right, height }) =>
+          left >= bounds.left && right <= bounds.right && height >= 44,
       ),
+      controlsShareRow: controls.every(({ top }) => top === controls[0].top),
     };
   }, itemName);
-  assert.ok(layout.noOverflow && layout.controlsFit);
-  if (wraps) assert.ok(layout.wraps);
+  assert.deepEqual(layout, {
+    noOverflow: true,
+    fillsContent: true,
+    entryAtEnd: true,
+    controlsFit: true,
+    controlsShareRow: true,
+  });
+}
+
+async function compareRecipeAndGroceries(page, recipeId) {
+  await page.viewport(1560);
+  await page.evaluate((recipeId) => {
+    const comparison = document.createElement("div");
+    comparison.style.cssText =
+      "display: grid; grid-template-columns: 1fr 1fr; gap: 2px; background: #c4cbc2";
+    for (const [name, path] of [
+      ["Recette", "/?view=recipe&recipe=" + recipeId],
+      ["Épicerie", "/?view=shopping"],
+    ]) {
+      const frame = document.createElement("iframe");
+      frame.title = name;
+      frame.src = path;
+      frame.style.cssText = "height: 100vh; width: 100%; border: 0";
+      comparison.append(frame);
+    }
+    document.body.replaceChildren(comparison);
+  }, recipeId);
+  await until(
+    () =>
+      page.evaluate(() => {
+        const recipe = document.querySelector("iframe").contentDocument;
+        const edit = [...recipe.querySelectorAll("button")].find(
+          (button) =>
+            button.textContent.trim() === "Modifier la recette" &&
+            !button.disabled,
+        );
+        if (!edit) return false;
+        edit.click();
+        return true;
+      }),
+    "The side-by-side recipe editor should open.",
+  );
+  await until(
+    () =>
+      page.evaluate(() => {
+        const [recipeFrame, groceryFrame] = document.querySelectorAll("iframe");
+        const recipe = recipeFrame.contentDocument.querySelector(
+          ".cookbook-editor-list",
+        );
+        const grocery =
+          groceryFrame.contentDocument.querySelector(".grocery-items");
+        if (!recipe || !grocery) return false;
+        const rowStyle = (list) => {
+          const row = list.querySelector("li[data-row-id]");
+          const style = row.ownerDocument.defaultView.getComputedStyle(row);
+          const inputStyle = row.ownerDocument.defaultView.getComputedStyle(
+            row.querySelector("input"),
+          );
+          return [
+            style.height,
+            style.borderBottom,
+            style.gap,
+            inputStyle.font,
+            inputStyle.borderBottom,
+            ["input", ".cookbook-quantity", ".cookbook-remove-row"].map(
+              (selector) =>
+                row.querySelector(selector).getBoundingClientRect().height,
+            ),
+          ];
+        };
+        if (
+          JSON.stringify(rowStyle(recipe)) !== JSON.stringify(rowStyle(grocery))
+        )
+          return false;
+        recipeFrame.contentDocument.activeElement.blur();
+        recipeFrame.contentWindow.scrollTo(0, 0);
+        return true;
+      }),
+    "Side-by-side ingredient and grocery rows should have the same height, spacing, typography and dividers.",
+  );
+  const comparison = process.env.COOKD_GROCERY_COMPARISON;
+  if (comparison) await page.screenshot(comparison);
 }
 
 test(
@@ -329,11 +512,9 @@ test(
     const phone = await newPage(390);
     const other = await newPage(1260);
     const cook = testAccount("Épicerie test");
-    const name = ".grocery-entry [role=combobox]";
-    const quantity = ".grocery-entry input[inputmode=decimal]";
-    const itemButtons = ".grocery-entry button";
-    const edited = '.grocery-form[aria-label="Modifier l’article"]';
-    const editedQuantity = edited + " input[inputmode=decimal]";
+    const name = ".grocery-items [data-entry] input";
+    const options = ".grocery-items [data-entry] [role=option]";
+    const quantity = ".cookbook-quantity-dialog input[inputmode=decimal]";
     const note = ".grocery-note textarea";
     const noteButtons = ".grocery-note button";
     const longName =
@@ -382,19 +563,12 @@ test(
     });
     await desktop.open("/?view=shopping");
 
-    await desktop.text("Ajoutez un article pour commencer", ".grocery-page");
     await desktop.fill(name, "Dentifrice");
+    await desktop.click("Ajouter « Dentifrice »", options);
+    await desktop.click("Quantité", ".grocery-items .cookbook-quantity");
     await desktop.fill(quantity, "2");
-    assert.equal(
-      await desktop.evaluate(
-        () =>
-          getComputedStyle(document.querySelector(".grocery-form"))
-            .backgroundColor,
-      ),
-      "rgba(0, 0, 0, 0)",
-    );
-    await desktop.click("Enregistrer", itemButtons);
-    await desktop.text("2 unités", ".grocery-amount");
+    await desktop.click("Terminé", ".cookbook-quantity-dialog button");
+    await desktop.text("2 unités", ".grocery-items .cookbook-quantity");
     await fieldValue(desktop, name, "");
     assert.equal((await desktop.api("ingredients")).length, 1);
     const {
@@ -412,18 +586,20 @@ test(
     await phone.fill('[name="password"]', password);
     await phone.click("Se connecter");
     await openGroceries(phone);
-    await phone.text("Dentifrice", ".grocery-items");
+    await fieldValue(phone, ".grocery-items [data-row-id] input", "Dentifrice");
     await fieldValue(phone, note, "Tubes sans menthe");
     await phone.fill(note, "Saisie encore visible");
 
-    await desktop.click("Modifier", ".grocery-row button");
+    await desktop.click("2 unités", ".grocery-items .cookbook-quantity");
     for (const invalid of ["0", "-2"]) {
-      await desktop.fill(editedQuantity, invalid);
-      await desktop.click("Enregistrer", edited + " button");
-      await desktop.text("quantité supérieure à zéro", edited);
+      await desktop.fill(quantity, invalid);
+      await desktop.text("Quantité non reconnue", ".cookbook-quantity-dialog");
     }
-    await desktop.fill(editedQuantity, "");
-    await desktop.click("Enregistrer", edited + " button");
+    await desktop.click(
+      "Effacer la quantité",
+      ".cookbook-quantity-dialog button",
+    );
+    await desktop.click("Terminé", ".cookbook-quantity-dialog button");
     await until(
       async () => (await desktop.api("grocery-list")).items[0].amount === null,
       "A blank quantity should be saved as null.",
@@ -452,23 +628,109 @@ test(
     });
 
     await phone.fill(name, "Lai");
-    await phone.text("Lait", ".grocery-form [role=listbox]");
+    await phone.text("Lait", ".grocery-items [data-entry] [role=listbox]");
     await phone.key("ArrowDown");
     await phone.key("Enter");
+    const milkRow = ".grocery-items li[data-row-id]:nth-child(2)";
+    await fieldValue(phone, milkRow + " input", "Lait");
+    await phone.click("— ml", milkRow + " .cookbook-quantity");
     assert.equal(
       await phone.evaluate(
-        () => document.querySelector(".grocery-form select").value,
+        () =>
+          document.querySelector(".cookbook-unit-options [aria-pressed=true]")
+            .textContent,
       ),
       "ml",
     );
-    await phone.fill(quantity, "1/2");
-    await phone.click("Enregistrer", itemButtons);
-    await phone.text("Lait", ".grocery-items");
+    await phone.click("tasse", ".cookbook-unit-options button");
+    await phone.click("½", ".cookbook-options button");
+    await phone.key("Enter");
+    await phone.text("0,5 tasse", milkRow + " .cookbook-quantity");
     const linked = (await phone.api("grocery-list")).items.find(
       (item) => item.ingredientId === milk.id,
     );
-    assert.equal(linked.unit, "ml");
+    assert.equal(linked.unit, "cup");
     assert.equal(linked.amount, 0.5);
+
+    await phone.fill(name, "Basilic frais");
+    await phone.click("+ Créer « Basilic frais »", options);
+    const ingredientDialog = 'dialog[aria-label="Nouvel ingrédient"]';
+    await fieldValue(phone, ingredientDialog + " input", "Basilic frais");
+    await phone.click("Créer l’ingrédient", ingredientDialog + " button");
+    const basilRow = ".grocery-items li[data-row-id]:nth-child(3) input";
+    await fieldValue(phone, basilRow, "Basilic frais");
+    const basil = (await phone.api("ingredients")).find(
+      (item) => item.name === "Basilic frais",
+    );
+    assert.ok(basil);
+    assert.ok(
+      (await phone.api("grocery-list")).items.some(
+        (item) => item.ingredientId === basil.id && item.label === basil.name,
+      ),
+    );
+
+    const toothpasteInput = `[data-row-id="${toothpaste.id}"] input`;
+    await phone.fill(toothpasteInput, "Dentifrice sans menthe");
+    await phone.key("Enter");
+    await until(
+      async () =>
+        (await phone.api("grocery-list")).items.some(
+          (item) =>
+            item.id === toothpaste.id &&
+            item.label === "Dentifrice sans menthe" &&
+            item.ingredientId === null,
+        ),
+      "Editing a free-text name should update the saved row.",
+    );
+
+    const toothpasteRow = `[data-row-id="${toothpaste.id}"]`;
+    const toothpasteHandle = toothpasteRow + " .cookbook-handle";
+    await phone.evaluate(
+      (selector) => document.querySelector(selector).focus(),
+      toothpasteHandle,
+    );
+    await phone.key("ArrowDown");
+    await groceryOrder(phone, [
+      "Lait",
+      "Dentifrice sans menthe",
+      "Basilic frais",
+    ]);
+    await until(
+      () =>
+        phone.evaluate(
+          (selector) => document.activeElement.matches(selector),
+          toothpasteHandle,
+        ),
+      "The reorder handle should regain focus after saving.",
+    );
+    await phone.key("ArrowUp");
+    await groceryOrder(phone, [
+      "Dentifrice sans menthe",
+      "Lait",
+      "Basilic frais",
+    ]);
+    await phone.drag(
+      ".grocery-items [data-row-id]:nth-child(2) .cookbook-handle",
+      ".grocery-items [data-row-id]:first-child",
+      "top",
+      true,
+    );
+    await groceryOrder(phone, [
+      "Lait",
+      "Dentifrice sans menthe",
+      "Basilic frais",
+    ]);
+    await phone.drag(
+      toothpasteHandle,
+      ".grocery-items [data-row-id]:first-child",
+      "top",
+      true,
+    );
+    await groceryOrder(phone, [
+      "Dentifrice sans menthe",
+      "Lait",
+      "Basilic frais",
+    ]);
 
     await phone.evaluate(() =>
       document.querySelector(".grocery-heading button").focus(),
@@ -479,14 +741,9 @@ test(
         document.activeElement.getAttribute("aria-label"),
         document.activeElement.matches(":focus-visible"),
       ]),
-      ["Modifier Dentifrice", true],
+      ["Nom de l’article 1", true],
     );
     await phone.key("Tab");
-    await phone.key("Enter");
-    assert.equal(
-      await phone.evaluate(() => document.activeElement.textContent.trim()),
-      "Annuler",
-    );
     await phone.key("Tab");
     await phone.key("Enter");
     await until(
@@ -498,16 +755,25 @@ test(
     );
 
     await phone.fill(name, longName);
-    await phone.click("Enregistrer", itemButtons);
-    await phone.text(longName, ".grocery-items");
+    await phone.key("Enter");
+    const lastSavedName = ".grocery-items li:nth-last-child(2) input";
+    await fieldValue(phone, lastSavedName, longName);
     for (const width of [320, 390]) {
       await phone.viewport(width);
-      await assertLayout(phone, longName, true);
+      await assertLayout(phone, longName);
     }
 
     await desktop.click("Actualiser la page", ".grocery-heading .text-button");
-    await desktop.text(longName, ".grocery-items");
-    await assertLayout(desktop, longName, false);
+    await fieldValue(desktop, lastSavedName, longName);
+    await assertLayout(desktop, longName);
+    await desktop.drag(
+      ".grocery-items [data-row-id]:first-child .cookbook-handle",
+      ".grocery-items [data-entry]",
+      "bottom",
+    );
+    await groceryOrder(desktop, ["Basilic frais", longName, "Lait"]);
+    await phone.open("/?view=shopping");
+    await groceryOrder(phone, ["Basilic frais", longName, "Lait"]);
     await desktop.click("Liste à partir de recettes", "summary");
     await until(
       () =>
@@ -578,5 +844,6 @@ test(
         saved.steps[1].text === "Déposer la pâte"
       );
     }, "Saving a recipe should keep the new ingredient and step and skip both empty entry rows.");
+    await compareRecipeAndGroceries(desktop, recipe.id);
   },
 );

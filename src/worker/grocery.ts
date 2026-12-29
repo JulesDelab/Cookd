@@ -1,6 +1,7 @@
 import {
   groceryItemWrite,
   groceryNoteWrite,
+  groceryOrderWrite,
   groceryVersion,
   type GroceryList,
 } from "../app/grocery";
@@ -15,6 +16,14 @@ export function saveGroceryNote(store: Store, payload: unknown) {
   return store.call<GroceryList>("set_grocery_note", {
     p_version: version,
     p_note: note,
+  });
+}
+
+export function saveGroceryOrder(store: Store, payload: unknown) {
+  const { version, itemIds } = groceryOrderWrite.parse(payload);
+  return store.call<GroceryList>("set_grocery_order", {
+    p_version: version,
+    p_item_ids: itemIds,
   });
 }
 

@@ -15,6 +15,9 @@ const itemFields = z.strictObject({
 
 export const groceryVersion = z.strictObject({ version: revision });
 export const groceryItemWrite = groceryVersion.extend({ item: itemFields });
+export const groceryOrderWrite = groceryVersion.extend({
+  itemIds: z.array(groceryItemId),
+});
 export const groceryNoteWrite = groceryVersion.extend({
   note: z.string().trim().max(groceryNoteLimit),
 });

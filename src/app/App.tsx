@@ -51,7 +51,7 @@ import {
 const sessionRequest = apiClient();
 const kitchenViews = [
   ["recipes", "Recettes"],
-  ["shopping", "Repas & Épicerie"],
+  ["shopping", "Épicerie"],
   ["pantry", "Garde-manger"],
 ] as const;
 type HomeSession =
@@ -937,6 +937,7 @@ function Kitchen({
             <SavedGroceries
               request={request}
               ingredients={kitchen.ingredients}
+              saveIngredient={saveIngredient}
               onRefresh={() => {
                 cookbook.all.refresh();
                 setShoppingRefresh((version) => version + 1);

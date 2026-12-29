@@ -6,6 +6,7 @@ import {
   getGroceryList,
   saveGroceryItem,
   saveGroceryNote,
+  saveGroceryOrder,
 } from "./grocery";
 import {
   authAction,
@@ -126,7 +127,7 @@ export async function handle(request: Request, env: Env) {
         : (resource === "me" && id === "avatar") ||
           (resource === "ingredients" && id === "paste") ||
           (resource === "grocery-list" &&
-            groceryItemId.safeParse(id).success) ||
+            (id === "order" || groceryItemId.safeParse(id).success)) ||
           (kitchenRecords.has(resource) &&
             ((resource === "shopping" && id === "checks") ||
               recipeId.safeParse(id).success));
@@ -230,9 +231,11 @@ export async function handle(request: Request, env: Env) {
       if (!id && method === "GET") return json(await getGroceryList(store));
       if (!id && method === "PATCH")
         return json(await saveGroceryNote(store, await readBody(request)));
+      if (id === "order" && method === "PUT")
+        return json(await saveGroceryOrder(store, await readBody(request)));
       if (id && method === "PUT")
         return json(await saveGroceryItem(store, id, await readBody(request)));
-      if (id && method === "DELETE")
+      if (id && id !== "order" && method === "DELETE")
         return json(
           await deleteGroceryItem(store, id, await readBody(request)),
         );

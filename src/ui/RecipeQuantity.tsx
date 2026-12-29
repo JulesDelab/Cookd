@@ -1,3 +1,4 @@
+import { useId } from "react";
 import {
   type FormLine,
   type Kitchen,
@@ -41,7 +42,6 @@ export function RecipeQuantity({
   update,
   onChange,
   onClose,
-  onRemove,
   onNext,
 }: {
   line: FormLine;
@@ -49,28 +49,14 @@ export function RecipeQuantity({
   update: Update;
   onChange: (changes: Partial<FormLine>) => void;
   onClose: () => void;
-  onRemove: () => void;
   onNext: () => void;
 }) {
   const name = kitchen.ingredients.find(
     ({ id }) => id === line.ingredientId,
   )?.name;
   const amount = line.kind === "amount" ? parseAmount(line.amount) : null;
-  const invalid =
-    line.kind === "amount" && !!line.amount.trim() && amount === null;
-  const quick =
-    line.unit === "g" || line.unit === "ml"
-      ? metric
-      : householdUnit(line.unit)
-        ? fractions
-        : counted;
   const setTaste = () => onChange({ amount: "", kind: "taste" });
   const setAmount = (amount: string) => onChange({ amount, kind: "amount" });
-  function adjust(direction: number) {
-    const next = clean((amount ?? 0) + direction * increments[line.unit]);
-    if (next > 0) setAmount(String(next).replace(".", ","));
-    else setTaste();
-  }
   return (
     <Modal
       title={name ? "Quantité · " + name : "Quantité"}
@@ -78,89 +64,17 @@ export function RecipeQuantity({
       dismissBackdrop
       className="cookbook-dialog cookbook-quantity-dialog"
     >
-      <div className="cookbook-stepper">
-        <button
-          type="button"
-          className="secondary"
-          aria-label="Diminuer"
-          onClick={() => adjust(-1)}
-        >
-          −
-        </button>
-        <input
-          data-autofocus
-          type="text"
-          inputMode="decimal"
-          maxLength={250}
-          aria-label="Quantité"
-          placeholder={line.kind === "taste" ? "Au goût" : "Ex. : 1/2"}
-          aria-invalid={invalid}
-          aria-describedby="cookbook-quantity-error"
-          value={line.kind === "taste" ? "" : line.amount}
-          onChange={(event) => setAmount(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== "Enter") return;
-            event.preventDefault();
-            onNext();
-          }}
-        />
-        <button
-          type="button"
-          className="secondary"
-          aria-label="Augmenter"
-          disabled={amount !== null && amount + increments[line.unit] > 1e12}
-          onClick={() => adjust(1)}
-        >
-          +
-        </button>
-      </div>
-      <div id="cookbook-quantity-error">
-        <ErrorText>
-          {invalid
-            ? "Quantité non reconnue. Essayez 2, 1,5 ou 1 1/2."
-            : undefined}
-        </ErrorText>
-      </div>
-      <div
-        className="cookbook-options"
-        role="group"
-        aria-label="Quantités rapides"
-      >
-        {quick.map((value) => (
-          <button
-            key={value}
-            type="button"
-            aria-pressed={amount !== null && amount === parseAmount(value)}
-            onClick={() => setAmount(value)}
-          >
-            {value}
-          </button>
-        ))}
-      </div>
-      <button
-        type="button"
-        className="cookbook-taste-option"
-        aria-pressed={line.kind === "taste"}
-        onClick={setTaste}
-      >
-        Au goût (effacer la quantité)
-      </button>
-      <div
-        className="cookbook-options cookbook-unit-options"
-        role="group"
-        aria-label="Unité"
-      >
-        {units.map((unit) => (
-          <button
-            key={unit}
-            type="button"
-            aria-pressed={unit === line.unit}
-            onClick={() => onChange({ unit })}
-          >
-            {unitLabel(unit)}
-          </button>
-        ))}
-      </div>
+      <QuantityControls
+        value={line.kind === "taste" ? "" : line.amount}
+        unit={line.unit}
+        onAmount={setAmount}
+        onUnit={(unit) => onChange({ unit })}
+        onClear={setTaste}
+        onEnter={onNext}
+        placeholder={line.kind === "taste" ? "Au goût" : undefined}
+        clearLabel="Au goût (effacer la quantité)"
+        cleared={line.kind === "taste"}
+      />
       {line.kind === "amount" && (
         <>
           {amount !== null && householdUnit(line.unit) && (
@@ -190,13 +104,145 @@ export function RecipeQuantity({
         </>
       )}
       <div className="actions">
-        <button type="button" className="text-button danger" onClick={onRemove}>
-          Supprimer l’ingrédient
-        </button>
         <button type="button" className="primary" onClick={onClose}>
           Terminé
         </button>
       </div>
     </Modal>
+  );
+}
+
+export function QuantityControls({
+  value,
+  unit,
+  onAmount,
+  onUnit,
+  onClear,
+  onEnter,
+  placeholder = "Ex. : 1/2",
+  clearLabel,
+  cleared,
+  disabled,
+}: {
+  value: string;
+  unit: Unit;
+  onAmount: (value: string) => void;
+  onUnit: (unit: Unit) => void;
+  onClear: () => void;
+  onEnter: () => void;
+  placeholder?: string;
+  clearLabel: string;
+  cleared: boolean;
+  disabled?: boolean;
+}) {
+  const errorId = useId();
+  const amount = parseAmount(value);
+  const invalid = !!value.trim() && amount === null;
+  const quick =
+    unit === "g" || unit === "ml"
+      ? metric
+      : householdUnit(unit)
+        ? fractions
+        : counted;
+
+  function adjust(direction: number) {
+    const next = clean((amount ?? 0) + direction * increments[unit]);
+    if (next > 0) onAmount(String(next).replace(".", ","));
+    else onClear();
+  }
+
+  return (
+    <>
+      <div className="cookbook-stepper">
+        <button
+          type="button"
+          className="secondary"
+          aria-label="Diminuer"
+          disabled={disabled}
+          onClick={() => adjust(-1)}
+        >
+          −
+        </button>
+        <input
+          data-autofocus
+          type="text"
+          inputMode="decimal"
+          maxLength={250}
+          aria-label="Quantité"
+          placeholder={placeholder}
+          aria-invalid={invalid}
+          aria-describedby={errorId}
+          value={value}
+          disabled={disabled}
+          onChange={(event) => onAmount(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter") return;
+            event.preventDefault();
+            onEnter();
+          }}
+        />
+        <button
+          type="button"
+          className="secondary"
+          aria-label="Augmenter"
+          disabled={
+            disabled || (amount !== null && amount + increments[unit] > 1e12)
+          }
+          onClick={() => adjust(1)}
+        >
+          +
+        </button>
+      </div>
+      <div id={errorId}>
+        <ErrorText>
+          {invalid
+            ? "Quantité non reconnue. Essayez 2, 1,5 ou 1 1/2."
+            : undefined}
+        </ErrorText>
+      </div>
+      <div
+        className="cookbook-options"
+        role="group"
+        aria-label="Quantités rapides"
+      >
+        {quick.map((value) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={amount !== null && amount === parseAmount(value)}
+            disabled={disabled}
+            onClick={() => onAmount(value)}
+          >
+            {value}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="cookbook-taste-option"
+        aria-pressed={cleared}
+        disabled={disabled}
+        onClick={onClear}
+      >
+        {clearLabel}
+      </button>
+      <div
+        className="cookbook-options cookbook-unit-options"
+        role="group"
+        aria-label="Unité"
+      >
+        {units.map((option) => (
+          <button
+            key={option}
+            type="button"
+            aria-pressed={option === unit}
+            disabled={disabled}
+            onClick={() => onUnit(option)}
+          >
+            {unitLabel(option)}
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
