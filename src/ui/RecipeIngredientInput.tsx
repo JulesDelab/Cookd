@@ -17,6 +17,7 @@ export function RecipeIngredientInput({
   invalid,
   onSelect,
   onCreate,
+  entry = false,
 }: {
   id: string;
   index: number;
@@ -25,6 +26,7 @@ export function RecipeIngredientInput({
   invalid: boolean;
   onSelect: (id: string, ingredient?: Ingredient) => void;
   onCreate: (ingredient: Ingredient) => Promise<void>;
+  entry?: boolean;
 }) {
   const selected = ingredients.find((ingredient) => ingredient.id === value);
   const [query, setQuery] = useState("");
@@ -74,10 +76,10 @@ export function RecipeIngredientInput({
         open={open}
         setOpen={setOpen}
         options={options}
-        aria-label={`Ingrédient ${index + 1}`}
+        aria-label={entry ? "Nouvel ingrédient" : `Ingrédient ${index + 1}`}
         aria-invalid={invalid}
         maxLength={250}
-        placeholder="Nom de l’ingrédient"
+        placeholder={entry ? "Nouvel ingrédient" : "Nom de l’ingrédient"}
         value={open ? query : (selected?.name ?? "")}
         onFocus={() => setQuery(selected?.name ?? "")}
         onBlur={() => {

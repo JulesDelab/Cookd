@@ -1904,7 +1904,7 @@ main:has(> .cookbook) {
   font-family: Arial, Helvetica, sans-serif;
   font-style: normal;
 }
-.grocery-page :is(.grocery-items, .grocery-empty) {
+.grocery-page .grocery-items {
   border-top: 1px solid var(--line);
 }
 .grocery-empty {
@@ -1995,11 +1995,6 @@ main:has(> .cookbook) {
   margin: 0;
   font-size: 22px;
 }
-.grocery-note-text {
-  padding-block: 4px 8px;
-  font-size: 16px;
-  white-space: pre-wrap;
-}
 .grocery-note form .grocery-actions,
 .grocery-confirm .grocery-actions {
   justify-content: flex-end;
@@ -2031,10 +2026,6 @@ main:has(> .cookbook) {
 .grocery-page .purchase-note {
   background: transparent;
   color: var(--muted);
-}
-.grocery-generated-actions {
-  justify-content: flex-end;
-  margin-bottom: 10px;
 }
 @media (max-width: 600px) {
   .grocery-row {
@@ -2240,6 +2231,12 @@ main:has(> .cookbook) {
 }
 .cookbook-editor-list > li[data-drop-target="true"] {
   background: var(--cookbook-soft);
+}
+.cookbook-editor-list > li[data-entry="true"] > :nth-child(2) {
+  grid-column: 2 / -1;
+}
+.cookbook-editor-list > li[data-entry="true"] > .cookbook-row-number {
+  color: var(--muted);
 }
 .cookbook-row-number {
   align-self: stretch;

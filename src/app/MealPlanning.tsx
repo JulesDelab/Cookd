@@ -23,7 +23,7 @@ export function MealPlanning({
   loadingRecipes,
   recipeError,
   retryRecipes,
-  refreshRecipes,
+  refreshVersion,
   onRecipes,
   saveIngredient,
   acceptIngredients,
@@ -34,7 +34,7 @@ export function MealPlanning({
   loadingRecipes: boolean;
   recipeError: string | undefined;
   retryRecipes: () => void;
-  refreshRecipes: () => void;
+  refreshVersion: number;
   onRecipes: () => void;
   saveIngredient: (
     next: ReturnType<typeof editorIngredient>,
@@ -49,6 +49,9 @@ export function MealPlanning({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(true);
   const pending = useRef(false);
+  const loaded = useRef<{ request: typeof request; version: number }>(
+    undefined,
+  );
 
   async function load() {
     const fresh = await request<ShoppingSnapshot>("shopping");
@@ -73,8 +76,15 @@ export function MealPlanning({
     }
   }
   useEffect(() => {
+    if (
+      pending.current ||
+      (loaded.current?.request === request &&
+        loaded.current.version === refreshVersion)
+    )
+      return;
+    loaded.current = { request, version: refreshVersion };
     void run(load);
-  }, [request]);
+  }, [request, refreshVersion, busy]);
 
   async function saveSession(value: CookingSession) {
     const version =
@@ -115,20 +125,6 @@ export function MealPlanning({
 
   return (
     <>
-      <div className="actions grocery-generated-actions">
-        <button
-          className="secondary"
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              refreshRecipes();
-              await load();
-            })
-          }
-        >
-          Actualiser la liste
-        </button>
-      </div>
       {error && (
         <div className="notice warning" role="alert">
           {error}

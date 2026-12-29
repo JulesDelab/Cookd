@@ -285,6 +285,18 @@ async function openGroceries(page) {
   await page.text("Épicerie", "#grocery-heading");
 }
 
+async function fieldValue(page, selector, value) {
+  await until(
+    () =>
+      page.evaluate(
+        (selector, value) => document.querySelector(selector)?.value === value,
+        selector,
+        value,
+      ),
+    `Expected ${selector} to contain ${JSON.stringify(value)}.`,
+  );
+}
+
 async function assertLayout(page, itemName, wraps) {
   const layout = await page.evaluate((itemName) => {
     const row = Array.from(document.querySelectorAll(".grocery-row")).find(
@@ -317,9 +329,11 @@ test(
     const phone = await newPage(390);
     const other = await newPage(1260);
     const cook = testAccount("Épicerie test");
-    const name = ".grocery-form [role=combobox]";
-    const quantity = ".grocery-form input[inputmode=decimal]";
-    const itemButtons = ".grocery-form button";
+    const name = ".grocery-entry [role=combobox]";
+    const quantity = ".grocery-entry input[inputmode=decimal]";
+    const itemButtons = ".grocery-entry button";
+    const edited = '.grocery-form[aria-label="Modifier l’article"]';
+    const editedQuantity = edited + " input[inputmode=decimal]";
     const note = ".grocery-note textarea";
     const noteButtons = ".grocery-note button";
     const longName =
@@ -369,7 +383,6 @@ test(
     await desktop.open("/?view=shopping");
 
     await desktop.text("Ajoutez un article pour commencer", ".grocery-page");
-    await desktop.click("Ajouter un article");
     await desktop.fill(name, "Dentifrice");
     await desktop.fill(quantity, "2");
     assert.equal(
@@ -382,6 +395,7 @@ test(
     );
     await desktop.click("Enregistrer", itemButtons);
     await desktop.text("2 unités", ".grocery-amount");
+    await fieldValue(desktop, name, "");
     assert.equal((await desktop.api("ingredients")).length, 1);
     const {
       items: [toothpaste],
@@ -389,10 +403,9 @@ test(
     assert.equal(toothpaste.ingredientId, null);
     assert.equal(toothpaste.amount, 2);
 
-    await desktop.click("Ajouter une note", noteButtons);
     await desktop.fill(note, "Tubes sans menthe");
     await desktop.click("Enregistrer", noteButtons);
-    await desktop.text("Tubes sans menthe", ".grocery-note-text");
+    await fieldValue(desktop, note, "Tubes sans menthe");
 
     await phone.open();
     await phone.fill('[name="email"]', cook.email);
@@ -400,18 +413,17 @@ test(
     await phone.click("Se connecter");
     await openGroceries(phone);
     await phone.text("Dentifrice", ".grocery-items");
-    await phone.text("Tubes sans menthe", ".grocery-note-text");
-    await phone.click("Modifier la note", noteButtons);
+    await fieldValue(phone, note, "Tubes sans menthe");
     await phone.fill(note, "Saisie encore visible");
 
     await desktop.click("Modifier", ".grocery-row button");
     for (const invalid of ["0", "-2"]) {
-      await desktop.fill(quantity, invalid);
-      await desktop.click("Enregistrer", itemButtons);
-      await desktop.text("quantité supérieure à zéro", ".grocery-form");
+      await desktop.fill(editedQuantity, invalid);
+      await desktop.click("Enregistrer", edited + " button");
+      await desktop.text("quantité supérieure à zéro", edited);
     }
-    await desktop.fill(quantity, "");
-    await desktop.click("Enregistrer", itemButtons);
+    await desktop.fill(editedQuantity, "");
+    await desktop.click("Enregistrer", edited + " button");
     await until(
       async () => (await desktop.api("grocery-list")).items[0].amount === null,
       "A blank quantity should be saved as null.",
@@ -430,7 +442,7 @@ test(
       "Saisie encore visible",
     );
     await phone.click("Charger la dernière version");
-    await phone.text("Tubes sans menthe", ".grocery-note-text");
+    await fieldValue(phone, note, "Tubes sans menthe");
 
     await signUp(other, testAccount("Autre épicerie test"));
     assert.deepEqual(await other.api("grocery-list"), {
@@ -439,7 +451,6 @@ test(
       note: "",
     });
 
-    await phone.click("Ajouter un article");
     await phone.fill(name, "Lai");
     await phone.text("Lait", ".grocery-form [role=listbox]");
     await phone.key("ArrowDown");
@@ -486,7 +497,6 @@ test(
       "Keyboard removal should delete the saved item.",
     );
 
-    await phone.click("Ajouter un article");
     await phone.fill(name, longName);
     await phone.click("Enregistrer", itemButtons);
     await phone.text(longName, ".grocery-items");
@@ -495,7 +505,7 @@ test(
       await assertLayout(phone, longName, true);
     }
 
-    await desktop.open("/?view=shopping");
+    await desktop.click("Actualiser la page", ".grocery-heading .text-button");
     await desktop.text(longName, ".grocery-items");
     await assertLayout(desktop, longName, false);
     await desktop.click("Liste à partir de recettes", "summary");
@@ -516,20 +526,57 @@ test(
     );
     await desktop.click("Ajouter à la liste d’épicerie", ".plan-grid button");
     await desktop.text("200 ml", ".shopping-row");
+    const [stock] = await phone.api("pantry");
+    await phone.api("pantry/" + milk.id, "PUT", {
+      version: stock.version,
+      stock: { mode: "measured", quantities: [{ unit: "ml", amount: 25 }] },
+    });
+    await desktop.click("Actualiser la page", ".grocery-heading .text-button");
+    await desktop.text("225 ml", ".shopping-row");
 
+    const flour = await desktop.api("ingredients", "POST", {
+      id: crypto.randomUUID(),
+      name: "Farine",
+      defaultUnit: "g",
+      packageAmount: null,
+      conversionRates: [],
+    });
     await desktop.open("/?view=recipe&recipe=" + recipe.id);
     await desktop.click("Modifier la recette");
-    const recipeIngredient = ".cookbook-ingredient-input input";
-    await desktop.fill(recipeIngredient, "Lai");
-    await desktop.text("Lait", ".cookbook-suggestions");
+    const recipeIngredient = '.cookbook-editor-list [data-entry="true"] input';
+    await desktop.fill(recipeIngredient, "Fari");
+    await desktop.text("Farine", ".cookbook-suggestions");
     await desktop.key("ArrowDown");
     await desktop.key("Enter");
-    assert.equal(
-      await desktop.evaluate(
-        (selector) => document.querySelector(selector).value,
-        recipeIngredient,
-      ),
-      "Lait",
+    await fieldValue(desktop, recipeIngredient, "");
+    await desktop.click("Quantité", ".cookbook-editor-list button");
+    await desktop.fill(".cookbook-stepper input", "100");
+    await desktop.key("Enter");
+    await until(
+      () =>
+        desktop.evaluate(
+          (selector) => document.activeElement.matches(selector),
+          recipeIngredient,
+        ),
+      "Confirming the quantity should focus the next ingredient row.",
     );
+
+    const recipeStep = '.cookbook-editor-steps [data-entry="true"] textarea';
+    await desktop.fill(recipeStep, "Déposer la pâte");
+    await fieldValue(desktop, recipeStep, "");
+    assert.equal(
+      await desktop.evaluate(() => document.activeElement.value),
+      "Déposer la pâte",
+    );
+    await desktop.click("Enregistrer la recette");
+    await until(async () => {
+      const saved = await desktop.api("recipes/" + recipe.id);
+      return (
+        saved.ingredients.length === 2 &&
+        saved.ingredients[1].ingredientId === flour.id &&
+        saved.steps.length === 2 &&
+        saved.steps[1].text === "Déposer la pâte"
+      );
+    }, "Saving a recipe should keep the new ingredient and step and skip both empty entry rows.");
   },
 );

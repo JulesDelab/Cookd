@@ -164,12 +164,14 @@ export function InstructionEditor({
   onChange,
   error,
   compact = false,
+  entry = false,
 }: {
   step: Step;
   index: number;
   onChange: (step: Step) => void;
   error?: string;
   compact?: boolean;
+  entry?: boolean;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -193,7 +195,7 @@ export function InstructionEditor({
     <div className="instruction-composer form-stack">
       <label>
         <span className={compact ? "sr-only" : undefined}>
-          Étape {index + 1}
+          {entry ? "Nouvelle étape" : `Étape ${index + 1}`}
         </span>
         <textarea
           ref={field}
@@ -203,7 +205,9 @@ export function InstructionEditor({
           value={step.text}
           aria-invalid={!!error}
           aria-describedby={`step-error-${step.id}`}
-          placeholder="Ex. : Cuire 20 min à 180 °C."
+          placeholder={
+            entry ? "Nouvelle étape" : "Ex. : Cuire 20 min à 180 °C."
+          }
           onChange={(event) =>
             onChange({ id: step.id, text: event.target.value })
           }

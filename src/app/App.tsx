@@ -205,6 +205,7 @@ function Kitchen({
     error?: string;
   }>();
   const [recipeReload, setRecipeReload] = useState(0);
+  const [shoppingRefresh, setShoppingRefresh] = useState(0);
   const [pendingFavourite, setPendingFavourite] = useState<{
     recipeId: string;
     favourite: boolean;
@@ -936,6 +937,10 @@ function Kitchen({
             <SavedGroceries
               request={request}
               ingredients={kitchen.ingredients}
+              onRefresh={() => {
+                cookbook.all.refresh();
+                setShoppingRefresh((version) => version + 1);
+              }}
             />
             <details className="grocery-generated">
               <summary>Liste à partir de recettes</summary>
@@ -945,7 +950,7 @@ function Kitchen({
                 loadingRecipes={cookbook.all.pending}
                 recipeError={cookbook.all.error}
                 retryRecipes={cookbook.all.retry}
-                refreshRecipes={cookbook.all.refresh}
+                refreshVersion={shoppingRefresh}
                 onRecipes={() => navigate("recipes")}
                 saveIngredient={saveIngredient}
                 acceptIngredients={setIngredients}
