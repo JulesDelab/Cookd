@@ -19,34 +19,14 @@ import { RecipeScaling } from "../ui/RecipeScaling";
 import { SessionSummary } from "../ui/SessionControls";
 import { ApiError, type apiClient } from "./client";
 import type { StoredSession } from "./planning";
-import {
-  editorRecipe,
-  recipeQueryLimit,
-  type RecipeSummary,
-  type StoredRecipe,
-} from "./schema";
-
-export type RecipePage = { items: RecipeSummary[]; nextCursor: string | null };
+import { editorRecipe, recipeQueryLimit, type StoredRecipe } from "./schema";
+import type { RecipePage } from "./useCookbook";
 
 type CardProps = {
   kitchen: Kitchen;
   busy: boolean;
   open: (id: string) => void;
 };
-
-export function pagesTogether(
-  previous: RecipePage | undefined,
-  next: RecipePage,
-) {
-  const seen = new Set(previous?.items.map(({ id }) => id));
-  return {
-    ...next,
-    items: [
-      ...(previous?.items ?? []),
-      ...next.items.filter(({ id }) => !seen.has(id)),
-    ],
-  };
-}
 
 const headingInitial = (title: string) =>
   Array.from(foldName(title))[0]?.toLocaleUpperCase("fr-CA") || "#";
@@ -57,38 +37,44 @@ export function RecipeBook({
   actionError,
   pageError,
   retryPage,
+  retryKitchen,
+  pending,
+  loadingFirstPage,
   draftTitle,
   busy,
+  recipeActionsDisabled,
   query,
   setQuery,
   favourites,
   setFavourites,
-  loadRecipes,
   newRecipe,
   resume,
   open,
-  more,
 }: CardProps & {
-  page: RecipePage;
+  page: RecipePage | undefined;
   actionError: string;
-  pageError: string;
+  pageError: string | undefined;
   retryPage: () => void;
+  retryKitchen?: () => void;
+  pending: boolean;
+  loadingFirstPage: boolean;
   draftTitle: string | undefined;
+  recipeActionsDisabled: boolean;
   query: string;
   setQuery: (query: string) => void;
   favourites: boolean;
   setFavourites: (favourites: boolean) => void;
-  loadRecipes: (params: URLSearchParams) => Promise<RecipePage>;
   newRecipe: () => void;
   resume: () => void;
-  more: () => void;
 }) {
-  const search = new URLSearchParams();
-  if (query.trim()) search.set("q", query.trim());
-  if (favourites) search.set("favourites", "true");
-  const filters = search.toString();
   const hasDraft = draftTitle !== undefined;
-  const empty = !page.items.length && !page.nextCursor && !pageError;
+  const empty =
+    page?.items.length === 0 &&
+    page.nextCursor === null &&
+    !pending &&
+    !pageError &&
+    !favourites &&
+    !query.trim();
   const cards = { kitchen, busy, open };
   return (
     <section className="cookbook cookbook-index">
@@ -104,7 +90,7 @@ export function RecipeBook({
               <button
                 type="button"
                 className="primary"
-                disabled={busy}
+                disabled={recipeActionsDisabled}
                 onClick={resume}
               >
                 Reprendre
@@ -114,7 +100,7 @@ export function RecipeBook({
             <button
               type="button"
               className="primary"
-              disabled={busy}
+              disabled={recipeActionsDisabled}
               onClick={newRecipe}
             >
               {empty
@@ -124,8 +110,7 @@ export function RecipeBook({
           )}
         </div>
       </div>
-      <ErrorNotice message={actionError} />
-      <ErrorNotice message={pageError} onRetry={retryPage} />
+      <ErrorNotice message={actionError} onRetry={retryKitchen} />
       {empty ? (
         <div className="cookbook-empty">
           <h2>
@@ -165,81 +150,26 @@ export function RecipeBook({
               </button>
             </div>
           </div>
-          {filters ? (
-            <FilteredRecipes
-              key={filters}
-              filters={filters}
-              loadRecipes={loadRecipes}
-              {...cards}
-            />
-          ) : (
-            <RecipeContents
-              page={page}
-              {...cards}
-              busy={busy || !!pageError}
-              more={more}
-            />
+          {page && (page.items.length > 0 || (!pending && !pageError)) && (
+            <RecipeContents page={page} {...cards} />
           )}
+          {pending && (
+            <div
+              className={page?.items.length ? "cookbook-progress" : undefined}
+            >
+              <Loader
+                label={
+                  loadingFirstPage
+                    ? "Chargement des recettes"
+                    : "Chargement de la suite du livre"
+                }
+              />
+            </div>
+          )}
+          <ErrorNotice message={pageError ?? ""} onRetry={retryPage} />
         </>
       )}
     </section>
-  );
-}
-
-function FilteredRecipes({
-  filters,
-  loadRecipes,
-  ...cards
-}: CardProps & {
-  filters: string;
-  loadRecipes: (params: URLSearchParams) => Promise<RecipePage>;
-}) {
-  const [page, setPage] = useState<RecipePage>();
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const requestId = useRef(0);
-
-  async function load(cursor?: string) {
-    const id = ++requestId.current;
-    setLoading(true);
-    setError("");
-    const params = new URLSearchParams(filters);
-    if (cursor) params.set("cursor", cursor);
-    try {
-      const next = await loadRecipes(params);
-      if (id === requestId.current)
-        setPage((previous) => (cursor ? pagesTogether(previous, next) : next));
-    } catch (error) {
-      if (id === requestId.current) setError(errorMessage(error));
-    } finally {
-      if (id === requestId.current) setLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => void load(), 200);
-    return () => {
-      window.clearTimeout(timer);
-      requestId.current++;
-    };
-  }, [filters, loadRecipes]);
-
-  return (
-    <>
-      <ErrorNotice
-        message={error}
-        onRetry={() => void load(page?.nextCursor ?? undefined)}
-      />
-      {page && (
-        <RecipeContents
-          {...cards}
-          page={page}
-          busy={cards.busy || loading || !!error}
-          more={() => void load(page.nextCursor ?? undefined)}
-        />
-      )}
-      {loading && <Loader label="Recherche des recettes" />}
-    </>
   );
 }
 
@@ -248,8 +178,7 @@ function RecipeContents({
   kitchen,
   busy,
   open,
-  more,
-}: CardProps & { page: RecipePage; more: () => void }) {
+}: CardProps & { page: RecipePage }) {
   const names = new Map(kitchen.ingredients.map(({ id, name }) => [id, name]));
   return (
     <>
@@ -331,16 +260,6 @@ function RecipeContents({
           <h2>Aucune recette trouvée.</h2>
           <p>Essayez une autre recherche ou un autre filtre.</p>
         </div>
-      )}
-      {page.nextCursor && (
-        <button
-          type="button"
-          className="text-button"
-          disabled={busy}
-          onClick={more}
-        >
-          Afficher plus de recettes
-        </button>
       )}
     </>
   );

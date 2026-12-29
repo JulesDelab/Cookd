@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   defaultPreferences,
   emptyKitchen,
@@ -31,19 +31,14 @@ import {
 import { IngredientManagement, PantrySection } from "./PantrySection";
 import { MealPlanning } from "./MealPlanning";
 import { saveCookingSession, type PreferenceState } from "./planning";
-import {
-  pagesTogether,
-  RecipeBook,
-  RecipeDetails,
-  type RecipePage,
-} from "./RecipeBook";
+import { RecipeBook, RecipeDetails } from "./RecipeBook";
 import { readEmailLink, SignIn } from "./SignIn";
+import { useCookbook } from "./useCookbook";
 import { useCookingTimers } from "./useCookingTimers";
 import {
   editorIngredient,
   editorRecipe,
   recipeDraftSchema,
-  recipeQueryLimit,
   type Account,
   type DraftState,
   type Ingredient,
@@ -192,8 +187,6 @@ function Kitchen({
     [account.id],
   );
   const avatar = useAvatar(account, request);
-  const [page, setPage] = useState<RecipePage>();
-  const [pageError, setPageError] = useState("");
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [preferences, setPreferences] = useState<PreferenceState>();
   const [storedDraft, setStoredDraft] = useState<DraftState>();
@@ -205,9 +198,10 @@ function Kitchen({
   }>();
   const editorKey = useRef(0);
   const [recipe, setRecipe] = useState<StoredRecipe>();
-  const [recipeFailure, setRecipeFailure] = useState<{
+  const [recipeLoad, setRecipeLoad] = useState<{
     route: KitchenRoute;
-    message: string;
+    attempt: number;
+    error?: string;
   }>();
   const [recipeReload, setRecipeReload] = useState(0);
   const [pendingFavourite, setPendingFavourite] = useState<{
@@ -219,13 +213,6 @@ function Kitchen({
     message: string;
   }>();
   const favouriteSave = useRef<Promise<StoredRecipe | undefined>>(undefined);
-  const [query, setQuery] = useState(
-    () =>
-      new URLSearchParams(window.location.search)
-        .get("q")
-        ?.slice(0, recipeQueryLimit) ?? "",
-  );
-  const [favourites, setFavourites] = useState(false);
   const [draftState, setDraftState] = useState<AutosaveState>("saved");
   const [draftError, setDraftError] = useState("");
   const [conflicted, setConflicted] = useState(false);
@@ -235,6 +222,7 @@ function Kitchen({
   const running = useRef(false);
   const draftCommit = useRef<Promise<unknown> | null>(null);
   const main = useRef<HTMLElement>(null);
+  const cookbookScroll = useRef(0);
 
   function acceptDraft(next: DraftState) {
     draft.current = next;
@@ -274,6 +262,7 @@ function Kitchen({
       );
     },
     () => {
+      rememberCookbookScroll();
       setEditor(undefined);
       setNotice("");
       setError("");
@@ -287,11 +276,20 @@ function Kitchen({
       : route.screen === "ingredients"
         ? "pantry"
         : route.screen;
+  const cookbook = useCookbook(
+    request,
+    view === "recipes" || view === "shopping",
+  );
+  const loadedRecipe =
+    recipeLoad?.route === route && recipeLoad.attempt === recipeReload
+      ? recipeLoad
+      : undefined;
   const detail =
-    route.screen === "recipe" && recipe?.id === route.id ? recipe : undefined;
-  const recipeError =
-    recipeFailure?.route === route ? recipeFailure.message : "";
-  const kitchenLoaded = page !== undefined && storedDraft !== undefined;
+    loadedRecipe && route.screen === "recipe" && recipe?.id === route.id
+      ? recipe
+      : undefined;
+  const recipeError = loadedRecipe?.error;
+  const kitchenLoaded = storedDraft !== undefined;
   const kitchen = {
     ...emptyKitchen(),
     recipes:
@@ -305,24 +303,41 @@ function Kitchen({
   useEffect(() => {
     if (route.screen !== "recipe") return;
     let current = true;
-    setRecipeFailure(undefined);
     void request<StoredRecipe>("recipes/" + route.id).then(
       (value) => {
-        if (current)
-          setRecipe((loaded) =>
-            loaded?.id === value.id && loaded.version > value.version
-              ? loaded
-              : value,
-          );
+        if (!current) return;
+        setRecipe((loaded) =>
+          loaded?.id === value.id && loaded.version > value.version
+            ? loaded
+            : value,
+        );
+        setRecipeLoad({ route, attempt: recipeReload });
       },
       (error) => {
-        if (current) setRecipeFailure({ route, message: errorMessage(error) });
+        if (current)
+          setRecipeLoad({
+            route,
+            attempt: recipeReload,
+            error: errorMessage(error),
+          });
       },
     );
     return () => {
       current = false;
     };
   }, [request, route, recipeReload]);
+
+  useLayoutEffect(() => {
+    const previous = window.history.scrollRestoration;
+    window.history.scrollRestoration = "manual";
+    return () => {
+      window.history.scrollRestoration = previous;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (route.screen === "recipes") window.scrollTo(0, cookbookScroll.current);
+  }, [route]);
 
   useEffect(() => {
     if (route.screen !== "draft" || !storedDraft || editor || pendingFavourite)
@@ -373,27 +388,29 @@ function Kitchen({
   }
 
   async function loadKitchen() {
-    const [recipes, picker, settings, latest] = await Promise.all([
-      request<RecipePage>("recipes"),
+    const [picker, settings, latest] = await Promise.all([
       request<Ingredient[]>("ingredients"),
       request<PreferenceState>("preferences"),
       request<DraftState>("draft"),
     ]);
-    setPage(recipes);
-    setPageError("");
     setIngredients(picker);
     setPreferences(settings);
     acceptDraft(latest);
     return latest;
   }
 
-  useEffect(() => {
+  function retryKitchen() {
     void action(async () => {
       await loadKitchen();
     });
+  }
+
+  useEffect(() => {
+    retryKitchen();
   }, [request]);
 
   function showDraft(value: RecipeDraft) {
+    rememberCookbookScroll();
     setEditor({ ...value, key: ++editorKey.current });
     navigation.navigate({ screen: "draft" });
     focusContent();
@@ -435,7 +452,7 @@ function Kitchen({
             "La recette a été actualisée. Vous pouvez l’ouvrir de nouveau.",
           );
         } else {
-          setNotice("Le livre a été actualisé. Vous pouvez créer une recette.");
+          setNotice("Vous pouvez maintenant créer une recette.");
         }
       }
     });
@@ -463,7 +480,7 @@ function Kitchen({
     );
     acceptDraft({ revision: result.revision, draft: null });
     setRecipe(result.recipe);
-    await refreshRecipePage();
+    cookbook.update(result.recipe.id, result.recipe);
     return result.recipe.id;
   }
 
@@ -494,23 +511,7 @@ function Kitchen({
           ? changed
           : current,
       );
-      setPage(
-        (page) =>
-          page && {
-            ...page,
-            items: page.items.map((item) =>
-              item.id === changed.id && item.version <= changed.version
-                ? {
-                    ...item,
-                    favourite: changed.favourite,
-                    version: changed.version,
-                    prepMinutes: changed.prepMinutes,
-                    cookMinutes: changed.cookMinutes,
-                  }
-                : item,
-            ),
-          },
-      );
+      cookbook.update(changed.id, changed);
       if (
         result.draftState &&
         result.draftState.revision > (draft.current?.revision ?? -1)
@@ -625,35 +626,12 @@ function Kitchen({
     });
   }
 
-  const loadFilteredRecipes = useCallback(
-    async (params: URLSearchParams) => {
-      if (favouriteSave.current) await favouriteSave.current;
-      return request<RecipePage>(`recipes?${params}`);
-    },
-    [request],
-  );
-
-  async function refreshRecipePage() {
-    try {
-      setPage(await request<RecipePage>("recipes"));
-      setPageError("");
-    } catch (error) {
-      setPageError(errorMessage(error));
-    }
-  }
-
-  function more() {
-    const cursor = page?.nextCursor;
-    if (!cursor) return;
-    void action(async () => {
-      const next = await request<RecipePage>(
-        "recipes?cursor=" + encodeURIComponent(cursor),
-      );
-      setPage((previous) => pagesTogether(previous, next));
-    });
+  function rememberCookbookScroll() {
+    if (route.screen === "recipes") cookbookScroll.current = window.scrollY;
   }
 
   function openRoute(next: KitchenRoute) {
+    if (next.screen !== "recipes") rememberCookbookScroll();
     navigation.navigate(next);
     setNotice("");
     setError("");
@@ -772,21 +750,28 @@ function Kitchen({
             </button>
           </div>
         )}
-        {!kitchenLoaded ? (
+        {!kitchenLoaded && route.screen !== "recipes" && !recipeError ? (
           <>
-            <div className="page-heading">
-              <h1>Vos recettes</h1>
-            </div>
+            {route.screen === "recipe" && (
+              <button
+                className="text-button back"
+                onClick={() => navigate("recipes")}
+              >
+                ← Toutes les recettes
+              </button>
+            )}
             {busy ? (
-              <Loader />
+              <Loader
+                label={
+                  route.screen === "recipe"
+                    ? "Ouverture de la recette"
+                    : "Chargement de votre cuisine"
+                }
+              />
             ) : (
               <ErrorNotice
                 message={error || "Impossible de charger votre cuisine."}
-                onRetry={() =>
-                  void action(async () => {
-                    await loadKitchen();
-                  })
-                }
+                onRetry={retryKitchen}
               />
             )}
           </>
@@ -842,12 +827,7 @@ function Kitchen({
             {recipeError ? (
               <ErrorNotice
                 message={recipeError}
-                onRetry={() => {
-                  setError((current) =>
-                    current === recipeError ? "" : current,
-                  );
-                  setRecipeReload((previous) => previous + 1);
-                }}
+                onRetry={() => setRecipeReload((previous) => previous + 1)}
               />
             ) : (
               <Loader label="Ouverture de la recette" />
@@ -897,16 +877,7 @@ function Kitchen({
                         ? savedFavourite.version
                         : detail.version,
                   });
-                  setPage(
-                    (page) =>
-                      page && {
-                        ...page,
-                        items: page.items.filter(
-                          (item) => item.id !== detail.id,
-                        ),
-                      },
-                  );
-                  await refreshRecipePage();
+                  cookbook.update(detail.id);
                   if (navigation.isCurrent(route)) {
                     navigation.navigate({ screen: "recipes" }, true);
                     setNotice("Recette supprimée.");
@@ -917,22 +888,24 @@ function Kitchen({
             />
           ) : (
             <RecipeBook
-              page={page}
+              page={cookbook.page}
               kitchen={kitchen}
               actionError={error}
-              pageError={pageError}
-              retryPage={() => void action(refreshRecipePage)}
-              draftTitle={storedDraft.draft?.form.title}
-              busy={busy}
-              query={query}
-              setQuery={setQuery}
-              favourites={favourites}
-              setFavourites={setFavourites}
-              loadRecipes={loadFilteredRecipes}
+              pageError={cookbook.error}
+              retryPage={cookbook.retry}
+              retryKitchen={kitchenLoaded ? undefined : retryKitchen}
+              pending={cookbook.pending}
+              loadingFirstPage={cookbook.loadingFirstPage}
+              draftTitle={storedDraft?.draft?.form.title}
+              busy={busy && kitchenLoaded}
+              recipeActionsDisabled={busy || !kitchenLoaded}
+              query={cookbook.query}
+              setQuery={cookbook.setQuery}
+              favourites={cookbook.favourites}
+              setFavourites={cookbook.setFavourites}
               newRecipe={() => void begin()}
               resume={() => void resume()}
               open={(id) => void open(id)}
-              more={more}
             />
           )
         ) : view === "pantry" ? (
@@ -960,12 +933,11 @@ function Kitchen({
         ) : view === "shopping" ? (
           <MealPlanning
             request={request}
-            page={page}
-            loadingRecipes={busy}
-            more={more}
-            refreshRecipes={async () =>
-              setPage(await request<RecipePage>("recipes"))
-            }
+            page={cookbook.all.page}
+            loadingRecipes={cookbook.all.pending}
+            recipeError={cookbook.all.error}
+            retryRecipes={cookbook.all.retry}
+            refreshRecipes={cookbook.all.refresh}
             onRecipes={() => navigate("recipes")}
             saveIngredient={saveIngredient}
             acceptPreferences={setPreferences}

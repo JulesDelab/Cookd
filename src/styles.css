@@ -1822,6 +1822,14 @@ main:has(> .cookbook) {
   padding-block: 29px 42px;
   text-align: center;
 }
+.cookbook-progress .loader {
+  min-height: 42px;
+}
+.cookbook-progress .loader-ring {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+}
 .cookbook-empty p {
   margin-top: 10px;
 }

@@ -5,7 +5,7 @@ import { errorMessage } from "../messages";
 import type { Update } from "../storage/changes";
 import { ShoppingList } from "../ui/ShoppingList";
 import { SessionControls, SessionSummary } from "../ui/SessionControls";
-import { Loader, Modal } from "../ui/common";
+import { ErrorNotice, Loader, Modal } from "../ui/common";
 import type { apiClient } from "./client";
 import {
   checkResult,
@@ -14,24 +14,26 @@ import {
   type PreferenceState,
   type ShoppingSnapshot,
 } from "./planning";
-import type { RecipePage } from "./RecipeBook";
 import { editorIngredient, type Ingredient } from "./schema";
+import type { RecipePage } from "./useCookbook";
 
 export function MealPlanning({
   request,
   page,
   loadingRecipes,
-  more,
+  recipeError,
+  retryRecipes,
   refreshRecipes,
   onRecipes,
   saveIngredient,
   acceptPreferences,
 }: {
   request: ReturnType<typeof apiClient>;
-  page: RecipePage;
+  page: RecipePage | undefined;
   loadingRecipes: boolean;
-  more: () => void;
-  refreshRecipes: () => Promise<void>;
+  recipeError: string | undefined;
+  retryRecipes: () => void;
+  refreshRecipes: () => void;
   onRecipes: () => void;
   saveIngredient: (
     next: ReturnType<typeof editorIngredient>,
@@ -82,7 +84,7 @@ export function MealPlanning({
   const plan = useMemo(() => snapshot && shoppingPlan(snapshot), [snapshot]);
   const kitchen = plan?.kitchen;
   const editorRecipe = kitchen?.recipes.find((recipe) => recipe.id === editing);
-  const candidates = page.items.filter(
+  const candidates = (page?.items ?? []).filter(
     (recipe) => !kitchen?.recipes.some((item) => item.id === recipe.id),
   );
   const candidate = candidates.find((recipe) => recipe.id === selected);
@@ -114,10 +116,11 @@ export function MealPlanning({
         <h1>Repas &amp; Épicerie</h1>
         <button
           className="secondary"
-          disabled={busy || loadingRecipes}
+          disabled={busy}
           onClick={() =>
             void run(async () => {
-              await Promise.all([load(), refreshRecipes()]);
+              refreshRecipes();
+              await load();
             })
           }
         >
@@ -220,23 +223,20 @@ export function MealPlanning({
                 </button>
               </>
             )}
-            {page.nextCursor && (
-              <button
-                className="secondary"
-                disabled={busy || loadingRecipes}
-                onClick={more}
-              >
-                Afficher plus de recettes
-              </button>
+            {loadingRecipes && !page && (
+              <Loader label="Chargement des recettes" />
             )}
-            {!page.items.length && !kitchen.recipes.length && (
-              <>
-                <p>Enregistrez une recette pour planifier vos repas.</p>
-                <button className="secondary" onClick={onRecipes}>
-                  Voir mes recettes
-                </button>
-              </>
-            )}
+            <ErrorNotice message={recipeError ?? ""} onRetry={retryRecipes} />
+            {page?.nextCursor === null &&
+              !page.items.length &&
+              !kitchen.recipes.length && (
+                <>
+                  <p>Enregistrez une recette pour planifier vos repas.</p>
+                  <button className="secondary" onClick={onRecipes}>
+                    Voir mes recettes
+                  </button>
+                </>
+              )}
           </section>
           <ShoppingList
             kitchen={kitchen}
