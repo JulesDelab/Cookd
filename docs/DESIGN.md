@@ -43,9 +43,9 @@
 
 ### Grocery list
 
-- Make the saved list an editable checklist. Give each row its own ID and label, an optional positive numeric quantity, and an optional free-text description for shopping details. A row may link to an ingredient or stand alone.
-- Default a manually added ingredient row to the ingredient’s existing unit and show that unit beside the quantity. Use a count by default for standalone rows, such as **Dentifrice**, quantity **2**, description **Tubes sans menthe**. Store the unit with the row so the label, quantity, unit and description stay usable if the ingredient link is removed.
-- Choose recipes and adjust portions in Épicerie. Start with the quantities and units from the selected recipes and reuse the existing scaling and aggregation for a preview. Match existing rows by ingredient ID and offer to combine quantities when their units are compatible. Apply changes only after review, preserving standalone rows, descriptions and manual edits unless the cook chooses to update them.
+- Give each saved row its own ID, label, unit and optional positive numeric quantity. Let cooks pick an existing ingredient from the article name field or type a standalone name. Keep shopping details in one note for the list.
+- Use the ingredient’s existing unit when a cook selects it. Default standalone rows to a count, such as **Dentifrice**, quantity **2**, with **Tubes sans menthe** in the list note. Store the label and unit on the row so it stays usable if the ingredient link is removed.
+- Choose recipes and adjust portions in Épicerie. Start with the quantities and units from the selected recipes and reuse the existing scaling and aggregation for a preview. Match existing rows by ingredient ID and offer to combine quantities when their units are compatible. Apply changes only after review, preserving standalone rows and manual edits unless the cook chooses to update them.
 - Keep pantry use optional. A list can start with manual additions, recipe selections or both. If measured stock is available, offer to deduct compatible quantities during review.
 - When creating a new list, drop checked rows from the previous list. Include fresh rows for ingredients required by the new recipes, even if those ingredients were checked on the previous list.
 - Sync list contents and shopping progress to the account. Try moving rows between **À acheter** and **Dans le panier**, with a way to move them back.

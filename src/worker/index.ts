@@ -1,7 +1,12 @@
 import { z, ZodError } from "zod";
 import { ingredientId, recipeId } from "../app/schema";
 import { groceryItemId } from "../app/grocery";
-import { deleteGroceryItem, getGroceryList, saveGroceryItem } from "./grocery";
+import {
+  deleteGroceryItem,
+  getGroceryList,
+  saveGroceryItem,
+  saveGroceryNote,
+} from "./grocery";
 import {
   authAction,
   authActions,
@@ -223,6 +228,8 @@ export async function handle(request: Request, env: Env) {
     }
     if (resource === "grocery-list") {
       if (!id && method === "GET") return json(await getGroceryList(store));
+      if (!id && method === "PATCH")
+        return json(await saveGroceryNote(store, await readBody(request)));
       if (id && method === "PUT")
         return json(await saveGroceryItem(store, id, await readBody(request)));
       if (id && method === "DELETE")

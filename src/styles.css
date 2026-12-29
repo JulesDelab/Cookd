@@ -1895,75 +1895,53 @@ main:has(> .cookbook) {
   flex: 1 1 auto;
   margin-block: 0;
 }
-.grocery-page .cookbook-page-heading {
+.grocery-heading {
   align-items: center;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 .grocery-page
-  :is(
-    button,
-    input,
-    select,
-    textarea,
-    label,
-    .field-label,
-    .field-error,
-    .notice
-  ) {
+  :is(button, input, select, textarea, label, .field-error, .notice) {
   font-family: Arial, Helvetica, sans-serif;
   font-style: normal;
 }
-.grocery-page :is(.grocery-items, .grocery-empty),
-.grocery-page > .grocery-form {
+.grocery-page :is(.grocery-items, .grocery-empty) {
   border-top: 1px solid var(--line);
 }
 .grocery-empty {
-  padding-block: 22px;
+  border-bottom: 1px solid var(--line);
+  padding-block: 16px;
   color: var(--muted);
 }
-.grocery-items > li {
+.grocery-items > li,
+.grocery-note {
   border-bottom: 1px solid var(--line);
 }
 .grocery-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(7rem, 10rem) auto;
-  align-items: start;
-  gap: 8px clamp(12px, 3vw, 30px);
-  padding-block: 14px;
+  grid-template-columns: minmax(0, 1fr) minmax(6rem, 9rem) auto;
+  align-items: center;
+  gap: 8px clamp(12px, 3vw, 24px);
+  padding-block: 6px;
 }
-.grocery-item-text {
+.grocery-item-name {
   padding-block: 4px;
-  min-width: 0;
-}
-.grocery-item-text strong {
-  display: block;
-  font-size: clamp(20px, 3vw, 24px);
+  font-size: clamp(19px, 3vw, 22px);
   line-height: 1.25;
   font-weight: 600;
 }
-.grocery-item-text p {
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 16px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-}
 .grocery-amount {
-  padding-block: 9px;
   font-size: 16px;
   font-variant-numeric: tabular-nums;
-}
-.grocery-amount > span {
   color: var(--muted);
 }
 .grocery-actions {
-  display: grid;
-  grid-template-columns: auto auto;
-  gap: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
 }
 .grocery-actions button {
   min-width: 44px;
-  padding-inline: 8px;
+  padding-inline: 6px;
   border-radius: 4px;
   color: var(--green);
   font-size: 14px;
@@ -1973,69 +1951,86 @@ main:has(> .cookbook) {
 .grocery-actions button:hover:not(:disabled) {
   background: var(--cookbook-soft);
 }
-.grocery-form {
-  padding: 16px clamp(12px, 3vw, 28px) 20px;
-  background: var(--cookbook-soft);
+.grocery-actions .grocery-save {
+  font-weight: 700;
 }
-.grocery-form h2 {
-  margin-top: 0;
+.grocery-form,
+.grocery-confirm {
+  padding-block: 8px;
 }
-.grocery-form fieldset {
+.grocery-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5rem 7rem auto;
+  align-items: end;
+  gap: 4px 12px;
   min-width: 0;
   padding: 0;
   margin: 0;
   border: 0;
 }
-.grocery-fields {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(8rem, 12rem) minmax(8rem, 12rem);
-  gap: 14px 20px;
-}
-.grocery-fields :is(input, select, textarea) {
-  margin-top: 3px;
+.grocery-page :is(.grocery-fields :is(input, select), .grocery-note textarea) {
+  margin-top: 0;
   font-size: 16px;
-  border-bottom-color: var(--muted);
+  font-weight: 400;
 }
-.grocery-description-field {
-  grid-column: 1 / -1;
+.grocery-page
+  .grocery-fields
+  :is(input, select):not(:focus, [aria-invalid="true"]) {
+  border-bottom-color: var(--line);
 }
-.grocery-link {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 8px 14px;
-  margin-top: 12px;
-}
-.grocery-link > div {
-  flex: 0 1 24rem;
+.grocery-name-field {
   min-width: 0;
 }
-.grocery-link .ingredient-choice {
-  margin-top: 4px;
-  overflow-wrap: anywhere;
-}
-.grocery-page .grocery-form .field-error {
-  display: block;
+.grocery-page .field-error {
   margin-top: 6px;
   font-size: 14px;
 }
-.grocery-feedback:not(:empty),
-.grocery-form > .actions {
-  margin-top: 14px;
+.grocery-note {
+  padding-block: 10px;
+}
+.grocery-note .cookbook-heading {
+  gap: 4px 12px;
+}
+.grocery-note h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.grocery-note-text {
+  padding-block: 4px 8px;
+  font-size: 16px;
+  white-space: pre-wrap;
+}
+.grocery-note form .grocery-actions,
+.grocery-confirm .grocery-actions {
+  justify-content: flex-end;
 }
 .grocery-feedback button {
   margin-top: 6px;
 }
 .grocery-generated {
-  margin-block: 22px 8px;
+  margin-block: 6px 8px;
+  padding: 0;
+  border: 0;
 }
-.grocery-generated summary {
-  padding: 13px 0;
+.grocery-generated > summary {
+  padding-block: 12px;
   min-height: 44px;
   width: fit-content;
   color: var(--green);
-  cursor: pointer;
   font-weight: 600;
+  font-size: 16px;
+}
+.grocery-page .plan-grid > .paper {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.grocery-page .plan-grid h2 {
+  margin: 0;
+}
+.grocery-page .purchase-note {
+  background: transparent;
+  color: var(--muted);
 }
 .grocery-generated-actions {
   justify-content: flex-end;
@@ -2044,19 +2039,15 @@ main:has(> .cookbook) {
 @media (max-width: 600px) {
   .grocery-row {
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
     gap: 0 8px;
-    padding-block: 12px 6px;
   }
-  .grocery-item-text {
+  .grocery-item-name,
+  .grocery-name-field {
     grid-column: 1 / -1;
   }
   .grocery-fields {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: 12px;
-  }
-  .grocery-fields > label:first-child {
-    grid-column: 1 / -1;
+    grid-template-columns: minmax(3.5rem, 1fr) minmax(4rem, 1.4fr) auto;
+    column-gap: 8px;
   }
 }
 .cookbook-favourite {

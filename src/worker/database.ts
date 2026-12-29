@@ -76,7 +76,7 @@ export class Store {
     )
       throw new HttpError(
         422,
-        "Cet ingrédient n’est plus disponible. Retirez le lien ou choisissez un autre ingrédient.",
+        "Cet ingrédient n’est plus disponible. Saisissez le nom de l’article ou choisissez une autre suggestion.",
       );
     if (error.code === "PT422" || error.code?.startsWith("22"))
       throw new HttpError(

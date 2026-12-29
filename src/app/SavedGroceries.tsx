@@ -6,19 +6,30 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
-import { id, parseAmount, unitLabel, type Ingredient } from "../domain/model";
+import {
+  id,
+  parseAmount,
+  unitLabel,
+  units,
+  type Ingredient,
+  type Unit,
+} from "../domain/model";
 import { errorMessage } from "../messages";
-import { ErrorNotice, ErrorText, Loader, UnitSelect } from "../ui/common";
-import { IngredientPicker } from "../ui/IngredientPicker";
+import { ErrorNotice, ErrorText, Loader } from "../ui/common";
+import {
+  IngredientNameInput,
+  ingredientNameMatches,
+} from "../ui/IngredientNameInput";
 import { ApiError, type apiClient } from "./client";
 import {
-  groceryDescriptionLimit,
   groceryLabelLimit,
+  groceryNoteLimit,
   type GroceryItem,
   type GroceryList,
 } from "./grocery";
 
-type Operation = { kind: "add" | "edit" | "remove"; id: string };
+type Operation =
+  { kind: "add" | "edit" | "remove"; id: string } | { kind: "note" };
 
 const amountFormat = new Intl.NumberFormat("fr-CA", {
   maximumSignificantDigits: 12,
@@ -27,6 +38,8 @@ const smallAmountFormat = new Intl.NumberFormat("fr-CA", {
   notation: "scientific",
   maximumSignificantDigits: 12,
 });
+const editId = (item: string) => "grocery-edit-" + item;
+const removeId = (item: string) => "grocery-remove-" + item;
 
 export function SavedGroceries({
   request,
@@ -39,12 +52,15 @@ export function SavedGroceries({
   const [loadError, setLoadError] = useState("");
   const [retry, setRetry] = useState(0);
   const [operation, setOperation] = useState<Operation>();
+  const [noteDraft, setNoteDraft] = useState("");
   const [failure, setFailure] = useState("");
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const [announcement, setAnnouncement] = useState("");
-  const add = useRef<HTMLButtonElement>(null);
   const pending = useRef(false);
+  const add = useRef<HTMLButtonElement>(null);
+  const noteButtonId = useId();
+  const noteId = useId();
 
   useEffect(() => {
     let current = true;
@@ -69,60 +85,45 @@ export function SavedGroceries({
     setOperation(next);
   }
 
-  function close(focusId?: string) {
+  const returnFocus =
+    operation?.kind === "note"
+      ? noteButtonId
+      : operation?.kind === "edit"
+        ? editId(operation.id)
+        : operation?.kind === "remove"
+          ? removeId(operation.id)
+          : undefined;
+
+  function close() {
     setOperation(undefined);
     requestAnimationFrame(() => {
-      const control = focusId && document.getElementById(focusId);
+      const control = returnFocus && document.getElementById(returnFocus);
       (control || add.current)?.focus();
     });
   }
 
-  async function finish(method: "PUT" | "DELETE" | "GET", item?: GroceryItem) {
+  async function finish(
+    work: (version: number) => Promise<GroceryList>,
+    message: string,
+  ) {
     if (!list || !operation || pending.current) return;
     pending.current = true;
     setBusy(true);
     setFailure("");
     try {
-      const path = `grocery-list/${operation.id}`;
-      const version = list.version;
-      let fresh: GroceryList;
-      if (method === "GET") {
-        fresh = await request<GroceryList>("grocery-list");
-      } else if (item) {
-        const { id, ...fields } = item;
-        fresh = await request<GroceryList>(`grocery-list/${id}`, method, {
-          version,
-          item: fields,
-        });
-      } else {
-        fresh = await request<GroceryList>(path, method, { version });
-      }
-      setList(fresh);
-      setAnnouncement(
-        method === "GET"
-          ? "Dernière version chargée."
-          : method === "DELETE"
-            ? "Article retiré."
-            : "Article enregistré.",
-      );
-      close(
-        method !== "DELETE" && operation.kind !== "add"
-          ? `grocery-edit-${operation.id}`
-          : undefined,
-      );
+      setList(await work(list.version));
+      setAnnouncement(message);
+      close();
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setConflict(true);
-      } else {
-        setFailure(errorMessage(error));
-      }
+      if (error instanceof ApiError && error.status === 409) setConflict(true);
+      else setFailure(errorMessage(error));
     } finally {
       pending.current = false;
       setBusy(false);
     }
   }
 
-  const feedback = operation && (
+  const feedback = (failure || conflict) && (
     <div className="grocery-feedback">
       {conflict && (
         <>
@@ -134,7 +135,12 @@ export function SavedGroceries({
             type="button"
             className="secondary"
             disabled={busy}
-            onClick={() => void finish("GET")}
+            onClick={() =>
+              void finish(
+                () => request<GroceryList>("grocery-list"),
+                "Dernière version chargée.",
+              )
+            }
           >
             Charger la dernière version
           </button>
@@ -148,30 +154,31 @@ export function SavedGroceries({
     <GroceryItemForm
       item={item}
       ingredients={ingredients}
-      adding={operation?.kind === "add"}
       busy={busy}
       conflict={conflict}
-      onCancel={() =>
-        close(
-          operation?.kind === "edit" ? `grocery-edit-${item.id}` : undefined,
+      onCancel={close}
+      onSave={({ id, ...fields }) =>
+        void finish(
+          (version) =>
+            request<GroceryList>("grocery-list/" + id, "PUT", {
+              version,
+              item: fields,
+            }),
+          "Article enregistré.",
         )
       }
-      onSave={(next) => void finish("PUT", next)}
     >
       {feedback}
     </GroceryItemForm>
   );
 
   return (
-    <section
-      className="cookbook grocery-page"
-      aria-labelledby="grocery-heading"
-    >
-      <div className="cookbook-heading cookbook-page-heading">
+    <section aria-labelledby="grocery-heading">
+      <div className="cookbook-heading cookbook-page-heading grocery-heading">
         <h1 id="grocery-heading">Épicerie</h1>
         <button
           type="button"
-          className="primary"
+          className="secondary"
           ref={add}
           disabled={!list || !!operation}
           onClick={() => start({ kind: "add", id: id() })}
@@ -186,110 +193,225 @@ export function SavedGroceries({
       {!list && !loadError && (
         <Loader label="Chargement de votre liste d’épicerie" />
       )}
-      {operation?.kind === "add" &&
-        editor({
-          id: operation.id,
-          ingredientId: null,
-          label: "",
-          amount: null,
-          unit: "piece",
-          description: null,
-        })}
-      {list?.items.length === 0 && !operation && (
-        <p className="grocery-empty">
-          Ajoutez un article pour commencer votre liste.
-        </p>
-      )}
-      {!!list?.items.length && (
-        <ul className="grocery-items" aria-label="Articles d’épicerie">
-          {list.items.map((item) => {
-            const active =
-              operation?.id === item.id ? operation.kind : undefined;
-            const format =
-              item.amount !== null && item.amount < 0.001
-                ? smallAmountFormat
-                : amountFormat;
-            return (
-              <li key={item.id}>
-                {active === "edit" ? (
-                  editor(item)
-                ) : (
-                  <div className="grocery-row">
-                    <div className="grocery-item-text">
-                      <strong>{item.label}</strong>
-                      {item.description && <p>{item.description}</p>}
-                    </div>
-                    <span className="grocery-amount">
-                      {item.amount === null ? (
-                        <>
-                          <span aria-hidden="true">—</span>
-                          <span className="sr-only">Quantité non précisée</span>
-                        </>
-                      ) : (
-                        format.format(item.amount)
-                      )}{" "}
-                      <span>{unitLabel(item.unit, item.amount ?? 1)}</span>
-                    </span>
-                    <div className="grocery-actions">
-                      <button
-                        type="button"
-                        id={`grocery-edit-${item.id}`}
-                        aria-label={`Modifier ${item.label}`}
-                        disabled={!!operation}
-                        onClick={() => start({ kind: "edit", id: item.id })}
-                      >
-                        Modifier
-                      </button>
-                      <button
-                        type="button"
-                        id={`grocery-remove-${item.id}`}
-                        aria-label={`Retirer ${item.label}`}
-                        disabled={!!operation}
-                        onClick={() => start({ kind: "remove", id: item.id })}
-                      >
-                        Retirer
-                      </button>
-                    </div>
-                  </div>
+      {list && (
+        <>
+          {list.items.length === 0 && operation?.kind !== "add" ? (
+            <p className="grocery-empty">
+              Ajoutez un article pour commencer votre liste.
+            </p>
+          ) : (
+            <ul className="grocery-items" aria-label="Articles d’épicerie">
+              {operation?.kind === "add" && (
+                <li key={operation.id}>
+                  {editor({
+                    id: operation.id,
+                    ingredientId: null,
+                    label: "",
+                    amount: null,
+                    unit: "piece",
+                  })}
+                </li>
+              )}
+              {list.items.map((item) => {
+                const active =
+                  operation &&
+                  operation.kind !== "note" &&
+                  operation.id === item.id
+                    ? operation.kind
+                    : undefined;
+                const format =
+                  item.amount !== null && item.amount < 0.001
+                    ? smallAmountFormat
+                    : amountFormat;
+                return (
+                  <li key={item.id}>
+                    {active === "edit" ? (
+                      editor(item)
+                    ) : (
+                      <div className="grocery-row">
+                        <strong className="grocery-item-name">
+                          {item.label}
+                        </strong>
+                        <span className="grocery-amount">
+                          {item.amount === null ? (
+                            <>
+                              <span aria-hidden="true">—</span>
+                              <span className="sr-only">
+                                Quantité non précisée
+                              </span>
+                            </>
+                          ) : (
+                            format.format(item.amount)
+                          )}{" "}
+                          {unitLabel(item.unit, item.amount ?? 1)}
+                        </span>
+                        <div className="grocery-actions">
+                          <button
+                            type="button"
+                            id={editId(item.id)}
+                            aria-label={"Modifier " + item.label}
+                            disabled={!!operation}
+                            onClick={() => start({ kind: "edit", id: item.id })}
+                          >
+                            Modifier
+                          </button>
+                          <button
+                            type="button"
+                            id={removeId(item.id)}
+                            aria-label={"Retirer " + item.label}
+                            disabled={!!operation}
+                            onClick={() =>
+                              start({ kind: "remove", id: item.id })
+                            }
+                          >
+                            Retirer
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {active === "remove" && (
+                      <div className="grocery-confirm">
+                        <p>Retirer « {item.label} » de la liste?</p>
+                        <div className="grocery-actions">
+                          <button
+                            type="button"
+                            autoFocus
+                            disabled={busy}
+                            onClick={close}
+                          >
+                            Annuler
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || conflict}
+                            onClick={() =>
+                              void finish(
+                                (version) =>
+                                  request<GroceryList>(
+                                    "grocery-list/" + item.id,
+                                    "DELETE",
+                                    { version },
+                                  ),
+                                "Article retiré.",
+                              )
+                            }
+                          >
+                            Retirer l’article
+                          </button>
+                        </div>
+                        {feedback}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <section
+            className="grocery-note"
+            aria-labelledby={noteId + "-heading"}
+          >
+            <div className="cookbook-heading">
+              <h2 id={noteId + "-heading"}>Note de la liste</h2>
+              {operation?.kind !== "note" && (
+                <div className="grocery-actions">
+                  <button
+                    type="button"
+                    id={noteButtonId}
+                    disabled={!!operation}
+                    onClick={() => {
+                      setNoteDraft(list.note);
+                      start({ kind: "note" });
+                    }}
+                  >
+                    {list.note ? "Modifier la note" : "Ajouter une note"}
+                  </button>
+                </div>
+              )}
+            </div>
+            {operation?.kind === "note" ? (
+              <form
+                aria-busy={busy}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (
+                    conflict ||
+                    busy ||
+                    noteDraft.trim().length > groceryNoteLimit
+                  )
+                    return;
+                  void finish(
+                    (version) =>
+                      request<GroceryList>("grocery-list", "PATCH", {
+                        version,
+                        note: noteDraft.trim(),
+                      }),
+                    "Note enregistrée.",
+                  );
+                }}
+              >
+                <textarea
+                  id={noteId}
+                  aria-labelledby={noteId + "-heading"}
+                  autoFocus
+                  rows={3}
+                  maxLength={groceryNoteLimit}
+                  value={noteDraft}
+                  readOnly={busy}
+                  onChange={(event) => setNoteDraft(event.target.value)}
+                />
+                {noteDraft.trim().length > groceryNoteLimit && (
+                  <ErrorText>
+                    Raccourcissez la note à 20 000 caractères ou moins.
+                  </ErrorText>
                 )}
-                {active === "remove" && (
-                  <div className="grocery-form">
-                    <p>Retirer « {item.label} » de la liste?</p>
-                    {feedback}
-                    <div className="actions">
-                      <button
-                        type="button"
-                        className="secondary"
-                        autoFocus
-                        disabled={busy}
-                        onClick={() => close(`grocery-remove-${item.id}`)}
-                      >
-                        Annuler
-                      </button>
-                      <button
-                        type="button"
-                        className="danger-button"
-                        disabled={busy || conflict}
-                        onClick={() => void finish("DELETE")}
-                      >
-                        {busy ? "Retrait…" : "Retirer l’article"}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                {feedback}
+                <GrocerySaveActions
+                  busy={busy}
+                  disabled={
+                    conflict || noteDraft.trim().length > groceryNoteLimit
+                  }
+                  onCancel={close}
+                />
+              </form>
+            ) : (
+              list.note && <p className="grocery-note-text">{list.note}</p>
+            )}
+          </section>
+        </>
       )}
     </section>
+  );
+}
+
+function GrocerySaveActions({
+  busy,
+  disabled,
+  onCancel,
+}: {
+  busy: boolean;
+  disabled: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="grocery-actions">
+      <button type="button" disabled={busy} onClick={onCancel}>
+        Annuler
+      </button>
+      <button
+        type="submit"
+        className="grocery-save"
+        disabled={busy || disabled}
+      >
+        Enregistrer
+      </button>
+    </div>
   );
 }
 
 function GroceryItemForm({
   item,
   ingredients,
-  adding,
   busy,
   conflict,
   onCancel,
@@ -298,7 +420,6 @@ function GroceryItemForm({
 }: {
   item: GroceryItem;
   ingredients: Ingredient[];
-  adding: boolean;
   busy: boolean;
   conflict: boolean;
   onCancel: () => void;
@@ -310,6 +431,7 @@ function GroceryItemForm({
     item.amount === null ? "" : String(item.amount).replace(".", ","),
   );
   const [checked, setChecked] = useState(false);
+  const [open, setOpen] = useState(false);
   const fieldId = useId();
   const name = useRef<HTMLInputElement>(null);
   const amountInput = useRef<HTMLInputElement>(null);
@@ -318,6 +440,22 @@ function GroceryItemForm({
   const amount = parseAmount(quantity);
   const nameError = checked && !label;
   const quantityError = checked && !!quantity.trim() && amount === null;
+  const options = ingredientNameMatches(value.label, ingredients).map(
+    (ingredient) => ({
+      key: ingredient.id,
+      label: ingredient.name,
+      select: () =>
+        setValue({
+          ...value,
+          label: ingredient.name,
+          ingredientId: ingredient.id,
+          unit:
+            ingredient.id === value.ingredientId
+              ? value.unit
+              : ingredient.defaultUnit,
+        }),
+    }),
+  );
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -331,135 +469,92 @@ function GroceryItemForm({
       amountInput.current?.focus();
       return;
     }
-    onSave({
-      ...value,
-      label,
-      amount,
-      description: value.description?.trim() || null,
-    });
+    setOpen(false);
+    onSave({ ...value, label, amount });
   }
 
   return (
     <form
       className="grocery-form"
       onSubmit={save}
-      aria-labelledby={`${fieldId}-title`}
+      aria-busy={busy}
+      aria-label={item.label ? "Modifier l’article" : "Ajouter un article"}
     >
-      <h2 id={`${fieldId}-title`}>
-        {adding ? "Nouvel article" : "Modifier l’article"}
-      </h2>
-      <fieldset disabled={busy}>
-        <div className="grocery-fields">
-          <label>
-            Nom de l’article
-            <input
-              ref={name}
-              autoFocus
-              maxLength={groceryLabelLimit}
-              value={value.label}
-              aria-required="true"
-              aria-invalid={nameError}
-              aria-describedby={nameError ? `${fieldId}-name-error` : undefined}
-              onChange={(event) =>
-                setValue({ ...value, label: event.target.value })
-              }
-            />
-            {nameError && (
-              <span
-                id={`${fieldId}-name-error`}
-                className="field-error"
-                role="alert"
-              >
-                Entrez un nom pour l’article.
-              </span>
-            )}
-          </label>
-          <label>
-            Quantité (facultatif)
-            <input
-              ref={amountInput}
-              inputMode="decimal"
-              maxLength={250}
-              value={quantity}
-              aria-invalid={quantityError}
-              aria-describedby={
-                quantityError ? `${fieldId}-amount-error` : undefined
-              }
-              onChange={(event) => setQuantity(event.target.value)}
-            />
-            {quantityError && (
-              <span
-                id={`${fieldId}-amount-error`}
-                className="field-error"
-                role="alert"
-              >
-                Entrez une quantité supérieure à zéro, jusqu’à 1 000 000 000
-                000.
-              </span>
-            )}
-          </label>
-          <UnitSelect
-            value={value.unit}
-            onChange={(unit) => setValue({ ...value, unit })}
-          />
-          <label className="grocery-description-field">
-            Description (facultatif)
-            <textarea
-              rows={2}
-              maxLength={groceryDescriptionLimit}
-              value={value.description ?? ""}
-              onChange={(event) =>
-                setValue({ ...value, description: event.target.value })
-              }
-            />
-          </label>
-        </div>
-        <div className="grocery-link">
-          <IngredientPicker
-            ingredients={ingredients}
-            value={value.ingredientId ?? ""}
-            onChange={(ingredientId) => {
-              const ingredient = ingredients.find(
-                (candidate) => candidate.id === ingredientId,
-              );
-              if (!ingredient || ingredient.id === value.ingredientId) return;
-              const previous = ingredients.find(
-                (candidate) => candidate.id === value.ingredientId,
+      <fieldset className="grocery-fields" disabled={busy}>
+        <div className="grocery-name-field">
+          <label htmlFor={fieldId + "-name"}>Nom de l’article</label>
+          <IngredientNameInput
+            id={fieldId + "-name"}
+            ref={name}
+            autoFocus
+            maxLength={groceryLabelLimit}
+            open={open}
+            setOpen={setOpen}
+            openOnFocus={false}
+            options={options}
+            value={value.label}
+            aria-required="true"
+            aria-invalid={nameError}
+            aria-describedby={nameError ? fieldId + "-name-error" : undefined}
+            onChange={(label) => {
+              const linked = ingredients.find(
+                (ingredient) => ingredient.id === value.ingredientId,
               );
               setValue({
                 ...value,
-                ingredientId,
-                label:
-                  !label || label === previous?.name ? ingredient.name : label,
-                unit: ingredient.defaultUnit,
+                label,
+                ingredientId: null,
+                unit: value.unit === linked?.defaultUnit ? "piece" : value.unit,
               });
             }}
           />
-          {value.ingredientId && (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => setValue({ ...value, ingredientId: null })}
-            >
-              Retirer le lien
-            </button>
-          )}
         </div>
+        <label>
+          Quantité
+          <input
+            ref={amountInput}
+            inputMode="decimal"
+            maxLength={250}
+            value={quantity}
+            aria-invalid={quantityError}
+            aria-describedby={
+              quantityError ? fieldId + "-amount-error" : undefined
+            }
+            onChange={(event) => setQuantity(event.target.value)}
+          />
+        </label>
+        <label>
+          Unité
+          <select
+            value={value.unit}
+            onChange={(event) =>
+              setValue({ ...value, unit: event.target.value as Unit })
+            }
+          >
+            {units.map((unit) => (
+              <option key={unit} value={unit}>
+                {unitLabel(unit)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <GrocerySaveActions
+          busy={busy}
+          disabled={conflict}
+          onCancel={onCancel}
+        />
       </fieldset>
+      {nameError && (
+        <p id={fieldId + "-name-error"} className="field-error" role="alert">
+          Entrez un nom pour l’article.
+        </p>
+      )}
+      {quantityError && (
+        <p id={fieldId + "-amount-error"} className="field-error" role="alert">
+          Entrez une quantité supérieure à zéro, jusqu’à 1 000 000 000 000.
+        </p>
+      )}
       {children}
-      <div className="actions">
-        <button
-          type="button"
-          className="secondary"
-          disabled={busy}
-          onClick={onCancel}
-        >
-          Annuler
-        </button>
-        <button type="submit" className="primary" disabled={busy || conflict}>
-          {busy ? "Enregistrement…" : "Enregistrer l’article"}
-        </button>
-      </div>
     </form>
   );
 }

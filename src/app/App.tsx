@@ -932,7 +932,7 @@ function Kitchen({
             />
           )
         ) : view === "shopping" ? (
-          <>
+          <div className="cookbook grocery-page">
             <SavedGroceries
               request={request}
               ingredients={kitchen.ingredients}
@@ -952,7 +952,7 @@ function Kitchen({
                 acceptPreferences={setPreferences}
               />
             </details>
-          </>
+          </div>
         ) : (
           <>
             <div className="page-heading">

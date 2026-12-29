@@ -104,7 +104,13 @@ function parameter(key: string, value: unknown) {
   const uuid = key === "p_id" || key === "p_recipe_id";
   const cast = uuid
     ? "uuid"
-    : ["p_unit", "p_query", "p_after_title", "p_display_name"].includes(key)
+    : [
+          "p_unit",
+          "p_query",
+          "p_after_title",
+          "p_display_name",
+          "p_note",
+        ].includes(key)
       ? "text"
       : "jsonb";
   const text = cast === "jsonb" ? JSON.stringify(value) : String(value);
@@ -510,7 +516,41 @@ test("pasted ingredient creation rolls back as a batch and resolves retries by n
   assert.deepEqual(await api("ingredients", b), []);
 });
 
-test("saved grocery items preserve stable rows across devices and enforce list versions and ownership", async (t) => {
+test("upgrading a grocery list keeps previous shopping details in its note", async (t) => {
+  const rowId = crypto.randomUUID();
+  const secondRowId = crypto.randomUUID();
+  const { api } = await fixture(t, true, async (filename, sql) => {
+    if (filename !== "20261221001900_grocery_list_note.sql") return;
+    await sql(`
+      insert into cookd_private.grocery_lists(account_id) values ('${alice.id}');
+      insert into cookd_private.grocery_items(account_id, id, position, label, amount, unit, description) values
+        ('${alice.id}', '${rowId}', 1, 'Dentifrice', 2, 'piece', 'Tubes sans menthe'),
+        ('${alice.id}', '${secondRowId}', 2, 'Farine', null, 'g', 'Sans gluten');
+    `);
+  });
+  assert.deepEqual(await api<GroceryList>("grocery-list", a), {
+    version: 3,
+    note: "Dentifrice : Tubes sans menthe\nFarine : Sans gluten",
+    items: [
+      {
+        id: rowId,
+        ingredientId: null,
+        label: "Dentifrice",
+        amount: 2,
+        unit: "piece",
+      },
+      {
+        id: secondRowId,
+        ingredientId: null,
+        label: "Farine",
+        amount: null,
+        unit: "g",
+      },
+    ],
+  });
+});
+
+test("saved grocery items and the list note sync across devices and enforce list versions and ownership", async (t) => {
   const { api, direct, sql, asUser } = await fixture(t);
   const path = "grocery-list";
   const toothpaste = {
@@ -518,7 +558,6 @@ test("saved grocery items preserve stable rows across devices and enforce list v
     label: "Dentifrice",
     amount: 2,
     unit: "piece",
-    description: "Tubes sans menthe",
   };
   const toothpasteId = crypto.randomUUID();
   const milkId = crypto.randomUUID();
@@ -528,30 +567,55 @@ test("saved grocery items preserve stable rows across devices and enforce list v
     label: milk.name,
     amount: null,
     unit: milk.defaultUnit,
-    description: null,
   };
 
   const empty = await api<GroceryList>(path, aliceSecondDevice);
-  assert.deepEqual(empty, { version: 0, items: [] });
+  assert.deepEqual(empty, { version: 0, items: [], note: "" });
   await api(path, "", "GET", undefined, 401);
   await assert.rejects(direct(null, "get_grocery_list"), /42501/);
+  await assert.rejects(
+    direct(null, "set_grocery_note", { p_version: 0, p_note: "Privée" }),
+    /42501/,
+  );
   await assert.rejects(
     asUser(alice, "select * from cookd_private.grocery_items"),
     /42501/,
   );
   await api("ingredients", a, "POST", milk, 201);
 
-  const first = await api<GroceryList>(`${path}/${toothpasteId}`, a, "PUT", {
+  const noted = await api<GroceryList>(path, a, "PATCH", {
     version: empty.version,
+    note: "  Tubes sans menthe\nAcheter du lait  ",
+  });
+  assert.equal(noted.note, "Tubes sans menthe\nAcheter du lait");
+  assert.deepEqual(await api(path, aliceSecondDevice), noted);
+  await api(
+    path,
+    a,
+    "PATCH",
+    { version: noted.version, note: "x".repeat(20_001) },
+    422,
+  );
+  await assert.rejects(
+    direct(alice, "set_grocery_note", {
+      p_version: noted.version,
+      p_note: "x".repeat(20_001),
+    }),
+    /PT422/,
+  );
+
+  const first = await api<GroceryList>(`${path}/${toothpasteId}`, a, "PUT", {
+    version: noted.version,
     item: toothpaste,
   });
+  assert.equal(first.note, noted.note);
   assert.deepEqual(first.items, [{ id: toothpasteId, ...toothpaste }]);
   assert.deepEqual(await api(path, aliceSecondDevice), first);
 
   const edited = {
     ...toothpaste,
     amount: null,
-    description: "Tube sans menthe, format voyage",
+    label: "Dentifrice format voyage",
   };
   const second = await api<GroceryList>(
     `${path}/${toothpasteId}`,
@@ -560,6 +624,13 @@ test("saved grocery items preserve stable rows across devices and enforce list v
     { version: first.version, item: edited },
   );
   assert.deepEqual(second.items, [{ id: toothpasteId, ...edited }]);
+  await api(
+    path,
+    a,
+    "PATCH",
+    { version: first.version, note: "Ancienne note" },
+    409,
+  );
   await api(
     `${path}/${toothpasteId}`,
     a,
@@ -639,6 +710,19 @@ test("saved grocery items preserve stable rows across devices and enforce list v
   assert.deepEqual(removed.items, []);
   assert.ok(removed.version > detached.version);
   assert.deepEqual(await api(path, aliceSecondDevice), removed);
+  assert.equal(removed.note, noted.note);
+  const cleared = await api<GroceryList>(path, aliceSecondDevice, "PATCH", {
+    version: removed.version,
+    note: "",
+  });
+  assert.equal(cleared.note, "");
+  await api(
+    `${path}/${toothpasteId}`,
+    a,
+    "PUT",
+    { version: removed.version, item: toothpaste },
+    409,
+  );
 });
 
 test("pantry state and shopping sessions survive across devices and stay account scoped", async (t) => {
