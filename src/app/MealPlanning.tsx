@@ -26,6 +26,7 @@ export function MealPlanning({
   refreshRecipes,
   onRecipes,
   saveIngredient,
+  acceptIngredients,
   acceptPreferences,
 }: {
   request: ReturnType<typeof apiClient>;
@@ -39,6 +40,7 @@ export function MealPlanning({
     next: ReturnType<typeof editorIngredient>,
     expected: Ingredient,
   ) => Promise<Ingredient>;
+  acceptIngredients: (ingredients: Ingredient[]) => void;
   acceptPreferences: (settings: PreferenceState) => void;
 }) {
   const [snapshot, setSnapshot] = useState<ShoppingSnapshot>();
@@ -51,6 +53,7 @@ export function MealPlanning({
   async function load() {
     const fresh = await request<ShoppingSnapshot>("shopping");
     setSnapshot(fresh);
+    acceptIngredients(fresh.ingredients);
     acceptPreferences(fresh.settings);
   }
 
@@ -112,8 +115,7 @@ export function MealPlanning({
 
   return (
     <>
-      <div className="page-heading">
-        <h1>Repas &amp; Épicerie</h1>
+      <div className="actions grocery-generated-actions">
         <button
           className="secondary"
           disabled={busy}

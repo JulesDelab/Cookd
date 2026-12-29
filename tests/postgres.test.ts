@@ -10,6 +10,7 @@ import {
   type RecipeForm,
 } from "../src/domain/model";
 import { ingredientSuggestions } from "../src/app/suggestions";
+import type { GroceryList } from "../src/app/grocery";
 import {
   checkResult,
   shoppingPlan,
@@ -507,6 +508,137 @@ test("pasted ingredient creation rolls back as a batch and resolves retries by n
   assert.deepEqual(first, retry);
   assert.equal(first[0].id, item.id);
   assert.deepEqual(await api("ingredients", b), []);
+});
+
+test("saved grocery items preserve stable rows across devices and enforce list versions and ownership", async (t) => {
+  const { api, direct, sql, asUser } = await fixture(t);
+  const path = "grocery-list";
+  const toothpaste = {
+    ingredientId: null,
+    label: "Dentifrice",
+    amount: 2,
+    unit: "piece",
+    description: "Tubes sans menthe",
+  };
+  const toothpasteId = crypto.randomUUID();
+  const milkId = crypto.randomUUID();
+  const milk = { ...custom("Lait"), defaultUnit: "ml" };
+  const milkItem = {
+    ingredientId: milk.id,
+    label: milk.name,
+    amount: null,
+    unit: milk.defaultUnit,
+    description: null,
+  };
+
+  const empty = await api<GroceryList>(path, aliceSecondDevice);
+  assert.deepEqual(empty, { version: 0, items: [] });
+  await api(path, "", "GET", undefined, 401);
+  await assert.rejects(direct(null, "get_grocery_list"), /42501/);
+  await assert.rejects(
+    asUser(alice, "select * from cookd_private.grocery_items"),
+    /42501/,
+  );
+  await api("ingredients", a, "POST", milk, 201);
+
+  const first = await api<GroceryList>(`${path}/${toothpasteId}`, a, "PUT", {
+    version: empty.version,
+    item: toothpaste,
+  });
+  assert.deepEqual(first.items, [{ id: toothpasteId, ...toothpaste }]);
+  assert.deepEqual(await api(path, aliceSecondDevice), first);
+
+  const edited = {
+    ...toothpaste,
+    amount: null,
+    description: "Tube sans menthe, format voyage",
+  };
+  const second = await api<GroceryList>(
+    `${path}/${toothpasteId}`,
+    aliceSecondDevice,
+    "PUT",
+    { version: first.version, item: edited },
+  );
+  assert.deepEqual(second.items, [{ id: toothpasteId, ...edited }]);
+  await api(
+    `${path}/${toothpasteId}`,
+    a,
+    "PUT",
+    { version: first.version, item: toothpaste },
+    409,
+  );
+  await api(
+    `${path}/${toothpasteId}`,
+    a,
+    "DELETE",
+    { version: first.version },
+    409,
+  );
+  assert.deepEqual(await api(path, a), second);
+  for (const amount of [0, -1]) {
+    const item = { ...toothpaste, amount };
+    await api(
+      `${path}/${toothpasteId}`,
+      a,
+      "PUT",
+      { version: second.version, item },
+      422,
+    );
+    await assert.rejects(
+      direct(alice, "change_grocery_item", {
+        p_id: toothpasteId,
+        p_version: second.version,
+        p_item: item,
+      }),
+      /PT422/,
+    );
+  }
+
+  assert.deepEqual(await api(path, b), empty);
+  await api(
+    `${path}/${toothpasteId}`,
+    b,
+    "DELETE",
+    { version: empty.version },
+    404,
+  );
+  await api(
+    `${path}/${milkId}`,
+    b,
+    "PUT",
+    { version: empty.version, item: milkItem },
+    422,
+  );
+  assert.deepEqual(await api(path, b), empty);
+
+  const third = await api<GroceryList>(`${path}/${milkId}`, a, "PUT", {
+    version: second.version,
+    item: milkItem,
+  });
+  assert.deepEqual(third.items, [...second.items, { id: milkId, ...milkItem }]);
+  const fourth = await api<GroceryList>(
+    `${path}/${toothpasteId}`,
+    a,
+    "DELETE",
+    { version: third.version },
+  );
+  assert.deepEqual(fourth.items, [{ id: milkId, ...milkItem }]);
+
+  await sql(
+    `delete from cookd_private.ingredients where id = '${milk.id}' and account_id = '${alice.id}'`,
+  );
+  const detached = await api<GroceryList>(path, aliceSecondDevice);
+  assert.ok(detached.version > fourth.version);
+  assert.deepEqual(detached.items, [
+    { id: milkId, ...milkItem, ingredientId: null },
+  ]);
+  await api(`${path}/${milkId}`, a, "DELETE", { version: fourth.version }, 409);
+  const removed = await api<GroceryList>(`${path}/${milkId}`, a, "DELETE", {
+    version: detached.version,
+  });
+  assert.deepEqual(removed.items, []);
+  assert.ok(removed.version > detached.version);
+  assert.deepEqual(await api(path, aliceSecondDevice), removed);
 });
 
 test("pantry state and shopping sessions survive across devices and stay account scoped", async (t) => {
@@ -1283,11 +1415,17 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
       and not has_table_privilege('authenticated', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
       and not has_table_privilege('anon', c.oid, 'SELECT,INSERT,UPDATE,DELETE')
   `),
-    "14",
+    "16",
   );
   await assert.rejects(direct(null, "list_ingredients"), /42501/);
   await assert.rejects(direct(null, "account"), /42501/);
-  for (const name of ["account", "profile", "get_draft", "get_shopping"]) {
+  for (const name of [
+    "account",
+    "profile",
+    "get_draft",
+    "get_shopping",
+    "get_grocery_list",
+  ]) {
     await assert.rejects(
       asUser(alice, `select public.cookd_${name}();`, true),
       /PT401.*session_required/,

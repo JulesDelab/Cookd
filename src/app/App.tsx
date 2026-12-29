@@ -30,6 +30,7 @@ import {
 } from "./kitchenNavigation";
 import { IngredientManagement, PantrySection } from "./PantrySection";
 import { MealPlanning } from "./MealPlanning";
+import { SavedGroceries } from "./SavedGroceries";
 import { saveCookingSession, type PreferenceState } from "./planning";
 import { RecipeBook, RecipeDetails } from "./RecipeBook";
 import { readEmailLink, SignIn } from "./SignIn";
@@ -931,17 +932,27 @@ function Kitchen({
             />
           )
         ) : view === "shopping" ? (
-          <MealPlanning
-            request={request}
-            page={cookbook.all.page}
-            loadingRecipes={cookbook.all.pending}
-            recipeError={cookbook.all.error}
-            retryRecipes={cookbook.all.retry}
-            refreshRecipes={cookbook.all.refresh}
-            onRecipes={() => navigate("recipes")}
-            saveIngredient={saveIngredient}
-            acceptPreferences={setPreferences}
-          />
+          <>
+            <SavedGroceries
+              request={request}
+              ingredients={kitchen.ingredients}
+            />
+            <details className="grocery-generated">
+              <summary>Liste à partir de recettes</summary>
+              <MealPlanning
+                request={request}
+                page={cookbook.all.page}
+                loadingRecipes={cookbook.all.pending}
+                recipeError={cookbook.all.error}
+                retryRecipes={cookbook.all.retry}
+                refreshRecipes={cookbook.all.refresh}
+                onRecipes={() => navigate("recipes")}
+                saveIngredient={saveIngredient}
+                acceptIngredients={setIngredients}
+                acceptPreferences={setPreferences}
+              />
+            </details>
+          </>
         ) : (
           <>
             <div className="page-heading">

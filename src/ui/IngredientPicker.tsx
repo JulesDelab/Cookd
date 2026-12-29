@@ -139,8 +139,8 @@ export function IngredientPicker({
   ingredients: Ingredient[];
   value: string;
   onChange: (id: string, created?: Ingredient) => void;
-  onCreate: (ingredient: Ingredient) => Promise<void>;
-  index: number;
+  onCreate?: (ingredient: Ingredient) => Promise<void>;
+  index?: number;
 }) {
   const [open, setOpen] = useState(false),
     [query, setQuery] = useState(""),
@@ -149,19 +149,25 @@ export function IngredientPicker({
     [templateError, setTemplateError] = useState(""),
     [candidate, setCandidate] = useState<Ingredient | null>(null);
   const selected = ingredients.find((i) => i.id === value);
+  const field =
+    index === undefined ? "Ingrédient associé" : `Ingrédient ${index + 1}`;
   const suggestions = query.trim()
     ? matches(query, ingredients)
     : ingredients.map((ingredient) => ({ ingredient, score: 1, exact: true }));
-  const templates = ingredientSuggestions.filter(
-    ({ name }) =>
-      normalizeName(name).includes(normalizeName(query)) &&
-      !ingredients.some(
-        (ingredient) => normalizeName(ingredient.name) === normalizeName(name),
-      ),
-  );
+  const templates = !onCreate
+    ? []
+    : ingredientSuggestions.filter(
+        ({ name }) =>
+          normalizeName(name).includes(normalizeName(query)) &&
+          !ingredients.some(
+            (ingredient) =>
+              normalizeName(ingredient.name) === normalizeName(name),
+          ),
+      );
   async function selectTemplate(
     template: (typeof ingredientSuggestions)[number],
   ) {
+    if (!onCreate) return;
     setSavingTemplate(true);
     setTemplateError("");
     try {
@@ -188,7 +194,7 @@ export function IngredientPicker({
   };
   return (
     <div>
-      <span className="field-label">Ingrédient {index + 1}</span>
+      <span className="field-label">{field}</span>
       <button
         id={buttonId}
         type="button"
@@ -197,9 +203,19 @@ export function IngredientPicker({
           setQuery("");
           setOpen(true);
         }}
-        aria-label={`Choisir l’ingrédient ${index + 1}`}
+        aria-label={
+          index === undefined
+            ? selected
+              ? `Changer l’ingrédient associé : ${label(selected)}`
+              : "Associer un ingrédient"
+            : `Choisir l’ingrédient ${index + 1}`
+        }
       >
-        {selected ? label(selected) : "Choisir ou créer un ingrédient"}
+        {selected
+          ? label(selected)
+          : onCreate
+            ? "Choisir ou créer un ingrédient"
+            : "Associer un ingrédient"}
         <span aria-hidden="true">⌕</span>
       </button>
       {open && (
@@ -207,7 +223,7 @@ export function IngredientPicker({
           title={create ? "Nouvel ingrédient" : "Choisir un ingrédient"}
           onClose={close}
         >
-          {create ? (
+          {create && onCreate ? (
             <IngredientEditor
               name={query}
               onCancel={() => setCreate(false)}
@@ -226,6 +242,9 @@ export function IngredientPicker({
                   data-autofocus
                   type="search"
                   value={query}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") event.preventDefault();
+                  }}
                   onChange={(e) => {
                     setQuery(e.target.value);
                     setCandidate(null);
@@ -294,13 +313,15 @@ export function IngredientPicker({
                   Aucun ingrédient correspondant pour le moment.
                 </p>
               )}
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => setCreate(true)}
-              >
-                + Créer un ingrédient{query ? ` : ${query}` : ""}
-              </button>
+              {onCreate && (
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setCreate(true)}
+                >
+                  + Créer un ingrédient{query ? ` : ${query}` : ""}
+                </button>
+              )}
             </div>
           )}
         </Modal>

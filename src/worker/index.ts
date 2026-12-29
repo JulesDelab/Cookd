@@ -1,5 +1,7 @@
 import { z, ZodError } from "zod";
 import { ingredientId, recipeId } from "../app/schema";
+import { groceryItemId } from "../app/grocery";
+import { deleteGroceryItem, getGroceryList, saveGroceryItem } from "./grocery";
 import {
   authAction,
   authActions,
@@ -95,6 +97,7 @@ const kitchenRoots = new Set([
   "preferences",
   "pantry",
   "shopping",
+  "grocery-list",
 ]);
 const kitchenRecords = new Set([
   "recipes",
@@ -117,6 +120,8 @@ export async function handle(request: Request, env: Env) {
         ? kitchenRoots.has(resource)
         : (resource === "me" && id === "avatar") ||
           (resource === "ingredients" && id === "paste") ||
+          (resource === "grocery-list" &&
+            groceryItemId.safeParse(id).success) ||
           (kitchenRecords.has(resource) &&
             ((resource === "shopping" && id === "checks") ||
               recipeId.safeParse(id).success));
@@ -214,6 +219,15 @@ export async function handle(request: Request, env: Env) {
             ingredientId.parse(id),
             await readBody(request),
           ),
+        );
+    }
+    if (resource === "grocery-list") {
+      if (!id && method === "GET") return json(await getGroceryList(store));
+      if (id && method === "PUT")
+        return json(await saveGroceryItem(store, id, await readBody(request)));
+      if (id && method === "DELETE")
+        return json(
+          await deleteGroceryItem(store, id, await readBody(request)),
         );
     }
     if (resource === "shopping") {

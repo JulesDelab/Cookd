@@ -70,6 +70,14 @@ export class Store {
         422,
         "Les conversions de cet ingrédient se contredisent.",
       );
+    if (
+      error.code === "PT422" &&
+      error.message === "grocery_ingredient_unavailable"
+    )
+      throw new HttpError(
+        422,
+        "Cet ingrédient n’est plus disponible. Retirez le lien ou choisissez un autre ingrédient.",
+      );
     if (error.code === "PT422" || error.code?.startsWith("22"))
       throw new HttpError(
         422,
