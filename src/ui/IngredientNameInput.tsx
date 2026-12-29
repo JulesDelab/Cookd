@@ -2,19 +2,33 @@ import { useEffect, useState, type ComponentProps } from "react";
 import { foldName, matches } from "../domain/ingredients";
 import type { Ingredient } from "../domain/model";
 
+const suggestionLimit = 6;
+
 export function ingredientNameMatches(
   query: string,
   ingredients: Ingredient[],
 ) {
   const term = foldName(query);
-  if (!term) return ingredients.slice(0, 6);
-  const suggestions = matches(query, ingredients).map(
-    ({ ingredient }) => ingredient,
-  );
-  const exact = ingredients.filter(({ name }) => foldName(name) === term);
+  if (!term) return ingredients.slice(0, suggestionLimit);
+
+  const exact: Ingredient[] = [];
+  const prefixes: Ingredient[] = [];
+  const remaining: Ingredient[] = [];
+  for (const ingredient of ingredients) {
+    const name = foldName(ingredient.name);
+    if (name === term) exact.push(ingredient);
+    else if (name.startsWith(term)) prefixes.push(ingredient);
+    else remaining.push(ingredient);
+  }
+
+  const direct = [...exact, ...prefixes];
+  const fuzzySlots = suggestionLimit - direct.length;
+  if (fuzzySlots <= 0) return direct;
   return [
-    ...exact,
-    ...suggestions.filter(({ id }) => !exact.some((item) => item.id === id)),
+    ...direct,
+    ...matches(query, remaining)
+      .slice(0, fuzzySlots)
+      .map(({ ingredient }) => ingredient),
   ];
 }
 

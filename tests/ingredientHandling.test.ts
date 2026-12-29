@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { IngredientEditor } from "../src/ui/IngredientPicker";
+import { ingredientNameMatches } from "../src/ui/IngredientNameInput";
 import {
   type Ingredient,
   type Quantity,
@@ -104,6 +105,32 @@ test("ingredient defaults are explicit and equal names keep distinct IDs", () =>
     ["flour", "other"],
   );
   assert.equal(matches("FARINE", raw.ingredients).length, 2);
+});
+
+test("ingredient autocomplete shows exact and prefix matches before fuzzy matches", () => {
+  const names = ["Lait", "Aubergine", "A", "Avocat"];
+  const ingredients = names.map((name) => ({ ...ingredient(name), name }));
+  assert.deepEqual(
+    ingredientNameMatches("À", ingredients).map(({ name }) => name),
+    ["A", "Aubergine", "Avocat", "Lait"],
+  );
+
+  const manyPrefixes = [
+    "Ail",
+    "Amande",
+    "Aneth",
+    "Anis",
+    "Arachide",
+    "Artichaut",
+    "Aubergine",
+  ];
+  assert.deepEqual(
+    ingredientNameMatches(
+      "a",
+      manyPrefixes.map((name) => ({ ...ingredient(name), name })),
+    ).map(({ name }) => name),
+    manyPrefixes,
+  );
 });
 
 test("g and count ingredients require explicit cup or spoon rates and keep native totals", () => {
