@@ -43,6 +43,8 @@ Keep anonymous sign-ins disabled in the hosted Supabase project. Existing member
 COOKD_TEST_POSTGRES_URL=postgresql://postgres@127.0.0.1:55437/postgres npm run test:postgres
 ```
 
+With the local Worker and Supabase stack running on the ports above, run `npm run test:browser` to verify the saved grocery list in headless Chrome. The test creates disposable local accounts and uses temporary browser profiles. Set `COOKD_CHROME` to the Chrome or Chromium executable if it is installed outside the usual location.
+
 With the local Supabase stack running, confirm a signup in Mailpit, sign out and sign back in with the password. Reset the password using the recovery email and sign in with the new password. Use a second account to test case-insensitive duplicate names at signup and on rename. Verify avatar upload, replacement, removal, initials and keyboard navigation through the profile menu.
 
 Sign in to the same account from two independent browser profiles. Resume a draft containing `1/` in both, then save or discard in one profile. Edit in the older profile and verify that Cookd preserves the local input and offers to load the latest copy.
