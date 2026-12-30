@@ -131,8 +131,8 @@ export function QuantityControls({
   onClear: () => void;
   onEnter: () => void;
   placeholder?: string;
-  clearLabel: string;
-  cleared: boolean;
+  clearLabel?: string;
+  cleared?: boolean;
   disabled?: boolean;
 }) {
   const errorId = useId();
@@ -217,15 +217,17 @@ export function QuantityControls({
           </button>
         ))}
       </div>
-      <button
-        type="button"
-        className="cookbook-taste-option"
-        aria-pressed={cleared}
-        disabled={disabled}
-        onClick={onClear}
-      >
-        {clearLabel}
-      </button>
+      {clearLabel && (
+        <button
+          type="button"
+          className="cookbook-taste-option"
+          aria-pressed={cleared}
+          disabled={disabled}
+          onClick={onClear}
+        >
+          {clearLabel}
+        </button>
+      )}
       <div
         className="cookbook-options cookbook-unit-options"
         role="group"

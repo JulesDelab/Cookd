@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import {
   type Quantity,
   type Kitchen,
+  type Ingredient,
+  type Unit,
   unitLabel,
   parseAmount,
 } from "../domain/model";
@@ -20,12 +22,18 @@ export function QuantityDetails({
   ingredientId,
   kitchen,
   update,
+  onSaveIngredient,
+  targetUnit,
+  disabled,
   compact = false,
 }: {
   quantity: Quantity;
   ingredientId: string | null;
-  kitchen: Kitchen;
+  kitchen: Pick<Kitchen, "ingredients" | "preferences">;
   update?: Update;
+  onSaveIngredient?: (ingredient: Ingredient) => Promise<void>;
+  targetUnit?: Unit;
+  disabled?: boolean;
   compact?: boolean;
 }) {
   const ingredient = kitchen.ingredients.find((i) => i.id === ingredientId);
@@ -33,7 +41,8 @@ export function QuantityDetails({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
-  const spec = ingredient && rateSpecification(ingredient, quantity.unit);
+  const spec =
+    ingredient && rateSpecification(ingredient, quantity.unit, targetUnit);
   const rate = ingredient?.conversionRates.find(
     (r) => spec && r.from === spec.from && r.to === spec.to,
   );
@@ -43,7 +52,7 @@ export function QuantityDetails({
     setEditing(false);
   }, [ingredientId, spec?.from, spec?.to, rate?.factor]);
   if (!ingredient) return null;
-  const base = ingredient.defaultUnit;
+  const base = targetUnit ?? ingredient.defaultUnit;
   const converted = conversionTo(
     quantity,
     base,
@@ -57,13 +66,16 @@ export function QuantityDetails({
     "error" in converted &&
     converted.error === "missing-definition";
   const householdMeasure = householdUnit(quantity.unit) ? quantity.unit : null;
-  const automatic = base === "ml" && householdMeasure !== null;
+  const automatic =
+    ingredient.defaultUnit === "ml" &&
+    base === "ml" &&
+    householdMeasure !== null;
   const equivalent =
     alternate && !("error" in converted)
       ? quantityText(converted, kitchen.preferences.rounding)
       : null;
   async function saveRate() {
-    if (!update || !ingredient || !spec) return;
+    if ((!update && !onSaveIngredient) || !ingredient || !spec) return;
     const factor = parseAmount(value);
     if (factor === null) {
       setError("Entrez un taux de conversion supérieur à zéro.");
@@ -72,15 +84,20 @@ export function QuantityDetails({
     setBusy(true);
     setError("");
     try {
-      await update((k) => {
-        const current = k.ingredients.find((i) => i.id === ingredientId);
-        if (!current) throw new Error("Cet ingrédient est introuvable.");
-        return {
-          ingredients: {
-            put: [withIngredientRate(current, { ...spec, factor })],
-          },
-        };
-      });
+      if (onSaveIngredient)
+        await onSaveIngredient(
+          withIngredientRate(ingredient, { ...spec, factor }),
+        );
+      else if (update)
+        await update((k) => {
+          const current = k.ingredients.find((i) => i.id === ingredientId);
+          if (!current) throw new Error("Cet ingrédient est introuvable.");
+          return {
+            ingredients: {
+              put: [withIngredientRate(current, { ...spec, factor })],
+            },
+          };
+        });
       setEditing(false);
     } catch (error) {
       setError(errorMessage(error));
@@ -96,7 +113,10 @@ export function QuantityDetails({
     </p>
   );
   const rateEditor =
-    update && spec && !automatic && (missing || editing) ? (
+    (update || onSaveIngredient) &&
+    spec &&
+    !automatic &&
+    (missing || editing) ? (
       <div className="form-stack conversion-input">
         <label>
           Conversion pour {ingredient.name} : 1 {unitLabel(spec.from)} en{" "}
@@ -158,6 +178,7 @@ export function QuantityDetails({
               : `${missing ? "Conversion à préciser" : "Conversion"} pour ${ingredient.name}`
           }
           aria-haspopup="dialog"
+          disabled={disabled}
           onClick={() => setEditing(true)}
         >
           <span className="conversion-action-label">Conversion</span>

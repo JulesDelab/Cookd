@@ -109,7 +109,7 @@ async function launchBrowser(t) {
     });
   }
 
-  return async function newPage(width) {
+  return async function newPage(width, mobile = false) {
     const { browserContextId } = await send("Target.createBrowserContext");
     const { targetId } = await send("Target.createTarget", {
       url: "about:blank",
@@ -125,10 +125,12 @@ async function launchBrowser(t) {
         width,
         height: 900,
         deviceScaleFactor: 1,
-        mobile: false,
+        mobile,
       });
     await call("Page.enable");
     await viewport(width);
+    if (mobile)
+      await call("Emulation.setTouchEmulationEnabled", { enabled: true });
 
     async function evaluate(fn, ...args) {
       const { result, exceptionDetails } = await call("Runtime.evaluate", {
@@ -165,6 +167,18 @@ async function launchBrowser(t) {
       evaluate,
       key,
       viewport,
+      async accessibleName(selector) {
+        const { root } = await call("DOM.getDocument");
+        const { nodeId } = await call("DOM.querySelector", {
+          nodeId: root.nodeId,
+          selector,
+        });
+        const { nodes } = await call("Accessibility.getPartialAXTree", {
+          nodeId,
+          fetchRelatives: false,
+        });
+        return nodes[0].name?.value;
+      },
       async drag(handle, target, edge, touch = false) {
         await call("Page.bringToFront");
         const [start, end] = await evaluate(
@@ -557,10 +571,6 @@ test(
       revision: storedDraft.revision,
       draft,
     });
-    await desktop.api("pantry/" + milk.id, "PUT", {
-      version: null,
-      stock: { mode: "measured", quantities: [{ unit: "ml", amount: 50 }] },
-    });
     await desktop.open("/?view=shopping");
 
     await desktop.fill(name, "Dentifrice");
@@ -625,6 +635,8 @@ test(
       version: 0,
       items: [],
       note: "",
+      state: "EDIT",
+      checked: [],
     });
 
     await phone.fill(name, "Lai");
@@ -733,7 +745,9 @@ test(
     ]);
 
     await phone.evaluate(() =>
-      document.querySelector(".grocery-heading button").focus(),
+      document
+        .querySelector(".grocery-heading-actions button:last-child")
+        .focus(),
     );
     await phone.key("Tab");
     assert.deepEqual(
@@ -763,7 +777,7 @@ test(
       await assertLayout(phone, longName);
     }
 
-    await desktop.click("Actualiser la page", ".grocery-heading .text-button");
+    await desktop.open("/?view=shopping");
     await fieldValue(desktop, lastSavedName, longName);
     await assertLayout(desktop, longName);
     await desktop.drag(
@@ -774,31 +788,14 @@ test(
     await groceryOrder(desktop, ["Basilic frais", longName, "Lait"]);
     await phone.open("/?view=shopping");
     await groceryOrder(phone, ["Basilic frais", longName, "Lait"]);
-    await desktop.click("Liste à partir de recettes", "summary");
-    await until(
-      () =>
-        desktop.evaluate((id) => {
-          const select = document.querySelector(".plan-grid select");
-          if (
-            !select ||
-            !Array.from(select.options).some((option) => option.value === id)
-          )
-            return false;
-          select.value = id;
-          select.dispatchEvent(new Event("change", { bubbles: true }));
-          return true;
-        }, recipe.id),
-      "The saved recipe should be available for the generated list.",
+    assert.equal(
+      await desktop.evaluate(() =>
+        document
+          .querySelector(".grocery-page")
+          .innerText.includes("Liste à partir de recettes"),
+      ),
+      false,
     );
-    await desktop.click("Ajouter à la liste d’épicerie", ".plan-grid button");
-    await desktop.text("200 ml", ".shopping-row");
-    const [stock] = await phone.api("pantry");
-    await phone.api("pantry/" + milk.id, "PUT", {
-      version: stock.version,
-      stock: { mode: "measured", quantities: [{ unit: "ml", amount: 25 }] },
-    });
-    await desktop.click("Actualiser la page", ".grocery-heading .text-button");
-    await desktop.text("225 ml", ".shopping-row");
 
     const flour = await desktop.api("ingredients", "POST", {
       id: crypto.randomUUID(),
@@ -847,3 +844,603 @@ test(
     await compareRecipeAndGroceries(desktop, recipe.id);
   },
 );
+
+for (const [device, width] of [
+  ["desktop", 1260],
+  ["mobile", 390],
+]) {
+  test(
+    `grocery paste, recipe scaling and shopping progress on ${device}`,
+    { timeout: 120_000 },
+    async (t) => {
+      const newPage = await launchBrowser(t);
+      const page = await newPage(width, device === "mobile");
+      const other = await newPage(
+        device === "mobile" ? 1260 : 390,
+        device !== "mobile",
+      );
+      const account = testAccount("Liste " + device);
+      const entry = ".grocery-items [data-entry] input";
+      const options = ".grocery-items [data-entry] [role=option]";
+      const dialog = ".cookbook-quantity-dialog";
+      const amountInput = dialog + " input[inputmode=decimal]";
+      const path = "grocery-list";
+
+      await signUp(page, account);
+      const ingredient = (name, defaultUnit) =>
+        page.api("ingredients", "POST", {
+          id: crypto.randomUUID(),
+          name,
+          defaultUnit,
+          packageAmount: null,
+          conversionRates: [],
+        });
+      const milk = await ingredient("Lait", "ml");
+      const flour = await ingredient("Farine", "g");
+      const salt = await ingredient("Sel", "g");
+      const aubergines = await ingredient("Aubergines", "piece");
+      const ambiguous1 = await ingredient("Cacao", "g");
+      const ambiguous2 = await ingredient("Cacao", "piece");
+      async function recipe(title, portions, revision, withAubergines = false) {
+        const [milkLine, flourLine, saltLine] = Array.from({ length: 3 }, () =>
+          crypto.randomUUID(),
+        );
+        const form = {
+          id: crypto.randomUUID(),
+          title,
+          portions,
+          notes: "",
+          favourite: false,
+          ingredients: [
+            {
+              id: milkLine,
+              ingredientId: milk.id,
+              kind: "amount",
+              amount: "250",
+              unit: "ml",
+            },
+            {
+              id: flourLine,
+              ingredientId: flour.id,
+              kind: "amount",
+              amount: "1/3",
+              unit: "cup",
+            },
+            {
+              id: saltLine,
+              ingredientId: salt.id,
+              kind: "taste",
+              amount: "",
+              unit: "g",
+            },
+          ],
+          steps: [{ id: crypto.randomUUID(), text: "Mélanger." }],
+        };
+        if (withAubergines) {
+          form.ingredients.push({
+            id: crypto.randomUUID(),
+            ingredientId: aubergines.id,
+            kind: "amount",
+            amount: "1",
+            unit: "piece",
+          });
+        }
+        const draft = { form, base: null };
+        const saved = await page.api("draft", "PUT", { revision, draft });
+        await page.api("recipes", "POST", { revision: saved.revision, draft });
+        return { id: form.id, title, milkLine, flourLine, saltLine };
+      }
+      const first = await recipe("Moussaka maison", "4", 0, true);
+      const second = await recipe("Muffins au lait", "6", 2);
+      const pantryPath = "pantry/" + milk.id;
+      const milkStock = (amount) => ({
+        mode: "measured",
+        quantities: [{ unit: "ml", amount }],
+      });
+      const stock = await page.api(pantryPath, "PUT", {
+        version: null,
+        stock: milkStock(300),
+      });
+      const settings = await page.api("preferences");
+      await page.api("preferences", "PUT", {
+        ...settings,
+        preferences: { ...settings.preferences, subtractPantry: false },
+      });
+      await page.open("/?view=shopping");
+
+      async function paste(text) {
+        await fieldValue(page, entry, "");
+        assert.equal(
+          await page.evaluate(
+            (selector, text) => {
+              const input = document.querySelector(selector);
+              input.focus();
+              const clipboardData = new DataTransfer();
+              clipboardData.setData("text/plain", text);
+              return input.dispatchEvent(
+                new ClipboardEvent("paste", {
+                  clipboardData,
+                  bubbles: true,
+                  cancelable: true,
+                }),
+              );
+            },
+            entry,
+            text,
+          ),
+          false,
+        );
+      }
+      await paste("250 ml de lait\r\n1/2 tasse de farine\r\nDentifrice");
+      await groceryOrder(page, ["Lait", "Farine", "Dentifrice"]);
+      const {
+        items: [milkRow, flourRow, toothpaste],
+      } = await page.api(path);
+      assert.deepEqual(
+        [milkRow.ingredientId, milkRow.amount, milkRow.unit],
+        [milk.id, 250, "ml"],
+      );
+      assert.deepEqual(
+        [flourRow.ingredientId, flourRow.amount, flourRow.unit],
+        [flour.id, 0.5, "cup"],
+      );
+      assert.deepEqual(
+        [toothpaste.ingredientId, toothpaste.amount],
+        [null, null],
+      );
+      const row = (item) => `[data-row-id="${item.id}"]`;
+
+      await paste("2 g de cacao\n3 xyz de chocolat");
+      await page.text("2 g de cacao", ".grocery-review");
+      const {
+        items: [, , , cacao, unknown],
+      } = await page.api(path);
+      assert.equal(cacao.ingredientId, null);
+      assert.equal(cacao.amount, 2);
+      assert.equal(cacao.source, "2 g de cacao");
+      assert.equal(unknown.label, "3 xyz de chocolat");
+      assert.equal(unknown.amount, null);
+      await page.evaluate(
+        (selector) => document.querySelector(selector).focus(),
+        row(cacao) + " input",
+      );
+      await page.key("ArrowDown");
+      await page.key("Enter");
+      await until(async () => {
+        const corrected = (await page.api(path)).items.find(
+          ({ id }) => id === cacao.id,
+        );
+        return (
+          !corrected?.source &&
+          [ambiguous1.id, ambiguous2.id].includes(corrected?.ingredientId)
+        );
+      }, "Choosing a saved ingredient should resolve an ambiguous pasted line.");
+      await page.evaluate(
+        (selector) => document.querySelector(selector).click(),
+        row(unknown) + " .cookbook-remove-row",
+      );
+      await groceryOrder(page, ["Lait", "Farine", "Dentifrice", "Cacao"]);
+
+      assert.equal(
+        await page.evaluate(() => {
+          const actions = document.querySelector(".grocery-heading-actions");
+          const [paste, ready] = actions.querySelectorAll("button");
+          return (
+            getComputedStyle(paste).borderTopStyle === "dashed" &&
+            paste.getBoundingClientRect().right <=
+              ready.getBoundingClientRect().left &&
+            !actions.textContent.includes("Actualiser la page")
+          );
+        }),
+        true,
+      );
+      const pasteDialog = 'dialog[aria-label="Coller du texte"]';
+      await page.click("Coller du texte");
+      await page.fill(
+        pasteDialog + " textarea",
+        "125 g de farine\n2 aubergines\n- MOUSSAKA MAISON",
+      );
+      await page.click("Ajouter à la liste", pasteDialog + " button");
+      await page.click(first.title, ".grocery-recipe-toggle");
+      const [importedFlour, importedAubergines, importedRecipe] = (
+        await page.api(path)
+      ).items.slice(-3);
+      assert.equal(importedFlour.ingredientId, flour.id);
+      assert.equal(importedFlour.amount, 125);
+      assert.equal(importedRecipe.recipeId, first.id);
+      assert.equal(importedRecipe.scale, 1);
+      await page.fill(entry, "lait");
+      await page.text(
+        "Ingrédient",
+        ".grocery-items [data-entry] [role=listbox]",
+      );
+      await page.fill(entry, second.title);
+      await page.click(second.title + " Recette", options);
+      await fieldValue(page, entry, "");
+      await page.click(second.title, ".grocery-recipe-toggle");
+      const { items } = await page.api(path);
+      const firstRow = items.find(({ recipeId }) => recipeId === first.id);
+      const secondRow = items.find(({ recipeId }) => recipeId === second.id);
+      assert.equal(
+        firstRow.recipe.ingredients.find(({ id }) => id === first.flourLine)
+          .amount,
+        1 / 3,
+      );
+      const lines = (item) => row(item) + " .grocery-recipe-ingredients";
+      const line = (item, lineId) => row(item) + ` [data-line-id="${lineId}"]`;
+      await page.text("4 portions", row(firstRow));
+      await page.text("6 portions", row(secondRow));
+      await page.text("0,333 tasse", lines(firstRow));
+      await page.text("Au goût", lines(firstRow));
+
+      await page.click("250 ml", line(firstRow, first.milkLine) + " button");
+      await page.fill(amountInput, "500");
+      await page.click("Terminé", dialog + " button");
+      await page.text("8 portions", row(firstRow));
+      await page.text("500 ml", lines(firstRow));
+      await page.text("0,667 tasse", lines(firstRow));
+      await page.text("250 ml", lines(secondRow));
+      await page.text("0,333 tasse", lines(secondRow));
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+
+      await page.click("250 ml", line(secondRow, second.milkLine) + " button");
+      await page.click("tasse", dialog + " .cookbook-unit-options button");
+      await page.fill(amountInput, "1");
+      await page.click("Terminé", dialog + " button");
+      await until(
+        () =>
+          page.evaluate(
+            () => document.querySelector(".cookbook-quantity-dialog") === null,
+          ),
+        "A Canadian cup should be accepted as a target for milk.",
+      );
+      await page.text("6 portions", row(secondRow));
+      await page.text("250 ml", lines(secondRow));
+
+      const note = ".grocery-note textarea";
+      const noteText = "Vérifier les fruits\nAcheter du lait";
+      const noteHeight = () =>
+        page.evaluate(
+          (selector) =>
+            document.querySelector(selector).getBoundingClientRect().height,
+          note,
+        );
+      await fieldValue(page, note, "");
+      const oneLine = await noteHeight();
+      assert.equal(
+        await page.evaluate(
+          (selector) => document.querySelector(selector).rows,
+          note,
+        ),
+        1,
+      );
+      assert.ok(oneLine <= 50);
+      await page.fill(
+        note,
+        "Vérifier les fruits et les légumes frais avant de partir. "
+          .repeat(28)
+          .trim(),
+      );
+      await until(
+        async () => (await noteHeight()) > oneLine,
+        "The note should grow when text wraps.",
+      );
+      await page.fill(note, "Fruits");
+      await until(
+        async () => (await noteHeight()) === oneLine,
+        "The note should shrink when text is removed.",
+      );
+      await page.fill(note, noteText);
+      await until(
+        async () => (await noteHeight()) > oneLine,
+        "A line break should grow the note.",
+      );
+      await page.click("Enregistrer", ".grocery-note button");
+      await fieldValue(page, note, noteText);
+
+      const toggle = ".grocery-deductions";
+      const shoppingRow = (key) => `[data-shopping-key="${key}"]`;
+      const milkKey = `${milk.id}:ml`;
+      const milkPurchase = shoppingRow(milkKey);
+      const auberginesCount = shoppingRow(`${aubergines.id}:piece`);
+      const auberginesWeight = shoppingRow(`${aubergines.id}:g`);
+      const toothpastePurchase = shoppingRow(toothpaste.id);
+      const modeButton = ".grocery-heading-actions .text-button";
+      const fullMilk = (1000).toLocaleString("fr-CA") + " ml";
+      const rowStyle = (selector, ready) =>
+        page.evaluate(
+          (selector, ready) => {
+            const row = document.querySelector(selector);
+            const name = row.querySelector(
+              ready ? ".grocery-check-name" : "input",
+            );
+            const amount = row.querySelector(
+              ready ? ".grocery-check-amount" : ".cookbook-quantity",
+            );
+            const font = (element) => {
+              const { fontFamily, fontSize, fontWeight } =
+                getComputedStyle(element);
+              return [fontFamily, fontSize, fontWeight];
+            };
+            const { minHeight, borderBottom } = getComputedStyle(row);
+            return [font(name), font(amount), minHeight, borderBottom];
+          },
+          selector,
+          ready,
+        );
+      const editStyle = await rowStyle(row(importedAubergines), false);
+      await page.click("Liste prête", modeButton);
+      await page.text("Modifier la liste", modeButton);
+      await page.text("Aubergines", auberginesCount);
+      await page.text("4 unités", auberginesCount);
+      assert.deepEqual(await rowStyle(auberginesCount, true), editStyle);
+      assert.equal(
+        await page.evaluate(
+          () =>
+            document.querySelectorAll(
+              ".grocery-items [data-recipe-row], .grocery-items li ul, .grocery-items .grocery-recipe-toggle",
+            ).length,
+        ),
+        0,
+      );
+      assert.equal(
+        await page.evaluate(
+          () =>
+            [
+              ...document.querySelectorAll(
+                ".grocery-items .grocery-check-name",
+              ),
+            ].filter((entry) => entry.textContent === "Aubergines").length,
+        ),
+        1,
+      );
+      await page.text(fullMilk, milkPurchase);
+      await setCheck(page, toothpastePurchase, true);
+      await setCheck(page, milkPurchase, true);
+      await setCheck(page, toggle, true);
+      await page.text("700 ml à acheter", milkPurchase);
+      await page.text(fullMilk, milkPurchase + " s");
+      assert.match(
+        await page.accessibleName(milkPurchase + " input"),
+        /Quantité requise\s+1\s?000 ml\s+700 ml à acheter/,
+      );
+      assert.deepEqual((await page.api(path)).checked, [toothpaste.id]);
+      assert.ok(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+      );
+      await setCheck(page, milkPurchase, true);
+      await setCheck(page, toggle, false);
+      await page.text(fullMilk, milkPurchase);
+      assert.equal(
+        await page.evaluate(
+          (selector) => document.querySelector(selector + " s"),
+          milkPurchase,
+        ),
+        null,
+      );
+      assert.deepEqual((await page.api(path)).checked, [toothpaste.id]);
+      await setCheck(page, toggle, true);
+      await page.click("Modifier la liste", modeButton);
+      await fieldValue(page, note, noteText);
+      await page.click(
+        "2 unités",
+        row(importedAubergines) + " .cookbook-quantity",
+      );
+      await page.click("g", dialog + " .cookbook-unit-options button");
+      await page.fill(amountInput, "400");
+      await page.click("Terminé", dialog + " button");
+      await page.text("400 g", row(importedAubergines));
+
+      const handle = row(secondRow) + " .cookbook-handle";
+      const ordered = [
+        milkRow.id,
+        flourRow.id,
+        toothpaste.id,
+        cacao.id,
+        importedFlour.id,
+        importedAubergines.id,
+        secondRow.id,
+        firstRow.id,
+      ];
+      assert.deepEqual(
+        (await page.api(path)).items.map(({ id }) => id),
+        [...ordered.slice(0, -2), firstRow.id, secondRow.id],
+      );
+      assert.ok(
+        await page.evaluate((selector) => {
+          const control = document.querySelector(selector);
+          control.focus();
+          return document.activeElement === control;
+        }, handle),
+      );
+      await page.key("ArrowUp");
+      await until(async () => {
+        assert.deepEqual(
+          (await page.api(path)).items.map(({ id }) => id),
+          ordered,
+        );
+        return true;
+      }, "The expanded recipe should reorder as one row.");
+      await page.click("Liste prête", modeButton);
+      await page.text("400 g", auberginesWeight);
+      await page.text("2 unités", auberginesCount);
+      await until(
+        () =>
+          page.evaluate((selector) => {
+            const button = document.querySelector(
+              selector + " button[aria-haspopup=dialog]",
+            );
+            if (!button || button.disabled) return false;
+            button.click();
+            return true;
+          }, auberginesCount),
+        "The separate aubergine quantity should offer its conversion editor.",
+      );
+      const conversionDialog = 'dialog[aria-label="Conversion · Aubergines"]';
+      await page.text("1 unité en g", conversionDialog);
+      await page.fill(conversionDialog + " input", "200");
+      await page.click(
+        "Enregistrer la conversion",
+        conversionDialog + " button",
+      );
+      await page.text("800 g", auberginesWeight);
+      assert.equal(
+        await page.evaluate(
+          (selector) => !!document.querySelector(selector),
+          auberginesCount,
+        ),
+        false,
+      );
+      await setCheck(page, toothpastePurchase, true);
+
+      async function setCheck(browser, selector, checked) {
+        await until(
+          () =>
+            browser.evaluate(
+              (selector, desired) => {
+                const input = document.querySelector(
+                  selector + " input[type=checkbox]",
+                );
+                if (!input || input.disabled) return false;
+                if (input.checked !== desired) input.click();
+                return true;
+              },
+              selector,
+              checked,
+            ),
+          "Shopping checkbox unavailable.",
+        );
+        await until(
+          () =>
+            browser.evaluate(
+              (selector, desired) => {
+                const input = document.querySelector(
+                  selector + " input[type=checkbox]",
+                );
+                return input && !input.disabled && input.checked === desired;
+              },
+              selector,
+              checked,
+            ),
+          "Shopping checkbox did not save.",
+        );
+      }
+      const saltKey = `${salt.id}:taste`;
+      const saltPurchase = shoppingRow(saltKey);
+      const flourKey = `${flour.id}:g`;
+      for (const purchase of [
+        milkPurchase,
+        shoppingRow(`${flour.id}:cup`),
+        shoppingRow(flourKey),
+        saltPurchase,
+        auberginesWeight,
+      ])
+        await setCheck(page, purchase, true);
+      await page.click("Modifier la liste", modeButton);
+      await page.click("8 portions", row(firstRow) + " button");
+      await page.fill(amountInput, "12");
+      await page.click("Terminé", dialog + " button");
+      await page.text("750 ml", lines(firstRow));
+      await page.text("1 tasse", lines(firstRow));
+      await page.click("Liste prête", modeButton);
+      await page.text("Modifier la liste", ".grocery-heading");
+      const retained = [toothpaste.id, flourKey, saltKey].sort();
+      const shopping = await page.api(path);
+      assert.deepEqual(shopping.checked, retained);
+
+      await page.open("/?view=shopping");
+      await page.text("950 ml à acheter", milkPurchase);
+      assert.equal(
+        await page.evaluate(
+          () => document.querySelector(".grocery-note-text").textContent,
+        ),
+        noteText,
+      );
+      assert.equal(
+        await page.evaluate(() =>
+          document.querySelector(".grocery-note textarea"),
+        ),
+        null,
+      );
+      assert.deepEqual(await page.api(path), shopping);
+      assert.deepEqual(
+        shopping.items.map(({ id }) => id),
+        ordered,
+      );
+      assert.deepEqual(
+        shopping.items
+          .filter(({ recipeId }) => recipeId)
+          .map(({ scale }) => scale),
+        [1, 3],
+      );
+      assert.equal(shopping.state, "READY");
+      assert.equal(
+        await page.evaluate(() =>
+          document.querySelector(".grocery-items [data-entry]"),
+        ),
+        null,
+      );
+
+      await other.open();
+      await other.fill('[name="email"]', account.email);
+      await other.fill('[name="password"]', password);
+      await other.click("Se connecter");
+      await openGroceries(other);
+      await other.text("950 ml à acheter", milkPurchase);
+      assert.equal(
+        await other.evaluate(
+          (selector) => document.querySelector(selector + " input").checked,
+          toggle,
+        ),
+        true,
+      );
+      assert.deepEqual(await other.api(path), shopping);
+      assert.equal(
+        await other.evaluate(
+          (selector) => document.querySelector(selector + " input").checked,
+          saltPurchase,
+        ),
+        true,
+      );
+      await setCheck(page, toothpastePurchase, false);
+      await other.evaluate(
+        (selector) => document.querySelector(selector + " input").click(),
+        saltPurchase,
+      );
+      await other.text(
+        "La liste a changé sur un autre appareil",
+        ".grocery-feedback",
+      );
+      await other.click("Charger la dernière version");
+      await until(
+        () =>
+          other.evaluate((selector) => {
+            const input = document.querySelector(selector + " input");
+            return input && !input.checked && !input.disabled;
+          }, toothpastePurchase),
+        "The second device should reload the current progress.",
+      );
+      assert.deepEqual(
+        (await other.api(path)).checked,
+        retained.filter((key) => key !== toothpaste.id),
+      );
+      assert.deepEqual(await other.api("pantry"), [stock]);
+      await other.api(pantryPath, "PUT", {
+        version: stock.version,
+        stock: milkStock(400),
+      });
+      await other.open("/?view=shopping");
+      await other.text("850 ml à acheter", milkPurchase);
+      assert.deepEqual(
+        (await other.api(path)).checked,
+        [flourKey, saltKey].sort(),
+      );
+    },
+  );
+}

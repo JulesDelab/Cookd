@@ -51,7 +51,6 @@ export function RecipeScaling({
   const [form, setForm] = useState(
     () => saved.inputDraft ?? scalingToForm(saved.scaling),
   );
-  const [shopping, setShopping] = useState(saved.includedInShopping);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState("");
   const { preferences, ingredients } = kitchen;
@@ -70,7 +69,6 @@ export function RecipeScaling({
   const factor = "error" in display ? 1 : display.factor;
   const portions = "error" in display ? recipe.portions! : display.portions;
   const unchanged =
-    shopping === saved.includedInShopping &&
     !candidate.inputDraft &&
     !saved.inputDraft &&
     JSON.stringify(candidate.scaling) === JSON.stringify(saved.scaling);
@@ -95,7 +93,7 @@ export function RecipeScaling({
     setSaving(true);
     setFailure("");
     try {
-      await onSave({ ...candidate, includedInShopping: shopping });
+      await onSave(candidate);
     } catch (error) {
       setFailure(errorMessage(error));
     } finally {
@@ -168,17 +166,6 @@ export function RecipeScaling({
             Ou indiquez ci-dessous la quantité que vous avez d’un ingrédient.
           </p>
         )}
-        <label className="check-label">
-          <input
-            type="checkbox"
-            checked={shopping}
-            onChange={(event) => {
-              setShopping(event.target.checked);
-              setFailure("");
-            }}
-          />
-          Ajouter à la liste d’épicerie
-        </label>
         <div className="actions">
           <button
             type="button"
@@ -276,5 +263,38 @@ export function RecipeScaling({
         </p>
       )}
     </fieldset>
+  );
+}
+
+export function SessionSummary({
+  recipe,
+  kitchen,
+  session,
+}: {
+  recipe: Recipe;
+  kitchen: Pick<Kitchen, "ingredients" | "preferences">;
+  session: CookingSession;
+}) {
+  const result = resolveSession(
+    recipe,
+    session,
+    kitchen.preferences.measures,
+    kitchen.ingredients,
+    false,
+  );
+  if ("error" in result)
+    return <p className="small">{calculationMessage(result.error)}</p>;
+  const scaling = session.scaling;
+  if (scaling.method !== "ingredient") return null;
+  const ingredient = kitchen.ingredients.find(
+    ({ id }) => id === scaling.ingredientId,
+  );
+  return (
+    ingredient && (
+      <p className="small muted">
+        {ingredient.name} ·{" "}
+        {quantityText(scaling.target, kitchen.preferences.rounding)}
+      </p>
+    )
   );
 }

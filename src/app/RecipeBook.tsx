@@ -15,8 +15,7 @@ import {
 } from "../ui/RecipeFavouriteButton";
 import { RecipeInformation } from "../ui/RecipeInformation";
 import type { CookingTimerStart } from "../domain/cookingTimers";
-import { RecipeScaling } from "../ui/RecipeScaling";
-import { SessionSummary } from "../ui/SessionControls";
+import { RecipeScaling, SessionSummary } from "../ui/RecipeScaling";
 import { ApiError, type apiClient } from "./client";
 import type { StoredSession } from "./planning";
 import { editorRecipe, recipeQueryLimit, type StoredRecipe } from "./schema";
@@ -465,14 +464,8 @@ export function RecipeDetails({
                     recipe={currentRecipe}
                     kitchen={cookingKitchen}
                     session={savedScaling}
-                    showScale={false}
                   />
                 </div>
-              )}
-              {storedSession?.includedInShopping && (
-                <p className="cookbook-shopping-note">
-                  Sur la liste d’épicerie
-                </p>
               )}
               {storedSession?.inputDraft && (
                 <p className="cookbook-tip">Saisie enregistrée à compléter.</p>

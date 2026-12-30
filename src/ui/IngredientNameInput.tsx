@@ -32,7 +32,12 @@ export function ingredientNameMatches(
   ];
 }
 
-type Option = { key: string; label: string; select: () => void };
+type Option = {
+  key: string;
+  label: string;
+  detail?: string;
+  select: () => void;
+};
 
 export function IngredientNameInput({
   id,
@@ -43,6 +48,7 @@ export function IngredientNameInput({
   onFocus,
   onBlur,
   onEnter,
+  listLabel = "Suggestions d’ingrédients",
   openOnFocus = true,
   ...input
 }: {
@@ -54,6 +60,7 @@ export function IngredientNameInput({
   onFocus?: () => void;
   onBlur?: () => void;
   onEnter?: () => void;
+  listLabel?: string;
   openOnFocus?: boolean;
 } & Pick<
   ComponentProps<"input">,
@@ -64,12 +71,14 @@ export function IngredientNameInput({
   | "placeholder"
   | "autoFocus"
   | "maxLength"
+  | "onPaste"
   | "aria-label"
   | "aria-invalid"
   | "aria-required"
   | "aria-describedby"
 >) {
-  const [active, setActive] = useState(-1);
+  const [activeKey, setActiveKey] = useState<string>();
+  const active = options.findIndex(({ key }) => key === activeKey);
   const expanded = open && options.length > 0;
 
   useEffect(() => {
@@ -81,7 +90,7 @@ export function IngredientNameInput({
 
   function close() {
     setOpen(false);
-    setActive(-1);
+    setActiveKey(undefined);
   }
 
   function select(option: Option) {
@@ -114,7 +123,7 @@ export function IngredientNameInput({
         onChange={(event) => {
           onChange(event.target.value);
           setOpen(true);
-          setActive(-1);
+          setActiveKey(undefined);
         }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
@@ -129,13 +138,13 @@ export function IngredientNameInput({
             event.preventDefault();
             setOpen(true);
             const direction = key === "ArrowDown" ? 1 : -1;
-            setActive((current) =>
-              current < 0
+            const next =
+              active < 0
                 ? direction === 1
                   ? 0
                   : options.length - 1
-                : (current + direction + options.length) % options.length,
-            );
+                : (active + direction + options.length) % options.length;
+            setActiveKey(options[next].key);
           } else if (key === "Enter") {
             if (expanded && options[active]) {
               event.preventDefault();
@@ -152,7 +161,7 @@ export function IngredientNameInput({
           className="cookbook-suggestions"
           id={`${id}-list`}
           role="listbox"
-          aria-label="Suggestions d’ingrédients"
+          aria-label={listLabel}
         >
           {options.map((option, index) => (
             <li
@@ -164,6 +173,14 @@ export function IngredientNameInput({
               onClick={() => select(option)}
             >
               {option.label}
+              {option.detail && (
+                <>
+                  {" "}
+                  <span className="grocery-suggestion-type">
+                    {option.detail}
+                  </span>
+                </>
+              )}
             </li>
           ))}
         </ul>

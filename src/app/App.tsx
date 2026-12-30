@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   defaultPreferences,
   emptyKitchen,
@@ -29,7 +36,6 @@ import {
   type KitchenView,
 } from "./kitchenNavigation";
 import { IngredientManagement, PantrySection } from "./PantrySection";
-import { MealPlanning } from "./MealPlanning";
 import { SavedGroceries } from "./SavedGroceries";
 import { saveCookingSession, type PreferenceState } from "./planning";
 import { RecipeBook, RecipeDetails } from "./RecipeBook";
@@ -205,7 +211,6 @@ function Kitchen({
     error?: string;
   }>();
   const [recipeReload, setRecipeReload] = useState(0);
-  const [shoppingRefresh, setShoppingRefresh] = useState(0);
   const [pendingFavourite, setPendingFavourite] = useState<{
     recipeId: string;
     favourite: boolean;
@@ -278,10 +283,20 @@ function Kitchen({
       : route.screen === "ingredients"
         ? "pantry"
         : route.screen;
-  const cookbook = useCookbook(
-    request,
-    view === "recipes" || view === "shopping",
-  );
+  const cookbook = useCookbook(request, view === "recipes");
+  const acceptPreferences = useCallback((fresh: PreferenceState) => {
+    setPreferences((current) =>
+      current && current.version > fresh.version ? current : fresh,
+    );
+  }, []);
+  const refreshGroceryIngredients = useCallback(async () => {
+    const [picker, settings] = await Promise.all([
+      request<Ingredient[]>("ingredients"),
+      request<PreferenceState>("preferences"),
+    ]);
+    setIngredients(picker);
+    acceptPreferences(settings);
+  }, [request, acceptPreferences]);
   const loadedRecipe =
     recipeLoad?.route === route && recipeLoad.attempt === recipeReload
       ? recipeLoad
@@ -937,27 +952,11 @@ function Kitchen({
             <SavedGroceries
               request={request}
               ingredients={kitchen.ingredients}
+              measures={kitchen.preferences.measures}
               saveIngredient={saveIngredient}
-              onRefresh={() => {
-                cookbook.all.refresh();
-                setShoppingRefresh((version) => version + 1);
-              }}
+              refreshIngredients={refreshGroceryIngredients}
+              acceptPreferences={acceptPreferences}
             />
-            <details className="grocery-generated">
-              <summary>Liste à partir de recettes</summary>
-              <MealPlanning
-                request={request}
-                page={cookbook.all.page}
-                loadingRecipes={cookbook.all.pending}
-                recipeError={cookbook.all.error}
-                retryRecipes={cookbook.all.retry}
-                refreshVersion={shoppingRefresh}
-                onRecipes={() => navigate("recipes")}
-                saveIngredient={saveIngredient}
-                acceptIngredients={setIngredients}
-                acceptPreferences={setPreferences}
-              />
-            </details>
           </div>
         ) : (
           <>

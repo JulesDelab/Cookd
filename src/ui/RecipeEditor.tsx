@@ -304,7 +304,9 @@ export function RecipeEditor({
 
   async function applyIngredientPaste(preview: string, replace: boolean) {
     const current = latest.current;
-    const parsed = pastedIngredientLines(preview).map(parseRecipeIngredient);
+    const parsed = pastedIngredientLines(preview).map((line) =>
+      parseRecipeIngredient(line),
+    );
     if (!parsed.length) throw new Error("Indiquez au moins un ingrédient.");
     const invalid = parsed.find(({ problem }) => problem);
     if (invalid) throw new Error(invalid.problem);

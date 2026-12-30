@@ -5,6 +5,7 @@ import {
   type Quantity,
   type IngredientRate,
   type BaseUnit,
+  units,
   positive,
   defaultPreferences,
 } from "./model";
@@ -46,7 +47,7 @@ function graph(ingredient: Ingredient | undefined, measures: Measures) {
       rates.push({ from, to: "ml", factor: measures[from] });
   return rates;
 }
-function conversionFactor(
+export function conversionFactor(
   from: Unit,
   to: Unit,
   ingredient: Ingredient | undefined,
@@ -114,6 +115,21 @@ function targetUnit(
   }
   return null;
 }
+
+export function quantityGroupUnit(
+  unit: Unit,
+  ingredient: Ingredient,
+  measures: Measures,
+): Unit {
+  const preferred = targetUnit(ingredient, measures);
+  return (
+    [preferred, ...units].find(
+      (candidate): candidate is Unit =>
+        candidate !== null &&
+        conversionFactor(unit, candidate, ingredient, measures) !== null,
+    ) ?? unit
+  );
+}
 export function convertQuantity(
   q: Quantity,
   allowZero = false,
@@ -166,8 +182,8 @@ export function preferredPurchase(ingredient: Ingredient, measures: Measures) {
 export function rateSpecification(
   ingredient: Ingredient,
   alternate: Unit,
+  base: Unit = ingredient.defaultUnit,
 ): { from: Unit; to: Unit } | null {
-  const base = ingredient.defaultUnit;
   if (alternate === base) return null;
   return base === "piece" && (alternate === "g" || alternate === "ml")
     ? { from: base, to: alternate }

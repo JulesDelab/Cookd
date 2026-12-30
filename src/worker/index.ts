@@ -4,9 +4,13 @@ import { groceryItemId } from "../app/grocery";
 import {
   deleteGroceryItem,
   getGroceryList,
+  pasteGroceryItems,
+  saveGroceryCheck,
+  saveGroceryDeductions,
   saveGroceryItem,
   saveGroceryNote,
   saveGroceryOrder,
+  saveGroceryState,
 } from "./grocery";
 import {
   authAction,
@@ -111,6 +115,7 @@ const kitchenRecords = new Set([
   "pantry",
   "shopping",
 ]);
+const groceryActions = new Set(["order", "state", "checks", "deductions"]);
 
 export async function handle(request: Request, env: Env) {
   const url = new URL(request.url);
@@ -127,7 +132,7 @@ export async function handle(request: Request, env: Env) {
         : (resource === "me" && id === "avatar") ||
           (resource === "ingredients" && id === "paste") ||
           (resource === "grocery-list" &&
-            (id === "order" || groceryItemId.safeParse(id).success)) ||
+            (groceryActions.has(id) || groceryItemId.safeParse(id).success)) ||
           (kitchenRecords.has(resource) &&
             ((resource === "shopping" && id === "checks") ||
               recipeId.safeParse(id).success));
@@ -229,13 +234,23 @@ export async function handle(request: Request, env: Env) {
     }
     if (resource === "grocery-list") {
       if (!id && method === "GET") return json(await getGroceryList(store));
+      if (!id && method === "POST")
+        return json(await pasteGroceryItems(store, await readBody(request)));
       if (!id && method === "PATCH")
         return json(await saveGroceryNote(store, await readBody(request)));
       if (id === "order" && method === "PUT")
         return json(await saveGroceryOrder(store, await readBody(request)));
-      if (id && method === "PUT")
+      if (id === "state" && method === "PUT")
+        return json(await saveGroceryState(store, await readBody(request)));
+      if (id === "checks" && method === "PUT")
+        return json(await saveGroceryCheck(store, await readBody(request)));
+      if (id === "deductions" && method === "PUT")
+        return json(
+          await saveGroceryDeductions(store, await readBody(request)),
+        );
+      if (id && !groceryActions.has(id) && method === "PUT")
         return json(await saveGroceryItem(store, id, await readBody(request)));
-      if (id && id !== "order" && method === "DELETE")
+      if (id && !groceryActions.has(id) && method === "DELETE")
         return json(
           await deleteGroceryItem(store, id, await readBody(request)),
         );

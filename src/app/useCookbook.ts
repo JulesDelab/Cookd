@@ -179,7 +179,6 @@ export function useCookbook(
 
   const active = filters ? results : all;
   return {
-    all,
     page: currentPage ?? previousPage,
     pending: active.pending,
     loadingFirstPage: active.pending && !currentPage,

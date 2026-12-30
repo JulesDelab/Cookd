@@ -8,7 +8,7 @@ Both [cloud release milestones](https://chatgpt.com/space/page_36dcb918842c81919
 
 ## Cloud release scope for `main`
 
-Deliver the complete private-kitchen cloud release together. It includes password sign-in and profiles, one draft per recipe, editable grocery lists with recipe imports and shopping progress, ingredient aliases and safe removal, and account deletion. Keep feature work on implementation branches and combine it on an integration branch for testing. Push to `main` only after the complete release passes the local and hosted checks below.
+Deliver the complete private-kitchen cloud release together. It includes password sign-in and profiles, one draft per recipe, Épicerie with paste-to-fill, inline recipe rows and shopping progress, ingredient aliases and safe removal, and account deletion. Keep feature work on implementation branches and combine it on an integration branch for testing. Push to `main` only after the complete release passes the local and hosted checks below.
 
 ### Sign-in and profile menu · `feat/profile-menu`
 
@@ -28,7 +28,7 @@ Keep version checks, save status, and conflict recovery scoped to the draft bein
 
 ### Release checks before pushing to `main`
 
-1. Integrate all cloud release features and meet their acceptance criteria. Verify that the editable grocery list handles the generated-list workflow, including recipe scaling and optional pantry deductions. Retire the superseded grocery-list paths after their replacements are connected.
+1. Integrate all cloud release features and meet their acceptance criteria. Verify that Épicerie fills rows from pasted text, adds recipes from the same entry field, scales expanded recipes, and moves between EDIT and READY. Keep the existing generated-list tools available until the new flow covers their recipe scaling and optional pantry deductions.
 2. Pass the build, automated tests and isolated Postgres integration suite. Verify the migration chain and run browser checks against local Supabase. Cover signup, password reset, account switching, cross-device drafts and rescue export, grocery edits and shopping progress on two devices, ingredient removal, and account deletion.
 3. Provision a hosted Supabase staging project, apply the release migrations, and connect the integrated Worker build. Use test accounts to verify signup, password sign-in, password reset email delivery, recipe draft and grocery sync, account isolation, and account deletion.
 
@@ -36,33 +36,36 @@ Production deployment follows the push to `main`. The hosted smoke test runs on 
 
 ## Remaining cloud release branches
 
-| Area             | Already implemented                                                                                                           | New work                                                                                                                               |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Repas & Épicerie | Select recipes, scale portions or an ingredient target, combine quantities, deduct measured pantry stock and sync checkmarks. | Save an editable list with generated and manual rows. Review recipe updates and try grouping shopping progress by what is left to buy. |
-| Garde-manger     | Track stock separately from ingredient records.                                                                               | Add aliases and safe ingredient removal. The grocery list works without pantry setup.                                                  |
-| Profile          | Password sign-in, email recovery and a profile menu. Ma cuisine keeps the email, display name, profile photo and preferences. | Add account deletion and integrate it with the updated profile page.                                                                   |
+| Area         | Already implemented                                                                                                                           | New work                                                                                     |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Épicerie     | Saved, reorderable ingredient and free-text rows with a shared note. A separate recipe-generated list supports scaling and pantry deductions. | Fill rows from pasted text, add and scale recipes inline, and switch between EDIT and READY. |
+| Garde-manger | Track stock separately from ingredient records.                                                                                               | Add aliases and safe ingredient removal. The grocery list works without pantry setup.        |
+| Profile      | Password sign-in, email recovery and a profile menu. Ma cuisine keeps the email, display name, profile photo and preferences.                 | Add account deletion and integrate it with the updated profile page.                         |
 
-Start independent feature branches from the integration branch. Integrate `grocery-list` before the two grocery branches, which can then run in parallel. Ingredient aliases, ingredient removal and account deletion can start independently. Add migrations with distinct versions and verify them in integration order. Keep changes to shared navigation and API routing with the branches that introduce the corresponding screens or endpoints.
+Build grocery paste and inline recipe rows on the saved list. Integrate EDIT and READY with both row types. Start independent feature branches from the integration branch. Ingredient aliases, ingredient removal and account deletion can start independently. Add migrations with distinct versions and verify them in integration order. Keep changes to shared navigation and API routing with the branches that introduce the corresponding screens or endpoints.
 
-### Editable saved list · `grocery-list`
+### Paste to fill grocery rows
 
-Own the grocery list data, API and editing surface. Start with one active list per account. Each row has a stable ID, a label, a unit and an optional positive numeric quantity. The article name field suggests existing ingredients. Selecting one defaults the unit to the ingredient’s usual unit. A name entered by itself saves a standalone row, with a count by default. Store the label and unit on the row so they survive removal of the ingredient link. Keep shopping details in one list note. Save changes to the account with version checks for writes from multiple devices. Keep the existing recipe-generated list usable until its replacement is connected.
+Paste a multiline list into **+ Nouvel article** in EDIT. Reuse the recipe editor’s ingredient parser for supported quantities, fractions and units. Add one editable row for each item, in pasted order. Link clear matches to existing ingredients and use standalone rows for unmatched names. Keep ambiguous matches and unrecognized measurements visible for correction, with the original text available for review. Leave quantity blank for name-only lines.
 
-**Done when** a standalone row such as **Dentifrice** with quantity **2** and an ingredient-linked row that defaults to the ingredient’s unit can both be added, edited and removed. Quantity can be left blank or saved as a positive number. A second signed-in device sees the rows and the note **Tubes sans menthe**, stale edits are surfaced, and another account cannot access the list.
+**Done when** pasting `250 ml de lait`, `1/2 tasse de farine` and `Dentifrice` on separate lines fills three rows. The first two show the parsed quantities and units, and **Dentifrice** is a standalone item with a blank quantity. A cook can correct an ambiguous line directly in the list, and the saved rows keep their order after reload.
 
 ### Recipe rows in Épicerie · `feat/grocery-recipe-items`
 
-Build on the saved list. Choose recipes from **Repas & Épicerie** and reuse existing portion scaling and quantity aggregation. Start with each recipe’s saved portions and units. Preview the batch before applying it, matching existing rows by ingredient ID and offering to combine compatible quantities. Identify which rows came from recipes so a later preview can preserve standalone rows, direct edits and removals. Make measured pantry deductions optional. The recipe-page shortcut remains an open decision.
+Suggest saved recipes alongside ingredients in **+ Nouvel article** and label each result by type. Keep the existing actions for free-text items and new ingredients. Selecting a recipe adds one row with its title and saved portion count. Place the portion control on that row and let the cook expand it to see the full ingredient list with a small indent. Each recipe row keeps its own portion count and position on the grocery list.
 
-When creating a new list, drop checked rows from the previous list. Generate fresh rows for ingredients required by the new recipes, even when those ingredients were checked on the previous list.
+Changing the portions recalculates all measured ingredients in that row. Editing the target quantity of an expanded ingredient scales the entire recipe row, including portions and all other measured ingredients. Reuse the existing scaling rules and unit conversions. Calculate from the saved recipe quantities at full precision and round for display. Keep qualitative amounts such as **Au goût** visible and use measured ingredients as scaling targets.
 
-**Done when** a user can select two recipes and save their suggested rows together, change portions for the list without changing the recipe, and preview combining compatible quantities for an ingredient already on the list. Verify that a previously checked ingredient appears as an unchecked row when needed by the new recipes. Verify that the list note and manual changes survive review unless the cook chooses to update them. Test with an empty pantry and with compatible measured stock.
+**Done when** a cook can add a standalone item and two recipes from the same field, then expand either recipe. Changing **Lait** from **250 ml** to **500 ml** in a recipe at **4 portions** doubles the other measured ingredients and changes that row to **8 portions**. Verify that the change applies only to the selected grocery row and that reloading restores the list order and each recipe’s scale.
 
-### Shopping progress · `feat/grocery-shopping-progress`
+### Grocery list states · `feat/grocery-shopping-progress`
 
-Build on stable saved-list rows. Try **À acheter** and **Dans le panier** groups with an action to move a row either way. Store progress per row so both kinds of items work, including standalone items. Keep this branch focused on shopping actions so it can run alongside recipe import.
+- **EDIT** is the default, list-building state. Paste text, add or remove rows, reorder items, change standalone quantities, scale recipes and edit the list note.
+- **READY** is the shopping state. Show the saved list and let the cook expand recipes and check off items. Provide a clear way back to EDIT when the list needs a change.
 
-**Done when** a second signed-in device sees which rows have moved to **Dans le panier**, either row type can be moved back, and moving a row leaves pantry quantities alone.
+Save the active state and shopping progress to the account with the list version. Use the same saved list in both states. When returning to READY, carry over checkmarks where the item and its required quantity still match. Keep pantry use optional.
+
+**Done when** a cook can switch to READY, check off a standalone item or a recipe ingredient, and see the same state and progress on a second signed-in device. After returning to EDIT and rescaling a recipe, verify that READY shows the updated quantities as unchecked and retains the checkmark for a standalone item at its original quantity.
 
 ### Ingredient aliases · `feat/ingredient-aliases`
 

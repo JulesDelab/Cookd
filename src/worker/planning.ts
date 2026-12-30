@@ -9,26 +9,31 @@ import {
 } from "../app/planning";
 import { version } from "../app/schema";
 import type { Store } from "./database";
+import { reconcileGroceryProgress } from "./grocery";
 
 export function getPantry(store: Store) {
   return store.call<StoredPantryItem[]>("get_pantry");
 }
 
-export function putPantry(store: Store, id: string, payload: unknown) {
+export async function putPantry(store: Store, id: string, payload: unknown) {
   const { version, stock } = pantryWrite.parse(payload);
-  return store.call<StoredPantryItem>("put_pantry", {
+  const item = await store.call<StoredPantryItem>("put_pantry", {
     p_id: id,
     p_version: version,
     p_stock: stock,
   });
+  await reconcileGroceryProgress(store);
+  return item;
 }
 
-export function deletePantry(store: Store, id: string, payload: unknown) {
+export async function deletePantry(store: Store, id: string, payload: unknown) {
   const expected = z.strictObject({ version }).parse(payload);
-  return store.call<{ deleted: true }>("delete_pantry", {
+  const result = await store.call<{ deleted: true }>("delete_pantry", {
     p_id: id,
     p_version: expected.version,
   });
+  await reconcileGroceryProgress(store);
+  return result;
 }
 
 export function getShopping(store: Store) {

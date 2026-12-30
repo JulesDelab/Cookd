@@ -14,6 +14,7 @@ import type { GroceryList } from "../src/app/grocery";
 import {
   checkResult,
   shoppingPlan,
+  type PreferenceState,
   type ShoppingSnapshot,
   type StoredPantryItem,
   type StoredSession,
@@ -98,16 +99,20 @@ before(async () => {
 
 function parameter(key: string, value: unknown): string {
   if (value === null) return "null";
-  if (key === "p_item_ids")
+  if (key === "p_item_ids" || key === "p_keep")
     return (
       "array(select jsonb_array_elements_text(" +
       parameter("json", value) +
-      ")::uuid)"
+      (key === "p_item_ids" ? ")::uuid)" : "))")
     );
   if (typeof value === "boolean") return String(value);
-  if (typeof value === "number" && Number.isSafeInteger(value))
+  if (
+    key !== "p_amount" &&
+    typeof value === "number" &&
+    Number.isSafeInteger(value)
+  )
     return String(value);
-  const uuid = key === "p_id" || key === "p_recipe_id";
+  const uuid = ["p_id", "p_recipe_id", "p_line_id"].includes(key);
   const cast = uuid
     ? "uuid"
     : [
@@ -116,6 +121,7 @@ function parameter(key: string, value: unknown): string {
           "p_after_title",
           "p_display_name",
           "p_note",
+          "p_state",
         ].includes(key)
       ? "text"
       : "jsonb";
@@ -536,6 +542,8 @@ test("upgrading a grocery list keeps previous shopping details in its note", asy
   });
   assert.deepEqual(await api<GroceryList>("grocery-list", a), {
     version: 3,
+    state: "EDIT",
+    checked: [],
     note: "Dentifrice : Tubes sans menthe\nFarine : Sans gluten",
     items: [
       {
@@ -576,7 +584,13 @@ test("saved grocery items and the list note sync across devices and enforce list
   };
 
   const empty = await api<GroceryList>(path, aliceSecondDevice);
-  assert.deepEqual(empty, { version: 0, items: [], note: "" });
+  assert.deepEqual(empty, {
+    version: 0,
+    items: [],
+    note: "",
+    state: "EDIT",
+    checked: [],
+  });
   await api(path, "", "GET", undefined, 401);
   await assert.rejects(direct(null, "get_grocery_list"), /42501/);
   await assert.rejects(
@@ -773,6 +787,450 @@ test("saved grocery items and the list note sync across devices and enforce list
     { version: removed.version, item: toothpaste },
     409,
   );
+});
+
+test("grocery paste, recipe rows and shopping checks share one account version", async (t) => {
+  const { api, direct } = await fixture(t);
+  const path = "grocery-list";
+  const milk = { ...custom("Lait"), defaultUnit: "ml" };
+  const salt = custom("Sel");
+  await api("ingredients", a, "POST", milk, 201);
+  await api("ingredients", a, "POST", salt, 201);
+  const form = ready(milk.id);
+  form.ingredients[0] = { ...form.ingredients[0], amount: "250", unit: "ml" };
+  const saltLine = crypto.randomUUID();
+  form.ingredients.push({
+    id: saltLine,
+    ingredientId: salt.id,
+    kind: "taste",
+    amount: "",
+    unit: "g",
+  });
+  const draft = { base: null, form };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("recipes", a, "POST", { revision: 1, draft }, 201);
+
+  const toothpaste = {
+    id: crypto.randomUUID(),
+    ingredientId: null,
+    label: "Dentifrice",
+    unit: "piece",
+    amount: null,
+  };
+  const reviewed = {
+    ...toothpaste,
+    id: crypto.randomUUID(),
+    label: "2 oz de cacao",
+    source: "2 oz de cacao",
+  };
+  await api(
+    path,
+    a,
+    "POST",
+    { version: 0, items: [toothpaste, toothpaste] },
+    422,
+  );
+  assert.deepEqual((await api<GroceryList>(path, a)).items, []);
+  const pasted = await api<GroceryList>(path, a, "POST", {
+    version: 0,
+    items: [toothpaste, reviewed],
+  });
+  assert.deepEqual(pasted.items, [toothpaste, reviewed]);
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const recipeRow = { recipeId: form.id, scale: 1 };
+  await api(`${path}/${first}`, b, "PUT", { version: 0, item: recipeRow }, 404);
+  const added = await api<GroceryList>(`${path}/${first}`, a, "PUT", {
+    version: pasted.version,
+    item: recipeRow,
+  });
+  const both = await api<GroceryList>(`${path}/${second}`, a, "PUT", {
+    version: added.version,
+    item: recipeRow,
+  });
+  const itemIds = [second, toothpaste.id, first, reviewed.id];
+  const reordered = await api<GroceryList>(path + "/order", a, "PUT", {
+    version: both.version,
+    itemIds,
+  });
+  assert.deepEqual(
+    reordered.items.map(({ id }) => id),
+    itemIds,
+  );
+  const recipe = reordered.items[0];
+  assert.ok("recipeId" in recipe);
+  assert.equal(recipe.recipe.title, form.title);
+  assert.equal(recipe.recipe.portions, 4);
+  assert.deepEqual(
+    recipe.recipe.ingredients.map(({ name, amount }) => [name, amount]),
+    [
+      ["Lait", 250],
+      ["Sel", null],
+    ],
+  );
+
+  async function state(list: GroceryList, state: GroceryList["state"]) {
+    return api<GroceryList>(path + "/state", a, "PUT", {
+      version: list.version,
+      state,
+    });
+  }
+  async function check(
+    list: GroceryList,
+    key: string,
+    checked = true,
+    status = 200,
+  ) {
+    return api<GroceryList>(
+      path + "/checks",
+      aliceSecondDevice,
+      "PUT",
+      { version: list.version, key, checked },
+      status,
+    );
+  }
+  await check(reordered, toothpaste.id, true, 422);
+  let shopping = await state(reordered, "READY");
+  assert.equal(shopping.state, "READY");
+  const milkKey = `${milk.id}:ml`;
+  const saltKey = `${salt.id}:taste`;
+  assert.equal(
+    shopping.shopping?.lines.find(({ key }) => key === milkKey)?.amount,
+    500,
+  );
+  await api(
+    path,
+    a,
+    "PATCH",
+    { version: shopping.version, note: "Bloquée" },
+    422,
+  );
+  await api(
+    path + "/order",
+    a,
+    "PUT",
+    { version: shopping.version, itemIds },
+    422,
+  );
+  await api(
+    path,
+    a,
+    "POST",
+    { version: shopping.version, items: [reviewed] },
+    422,
+  );
+  await api(
+    `${path}/${first}`,
+    a,
+    "PUT",
+    { version: shopping.version, item: recipeRow },
+    422,
+  );
+  await api(
+    `${path}/${toothpaste.id}`,
+    a,
+    "DELETE",
+    { version: shopping.version },
+    422,
+  );
+  await check(shopping, first, true, 404);
+  await check(shopping, toothpaste.id + ":g", true, 404);
+  await check(reordered, toothpaste.id, true, 409);
+
+  shopping = await check(shopping, toothpaste.id);
+  shopping = await check(shopping, milkKey);
+  shopping = await check(shopping, saltKey);
+  assert.deepEqual(await api(path, aliceSecondDevice), shopping);
+  const editing = await state(shopping, "EDIT");
+  const scaled = await api<GroceryList>(`${path}/${first}`, a, "PUT", {
+    version: editing.version,
+    item: { ...recipeRow, scale: 2 },
+  });
+  const resumed = await state(scaled, "READY");
+  const retained = [toothpaste.id, saltKey].sort();
+  assert.deepEqual(resumed.checked, retained);
+  assert.deepEqual(
+    resumed.items.map(({ id }) => id),
+    itemIds,
+  );
+  assert.deepEqual(
+    resumed.items.filter((item) => "scale" in item).map(({ scale }) => scale),
+    [1, 2],
+  );
+  const unchecked = await check(resumed, toothpaste.id, false);
+  assert.deepEqual(
+    unchecked.checked,
+    retained.filter((key) => key !== toothpaste.id),
+  );
+
+  // A saved recipe change invalidates grocery writes and updates the live baseline.
+  const rechecked = await check(unchecked, milkKey);
+  const changed = {
+    base: { recipeId: form.id, version: 1 },
+    form: {
+      ...form,
+      ingredients: [
+        { ...form.ingredients[0], amount: "250.0001" },
+        form.ingredients[1],
+      ],
+    },
+  };
+  await api("draft", a, "PUT", { revision: 2, draft: changed });
+  await api("recipes/" + form.id, a, "PUT", { revision: 3, draft: changed });
+  await check(rechecked, milkKey, false, 409);
+  const latest = await api<GroceryList>(path, a);
+  assert.deepEqual(latest.checked, [saltKey]);
+  assert.deepEqual((await api<GroceryList>(path, b)).items, []);
+  await assert.rejects(
+    direct(null, "set_grocery_state", {
+      p_version: 0,
+      p_state: "READY",
+      p_keep: [],
+    }),
+    /42501/,
+  );
+  await assert.rejects(
+    direct(alice, "set_grocery_state", {
+      p_version: latest.version,
+      p_state: "ARCHIVED",
+      p_keep: [],
+    }),
+    /PT422/,
+  );
+
+  await api("recipes/" + form.id, a, "DELETE", { version: 2 });
+  const removed = await api<GroceryList>(path, aliceSecondDevice);
+  assert.ok(removed.version > latest.version);
+  assert.deepEqual(removed.items, [toothpaste, reviewed]);
+  assert.deepEqual(removed.checked, []);
+});
+
+test("a grocery paste resolves unique titles in order and keeps ambiguous names editable", async (t) => {
+  const { api } = await fixture(t);
+  const ingredient = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Farine"),
+    201,
+  );
+  const form = ready(ingredient.id, "Crêpes du dimanche");
+  const draft = { form, base: null };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("recipes", a, "POST", { revision: 1, draft }, 201);
+  const article = {
+    id: crypto.randomUUID(),
+    ingredientId: ingredient.id,
+    amount: 125,
+    unit: "g",
+    label: "Farine",
+  };
+  const title = {
+    id: crypto.randomUUID(),
+    ingredientId: null,
+    amount: null,
+    unit: "piece",
+    label: "Crepes du dimanche",
+    recipeMatch: {
+      title: "Crepes du dimanche",
+      source: "- Crepes du dimanche",
+    },
+  };
+  const list = await api<GroceryList>("grocery-list", a, "POST", {
+    version: 0,
+    items: [article, title],
+  });
+  assert.deepEqual(list.items[0], article);
+  const recipe = list.items[1];
+  assert.ok("recipeId" in recipe);
+  assert.equal(recipe.recipeId, form.id);
+  assert.equal(recipe.scale, 1);
+  assert.equal(recipe.id, title.id);
+
+  const privateList = await api<GroceryList>("grocery-list", b, "POST", {
+    version: 0,
+    items: [title],
+  });
+  assert.ok("label" in privateList.items[0]);
+  const collision = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom(form.title),
+    201,
+  );
+  const another = {
+    ...title,
+    id: crypto.randomUUID(),
+    ingredientId: collision.id,
+    label: collision.name,
+  };
+  const updated = await api<GroceryList>("grocery-list", a, "POST", {
+    version: list.version,
+    items: [another],
+  });
+  const ambiguous = updated.items.at(-1);
+  assert.ok(ambiguous && "label" in ambiguous);
+  assert.equal(ambiguous.ingredientId, null);
+  assert.equal(ambiguous.source, title.recipeMatch.source);
+  assert.deepEqual(await api("grocery-list", aliceSecondDevice), updated);
+});
+
+test("READY deducts stock once from the combined quantity and versions purchase checks with stock and settings", async (t) => {
+  const { api, direct } = await fixture(t);
+  const path = "grocery-list";
+  const milk = { ...custom("Lait"), defaultUnit: "ml" };
+  await api("ingredients", a, "POST", milk, 201);
+  const form = ready(milk.id);
+  form.ingredients[0] = { ...form.ingredients[0], amount: "2", unit: "cup" };
+  const draft = { base: null, form };
+  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("recipes", a, "POST", { revision: 1, draft }, 201);
+
+  const linked = {
+    id: crypto.randomUUID(),
+    ingredientId: milk.id,
+    label: "Lait",
+    amount: 250,
+    unit: "ml",
+  };
+  const blank = { ...linked, id: crypto.randomUUID(), amount: null };
+  const free = { ...linked, id: crypto.randomUUID(), ingredientId: null };
+  const recipeId = crypto.randomUUID();
+  const milkKey = `${milk.id}:ml`;
+  const stock = [
+    { amount: null, unit: "ml" },
+    { amount: 100, unit: "g" },
+    { amount: 1.2, unit: "cup" },
+  ];
+  const pantry = await api<StoredPantryItem>("pantry/" + milk.id, a, "PUT", {
+    version: null,
+    stock: { mode: "measured", quantities: stock },
+  });
+  const pasted = await api<GroceryList>(path, a, "POST", {
+    version: 0,
+    items: [blank, free, linked],
+  });
+  const added = await api<GroceryList>(path + "/" + recipeId, a, "PUT", {
+    version: pasted.version,
+    item: { recipeId: form.id, scale: 1 },
+  });
+  const original = await api<GroceryList>(path + "/state", a, "PUT", {
+    version: added.version,
+    state: "READY",
+  });
+  const milkPurchase = (list: GroceryList) =>
+    list.shopping?.lines.find(({ key }) => key === milkKey);
+  assert.equal(milkPurchase(original)?.amount, 750);
+  assert.equal(milkPurchase(original)?.toBuy, 450);
+  assert.deepEqual(
+    original.shopping?.lines.map(({ key }) => key),
+    [blank.id, free.id, milkKey],
+  );
+  assert.equal(original.shopping?.settings.preferences.subtractPantry, true);
+
+  async function check(list: GroceryList, key: string, status = 200) {
+    return api<GroceryList>(
+      path + "/checks",
+      a,
+      "PUT",
+      { version: list.version, key, checked: true },
+      status,
+    );
+  }
+  async function toggle(list: GroceryList, subtractPantry: boolean) {
+    return api<GroceryList>(path + "/deductions", aliceSecondDevice, "PUT", {
+      version: list.version,
+      subtractPantry,
+    });
+  }
+  let checked = await check(original, milkKey);
+  checked = await check(checked, free.id);
+  assert.deepEqual(await api(path, aliceSecondDevice), checked);
+  assert.deepEqual(await api("pantry", a), [pantry]);
+  const changed = await api<StoredPantryItem>(
+    "pantry/" + milk.id,
+    aliceSecondDevice,
+    "PUT",
+    {
+      version: pantry.version,
+      stock: { mode: "measured", quantities: [{ amount: 400, unit: "ml" }] },
+    },
+  );
+  await check(checked, free.id, 409);
+  const latest = await api<GroceryList>(path, a);
+  assert.deepEqual(latest.checked, [free.id]);
+  assert.equal(milkPurchase(latest)?.toBuy, 350);
+  const without = await toggle(latest, false);
+  assert.equal(milkPurchase(without)?.toBuy, 750);
+  assert.deepEqual(without.checked, [free.id]);
+  assert.equal(
+    (await api<PreferenceState>("preferences", a)).preferences.subtractPantry,
+    false,
+  );
+  const withStock = await toggle(without, true);
+  assert.deepEqual(withStock.checked, [free.id]);
+
+  const rechecked = await check(withStock, milkKey);
+  const edit = await api<GroceryList>(path + "/state", a, "PUT", {
+    version: rechecked.version,
+    state: "EDIT",
+  });
+  const swapped = await api<GroceryList>(path + "/order", a, "PUT", {
+    version: edit.version,
+    itemIds: [recipeId, linked.id, blank.id, free.id],
+  });
+  const resumed = await api<GroceryList>(path + "/state", a, "PUT", {
+    version: swapped.version,
+    state: "READY",
+  });
+  assert.equal(milkPurchase(resumed)?.toBuy, 350);
+  assert.deepEqual(resumed.checked, [free.id, milkKey].sort());
+  assert.deepEqual(await api("pantry", aliceSecondDevice), [changed]);
+  assert.deepEqual((await api<GroceryList>(path, b)).checked, []);
+  await assert.rejects(
+    direct(null, "set_grocery_deductions", {
+      p_version: 0,
+      p_subtract: true,
+      p_keep: [],
+    }),
+    /42501/,
+  );
+});
+
+test("the combined checklist preserves legacy checks for a fully checked purchase", async (t) => {
+  const item = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const ingredient = crypto.randomUUID();
+  const { api } = await fixture(t, true, async (filename, sql) => {
+    if (filename !== "20261221002200_grocery_pantry_deductions.sql") return;
+    await sql(`
+      insert into cookd_private.ingredients(account_id, id, name, normalized_name, default_unit, version)
+        values ('${alice.id}', '${ingredient}', 'Aubergines', 'aubergines', 'piece', 1);
+      insert into cookd_private.grocery_lists(account_id, state, note)
+        values ('${alice.id}', 'READY', E'Prendre un sac\nAcheter du savon');
+      insert into cookd_private.grocery_items(account_id, id, position, ingredient_id, label, amount, unit)
+        values ('${alice.id}', '${item}', 1, '${ingredient}', 'Aubergines', 2, 'piece'),
+          ('${alice.id}', '${second}', 2, '${ingredient}', 'Aubergines', 2, 'piece');
+      update cookd_private.grocery_lists set checks = jsonb_build_object(
+        '${item}', jsonb_build_array('${ingredient}', 'aubergines', 2, 'piece'),
+        '${second}', jsonb_build_array('${ingredient}', 'aubergines', 2, 'piece')
+      ) where account_id = '${alice.id}';
+    `);
+  });
+  const list = await api<GroceryList>("grocery-list", a);
+  assert.equal(list.state, "READY");
+  assert.equal(list.note, "Prendre un sac\nAcheter du savon");
+  const key = `${ingredient}:piece`;
+  assert.deepEqual(list.checked, [key]);
+  assert.equal(list.shopping?.lines[0].toBuy, 4);
+  const unchecked = await api<GroceryList>("grocery-list/checks", a, "PUT", {
+    version: list.version,
+    key,
+    checked: false,
+  });
+  assert.deepEqual(unchecked.checked, []);
+  assert.deepEqual(await api("grocery-list", aliceSecondDevice), unchecked);
 });
 
 test("pantry state and shopping sessions survive across devices and stay account scoped", async (t) => {

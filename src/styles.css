@@ -726,19 +726,6 @@ small {
   padding: 0;
   margin: 0;
 }
-.ingredient-scaling {
-  display: grid;
-  justify-items: start;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.ingredient-scaling > .session-controls {
-  width: 100%;
-  margin-top: 0;
-}
-.ingredient-scaling .two-fields {
-  grid-template-columns: minmax(0, 1fr);
-}
 .ingredient-list li {
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
@@ -1330,53 +1317,11 @@ dialog > p {
     font-size: 12px;
   }
 }
-.plan-grid,
 .pantry-grid {
   display: grid;
   grid-template-columns: 0.9fr 1.1fr;
   gap: 25px;
   align-items: start;
-}
-.plan-recipe {
-  padding: 18px 0;
-  border-bottom: 1px solid var(--line);
-}
-.plan-recipe strong {
-  font-size: 15px;
-}
-.shopping-row {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 15px;
-  padding: 18px 0;
-  border-bottom: 1px solid var(--line);
-}
-.shopping-row strong {
-  font-size: 14px;
-}
-.shopping-row small {
-  display: block;
-  color: var(--muted);
-  font-size: 11px;
-  margin-top: 5px;
-}
-.shopping-row.checked .check-label strong {
-  text-decoration: line-through;
-  color: var(--muted);
-}
-.purchase-note {
-  flex-basis: 100%;
-  margin-left: 30px;
-  font-size: 12px;
-  color: #62794d;
-  background: #f2f5e9;
-  padding: 9px;
-  border-radius: 5px;
-}
-.shortage {
-  padding-top: 3px;
-  color: var(--orange);
 }
 .stock-row {
   display: flex;
@@ -1401,19 +1346,12 @@ dialog > p {
   font-size: 11px;
 }
 @media (max-width: 850px) {
-  .plan-grid,
   .pantry-grid {
     grid-template-columns: 1fr;
-  }
-  .shopping-row {
-    gap: 12px;
+    gap: 20px;
   }
   .stock-row {
     align-items: start;
-  }
-  .plan-grid,
-  .pantry-grid {
-    gap: 20px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1426,19 +1364,6 @@ dialog > p {
   }
 }
 
-/* Current quantity/session and instruction forms retain the paper-and-green UI. */
-.session-controls {
-  margin-top: 20px;
-  min-width: 0;
-  border: 0;
-  padding: 0;
-}
-.session-result {
-  background: #f2f5e9;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  padding: 14px;
-}
 .quantity-definition {
   color: var(--muted);
   overflow-wrap: anywhere;
@@ -1530,18 +1455,14 @@ select,
 textarea {
   scroll-margin-block: 120px 220px;
 }
-.plan-recipe,
-.pantry-grid > *,
-.plan-grid > * {
+.pantry-grid > * {
   min-width: 0;
 }
-.stock-row > div,
-.shopping-row > label {
+.stock-row > div {
   min-width: 0;
   overflow-wrap: anywhere;
 }
 @media (max-width: 600px) {
-  .session-controls .two-fields,
   .pantry-grid .two-fields {
     grid-template-columns: 1fr;
   }
@@ -1553,13 +1474,6 @@ textarea {
   }
   .stock-row .actions {
     justify-content: flex-start;
-  }
-  .purchase-note {
-    margin-left: 0;
-  }
-  .session-controls input,
-  .session-controls select {
-    font-size: 16px;
   }
 }
 
@@ -1900,6 +1814,12 @@ main:has(> .cookbook) {
   align-items: center;
   margin-bottom: 16px;
 }
+.grocery-heading-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-inline-start: auto;
+}
 .grocery-note {
   border-bottom: 1px solid var(--line);
 }
@@ -1931,36 +1851,110 @@ main:has(> .cookbook) {
   margin: 0;
   font-size: 22px;
 }
+.grocery-note textarea {
+  display: block;
+  field-sizing: content;
+  resize: none;
+}
+.grocery-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.grocery-review {
+  grid-column: 2 / -1;
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.grocery-suggestion-type {
+  margin-inline-start: 0.4em;
+  color: var(--muted);
+  font-size: 0.8em;
+}
+.grocery-recipe-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding-inline: 0;
+  text-align: start;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.grocery-recipe-toggle svg {
+  flex: 0 0 16px;
+}
+.grocery-recipe-toggle[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.grocery-items .grocery-recipe-ingredients {
+  grid-column: 2 / -1;
+  margin-inline-start: 14px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--line);
+}
+.grocery-recipe-ingredients > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.grocery-items[data-ready="true"] > li {
+  grid-template-columns: minmax(0, 1fr);
+  row-gap: 0;
+}
+.grocery-check {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) fit-content(55%);
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.grocery-check input {
+  justify-self: center;
+}
+.grocery-check-name {
+  padding-inline: 2px;
+}
+.grocery-check:has(input:checked) .grocery-check-name {
+  text-decoration: line-through;
+  color: var(--muted);
+}
+.grocery-check-amount {
+  font-size: 0.88em;
+  text-align: end;
+}
+.grocery-check-amount s {
+  color: var(--muted);
+}
+.grocery-check-amount strong {
+  color: var(--green);
+}
+.grocery-check-conversion {
+  margin-inline-start: 34px;
+}
+.grocery-check-conversion .ingredient-conversion {
+  margin: 0;
+  padding: 0;
+}
+.grocery-check-conversion .ingredient-conversion > p {
+  display: none;
+}
+.grocery-deductions {
+  width: fit-content;
+}
 .grocery-feedback {
   margin-block: 8px;
 }
 .grocery-feedback .text-button {
   margin-inline-start: 12px;
-}
-.grocery-generated {
-  margin-block: 6px 8px;
-  padding: 0;
-  border: 0;
-}
-.grocery-generated > summary {
-  padding-block: 12px;
-  min-height: 44px;
-  width: fit-content;
-  color: var(--green);
-  font-weight: 600;
-  font-size: 16px;
-}
-.grocery-page .plan-grid > .paper {
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-.grocery-page .plan-grid h2 {
-  margin: 0;
-}
-.grocery-page .purchase-note {
-  background: transparent;
-  color: var(--muted);
 }
 .cookbook-favourite {
   display: inline-grid;
@@ -2010,12 +2004,8 @@ main:has(> .cookbook) {
 .cookbook-scale-summary {
   font-style: italic;
 }
-.cookbook-scale-summary .small,
-.cookbook-shopping-note {
+.cookbook-scale-summary .small {
   font-size: 0.9em;
-}
-.cookbook-shopping-note {
-  color: var(--orange);
 }
 .cookbook-scaling,
 .cookbook-editor-fields,
@@ -2133,7 +2123,8 @@ main:has(> .cookbook) {
 .cookbook-section-heading {
   align-items: baseline;
 }
-.cookbook-section-heading .secondary {
+.cookbook-section-heading .secondary,
+.cookbook .grocery-paste {
   border-style: dashed;
   border-color: var(--orange);
 }

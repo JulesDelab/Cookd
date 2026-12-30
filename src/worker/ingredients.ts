@@ -7,6 +7,7 @@ import {
   type Preferences,
 } from "../app/schema";
 import type { Store } from "./database";
+import { reconcileGroceryProgress } from "./grocery";
 
 type PreferenceState = { version: number; preferences: Preferences };
 const ingredientChanges = z.strictObject({
@@ -37,12 +38,14 @@ export function getPreferences(store: Store) {
   return store.call<PreferenceState>("get_preferences");
 }
 
-export function putPreferences(store: Store, payload: unknown) {
+export async function putPreferences(store: Store, payload: unknown) {
   const { version: expected, preferences } = z
     .strictObject({ version, preferences: preferencesSchema })
     .parse(payload);
-  return store.call<PreferenceState>("put_preferences", {
+  const settings = await store.call<PreferenceState>("put_preferences", {
     p_version: expected,
     p_settings: preferences,
   });
+  await reconcileGroceryProgress(store);
+  return settings;
 }

@@ -43,6 +43,11 @@ const pinch =
   /^(?:(?:une|a|\d+)\s+)?(?:pinc[ée]es?|pinch(?:es)?)\s+(?:de\s+|d['’]|of\s+)/iu;
 const bullet = /^(?:[-+*•□▢]\s+(?:\[[ x]\]\s+)?|\[[ x]\]\s+)/iu;
 const numberMarker = /^(?:[ée]tape\s*|step\s*)?\d+[.):–-](?:\s+|$)/iu;
+const unsupportedUnits =
+  /^(?:oz|ounces?|lb|lbs|pounds?|livres?|fl\.?\s*oz)(?!\p{L})/iu;
+const uncertainGroceryUnits =
+  /^(?:\p{L}[\p{L}.]*\s+(?:de\s+|d['’]|of\s+)|(?:sachets?|bo[iî]tes?|bouteilles?|pots?|bottes?|poign[ée]es?|pintes?|gal(?:lons?)?|dl|mg)(?!\p{L}))/iu;
+const quantityRange = /^(?:[àa]\s+\d|[-–—]\s*\d)/iu;
 
 function plain(text: string) {
   return text
@@ -51,6 +56,11 @@ function plain(text: string) {
     .replace(/\*\*([^*]+)\*\*|__([^_]+)__/gu, "$1$2")
     .trim();
 }
+
+export function pastedIngredientText(line: string) {
+  return plain(line.replace(bullet, "").replace(numberMarker, ""));
+}
+
 function ingredientQuantity(text: string) {
   const match = quantity.exec(text);
   if (!match) return null;
@@ -62,8 +72,11 @@ function ingredientQuantity(text: string) {
   return match[0];
 }
 
-export function parseRecipeIngredient(line: string) {
-  let text = plain(line.replace(bullet, "").replace(numberMarker, ""));
+export function parseRecipeIngredient(
+  line: string,
+  strictMeasurements = false,
+) {
+  let text = pastedIngredientText(line);
   const tasteOnly = taste.test(text) || pinch.test(text);
   text = text
     .replace(/\s*[,;(]?\s*(?:au go[ûu]t|to taste)\s*\)?/iu, "")
@@ -73,13 +86,16 @@ export function parseRecipeIngredient(line: string) {
   if (reversed) text = reversed[2] + " " + reversed[1];
   let amount = "";
   let unit: Unit = "piece";
+  let matchedUnit: (typeof matchingUnits)[number] | undefined;
+  let attachedUnit = false;
   let invalidAmount = /^[+−-]\s*\d/u.test(text);
   const input = ingredientQuantity(text);
   if (input) {
+    attachedUnit = /^\p{L}/u.test(text.slice(input.length));
     amount = /^(?:une?|an?)$/iu.test(input) ? "1" : input;
     text = text.slice(input.length).trim();
     if (/^[/⁄]|^[.,]\d/u.test(text)) invalidAmount = true;
-    const matchedUnit = matchingUnits.find(({ pattern }) => pattern.test(text));
+    matchedUnit = matchingUnits.find(({ pattern }) => pattern.test(text));
     if (matchedUnit) {
       unit = matchedUnit.unit;
       text = text.replace(matchedUnit.pattern, "").trim();
@@ -90,7 +106,11 @@ export function parseRecipeIngredient(line: string) {
   }
   const unsupportedUnit =
     !!input &&
-    /^(?:oz|ounces?|lb|lbs|pounds?|livres?|fl\.?\s*oz)(?!\p{L})/iu.test(text);
+    (unsupportedUnits.test(text) ||
+      (strictMeasurements &&
+        (quantityRange.test(text) ||
+          (!matchedUnit &&
+            (attachedUnit || uncertainGroceryUnits.test(text))))));
   const name = text
     .replace(/^(?:de\s+|d['’]|of\s+)/iu, "")
     .replace(/[.,;:]$/u, "")
@@ -109,6 +129,7 @@ export function parseRecipeIngredient(line: string) {
     amount: kind === "taste" ? "" : amount,
     unit,
     kind,
+    tasteOnly,
     problem,
   } as const;
 }
