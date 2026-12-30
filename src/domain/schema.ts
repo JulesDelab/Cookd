@@ -16,8 +16,7 @@ export const recipeTimeMinutesSchema = z
   .int()
   .nonnegative()
   .max(MAX_RECIPE_TIME_MINUTES)
-  .nullable()
-  .optional();
+  .nullable();
 const baseUnit = z.enum(["g", "ml", "piece"]);
 const unit = z.enum(units);
 const quantityFields = {
@@ -99,8 +98,8 @@ export const formSchema = z
   .object({
     ...recipeFields,
     portions: short,
-    prepMinutes: short.optional(),
-    cookMinutes: short.optional(),
+    prepMinutes: short,
+    cookMinutes: short,
     ingredients: z.array(formLine).max(500),
     steps: z.array(step).max(500),
   })
@@ -164,7 +163,6 @@ export const kitchenSchema = z
         z
           .object({
             recipeId: identifier,
-            includedInShopping: z.boolean(),
             scaling,
             inputDraft: scalingForm.nullable(),
           })

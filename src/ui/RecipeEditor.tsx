@@ -434,7 +434,7 @@ export function RecipeEditor({
                     type="text"
                     inputMode="numeric"
                     maxLength={250}
-                    value={form[field] ?? ""}
+                    value={form[field]}
                     aria-invalid={!!errors[field]}
                     onChange={(event) => patch(field, event.target.value)}
                     placeholder={placeholder}

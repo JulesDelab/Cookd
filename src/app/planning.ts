@@ -1,20 +1,8 @@
 import { z } from "zod";
 import { pantryQuantity, scalingForm } from "../domain/schema";
-import { units, type CookingSession, type Unit } from "../domain/model";
+import { units, type CookingSession } from "../domain/model";
 import type { apiClient } from "./client";
-import type { CookingRecipe } from "../domain/sessions";
-import {
-  shopping,
-  type ShoppingKitchen,
-  type ShoppingRow,
-} from "../domain/shopping";
-import {
-  editorIngredient,
-  ingredientId,
-  version,
-  type Ingredient,
-  type Preferences,
-} from "./schema";
+import { ingredientId, version, type Preferences } from "./schema";
 
 const unit = z.enum(units);
 const pantryStock = z.discriminatedUnion("mode", [
@@ -37,7 +25,6 @@ export type StoredPantryItem = z.infer<typeof pantryStock> & {
 };
 
 const sessionFields = z.strictObject({
-  includedInShopping: z.boolean(),
   scaling: z.discriminatedUnion("method", [
     z.strictObject({
       method: z.literal("portions"),
@@ -63,80 +50,14 @@ export type StoredSession = z.infer<typeof sessionFields> & {
 
 export function saveCookingSession(
   request: ReturnType<typeof apiClient>,
-  { recipeId, scaling, inputDraft, includedInShopping }: CookingSession,
+  { recipeId, scaling, inputDraft }: CookingSession,
   version: number | null,
 ) {
   return request<StoredSession>(`shopping/${recipeId}`, "PUT", {
     version,
     scaling,
     inputDraft,
-    includedInShopping,
   });
 }
 
-const shoppingCheckResult = z.strictObject({
-  required: z.number().nonnegative().max(1e12),
-  shortage: z.number().nonnegative().max(1e12),
-  stockKnown: z.boolean(),
-  purchaseCount: z.number().nonnegative().nullable(),
-});
-type ShoppingCheckResult = z.infer<typeof shoppingCheckResult>;
-export function checkResult(row: ShoppingRow): ShoppingCheckResult {
-  return {
-    required: row.required,
-    shortage: row.shortage,
-    stockKnown: row.stockKnown,
-    purchaseCount: row.purchaseCount ?? null,
-  };
-}
-
-export const shoppingCheckWrite = z.strictObject({
-  ingredientId,
-  unit,
-  result: shoppingCheckResult.nullable(),
-});
-type ShoppingCheck = {
-  ingredientId: string;
-  unit: Unit;
-  result: ShoppingCheckResult;
-};
 export type PreferenceState = { version: number; preferences: Preferences };
-export type ShoppingSnapshot = {
-  sessions: StoredSession[];
-  recipes: CookingRecipe[];
-  checks: ShoppingCheck[];
-  pantry: StoredPantryItem[];
-  ingredients: Ingredient[];
-  settings: PreferenceState;
-};
-
-export function shoppingPlan(snapshot: ShoppingSnapshot) {
-  const kitchen: ShoppingKitchen = {
-    recipes: snapshot.recipes,
-    selection: snapshot.sessions,
-    pantry: snapshot.pantry,
-    ingredients: snapshot.ingredients.map(editorIngredient),
-    preferences: snapshot.settings.preferences,
-    checked: [],
-  };
-  const list = shopping(kitchen, kitchen.preferences.subtractPantry, false);
-  const checks = new Map(
-    snapshot.checks.map((check) => [
-      `${check.ingredientId}:${check.unit}`,
-      check.result,
-    ]),
-  );
-  kitchen.checked = list.rows
-    .filter((row) => {
-      const checked = checks.get(row.key);
-      return (
-        checked &&
-        row.required === checked.required &&
-        row.shortage === checked.shortage &&
-        row.stockKnown === checked.stockKnown &&
-        (row.purchaseCount ?? null) === checked.purchaseCount
-      );
-    })
-    .map((row) => row.key);
-  return { kitchen, list };
-}

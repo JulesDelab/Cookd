@@ -189,6 +189,7 @@ function Kitchen({
   const timers = useCookingTimers(account.id);
   const [timerTrayOpen, setTimerTrayOpen] = useState(false);
   const [saveBarHeight, setSaveBarHeight] = useState(0);
+  const [groceryFooterHeight, setGroceryFooterHeight] = useState(0);
   const request = useMemo(
     () => apiClient(account.id, () => setExpired(true)),
     [account.id],
@@ -950,12 +951,14 @@ function Kitchen({
         ) : view === "shopping" ? (
           <div className="cookbook grocery-page">
             <SavedGroceries
+              accountId={account.id}
               request={request}
               ingredients={kitchen.ingredients}
               measures={kitchen.preferences.measures}
               saveIngredient={saveIngredient}
               refreshIngredients={refreshGroceryIngredients}
               acceptPreferences={acceptPreferences}
+              onFooterHeightChange={setGroceryFooterHeight}
             />
           </div>
         ) : (
@@ -994,7 +997,7 @@ function Kitchen({
           announcement={timers.announcement}
           announcementId={timers.announcementId}
           update={timers.update}
-          saveBarHeight={editor ? saveBarHeight : 0}
+          saveBarHeight={editor ? saveBarHeight : groceryFooterHeight}
           onEmptyClose={() => main.current?.focus({ preventScroll: true })}
         />
         {expired && (

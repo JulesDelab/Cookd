@@ -51,8 +51,8 @@ export interface Recipe {
   id: string;
   title: string;
   portions: number | null;
-  prepMinutes?: number | null;
-  cookMinutes?: number | null;
+  prepMinutes: number | null;
+  cookMinutes: number | null;
   notes: string;
   favourite: boolean;
   status: "draft" | "ready";
@@ -75,8 +75,8 @@ export interface RecipeForm extends Omit<
   | "steps"
 > {
   portions: string;
-  prepMinutes?: string;
-  cookMinutes?: string;
+  prepMinutes: string;
+  cookMinutes: string;
   ingredients: FormLine[];
   steps: Step[];
 }
@@ -100,7 +100,6 @@ export interface ScalingForm {
 }
 export interface CookingSession {
   recipeId: string;
-  includedInShopping: boolean;
   scaling: Scaling;
   inputDraft: ScalingForm | null;
 }
@@ -149,6 +148,8 @@ export const newForm = (): RecipeForm => ({
   id: id(),
   title: "",
   portions: "",
+  prepMinutes: "",
+  cookMinutes: "",
   notes: "",
   favourite: false,
   ingredients: [newLine()],
@@ -225,12 +226,8 @@ export function recipeToForm(r: Recipe): RecipeForm {
   return {
     ...fields,
     portions: r.portions === null ? "" : String(r.portions),
-    ...(prepMinutes === undefined
-      ? {}
-      : { prepMinutes: prepMinutes?.toString() ?? "" }),
-    ...(cookMinutes === undefined
-      ? {}
-      : { cookMinutes: cookMinutes?.toString() ?? "" }),
+    prepMinutes: prepMinutes?.toString() ?? "",
+    cookMinutes: cookMinutes?.toString() ?? "",
     ingredients: r.ingredients.map((l) => ({
       ...structuredClone(l),
       ingredientId: l.ingredientId || "",
@@ -255,12 +252,8 @@ export function formToRecipe(f: RecipeForm, status: Recipe["status"]): Recipe {
   return {
     ...fields,
     portions: completedAmount(f.portions),
-    ...(prepMinutes === undefined
-      ? {}
-      : { prepMinutes: recipeMinutes(prepMinutes) }),
-    ...(cookMinutes === undefined
-      ? {}
-      : { cookMinutes: recipeMinutes(cookMinutes) }),
+    prepMinutes: recipeMinutes(prepMinutes),
+    cookMinutes: recipeMinutes(cookMinutes),
     status,
     ingredients: f.ingredients.map((l) => ({
       ...structuredClone(l),

@@ -3,9 +3,11 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 export function RecipeActions({
   children,
   onHeightChange,
+  className = "",
 }: {
   children: ReactNode;
   onHeightChange: (height: number) => void;
+  className?: string;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState(0);
@@ -19,7 +21,10 @@ export function RecipeActions({
     const observer = new ResizeObserver(measure);
     measure();
     observer.observe(element);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      onHeightChange(0);
+    };
   }, [onHeightChange]);
   return (
     <div
@@ -28,7 +33,7 @@ export function RecipeActions({
         minHeight: `calc(${height + 38}px + env(safe-area-inset-bottom))`,
       }}
     >
-      <div ref={bar} className="recipe-action-bar">
+      <div ref={bar} className={`recipe-action-bar ${className}`}>
         {children}
       </div>
     </div>

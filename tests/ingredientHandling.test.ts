@@ -20,7 +20,6 @@ import {
   withIngredientRate,
   combineQuantities,
 } from "../src/domain/units";
-import { shopping } from "../src/domain/shopping";
 import { newSession, resolveSession } from "../src/domain/sessions";
 import { matches, ingredientErrors } from "../src/domain/ingredients";
 import { recipeA } from "./fixtures";
@@ -55,7 +54,7 @@ function kitchen(i = ingredient(), q = quantity(1, "cup")) {
       ],
     },
   ];
-  k.selection = [newSession(k.recipes[0], true)];
+  k.selection = [newSession(k.recipes[0])];
   return validateKitchen(k);
 }
 
@@ -135,26 +134,16 @@ test("ingredient autocomplete shows exact and prefix matches before fuzzy matche
 
 test("g and count ingredients require explicit cup or spoon rates and keep native totals", () => {
   for (const unit of ["g", "piece"] as const) {
-    const k = kitchen(ingredient("flour", unit));
-    k.pantry = [
-      {
-        ingredientId: "flour",
-        mode: "measured",
-        quantities: [quantity(0.5, "cup")],
-      },
-    ];
-    const before = structuredClone(k);
-    const row = shopping(k).rows[0];
-    assert.equal(row.unit, "cup");
-    assert.equal(row.required, 1);
-    assert.equal(row.shortage, 0.5);
-    assert.ok(shopping(k).issues.some((i) => i.code === "missing-definition"));
-    assert.deepEqual(k, before);
+    const definition = ingredient("flour", unit);
+    assert.deepEqual(conversionTo(quantity(1, "cup"), unit, definition), {
+      error: "missing-definition",
+      unit: "cup",
+    });
     assert.deepEqual(
       combineQuantities(
         [quantity(1, "cup"), quantity(2, "cup")],
-        k.preferences.measures,
-        k.ingredients[0],
+        undefined,
+        definition,
       ),
       quantity(3, "cup"),
     );
@@ -181,11 +170,6 @@ test("a supplied flour rate immediately reconciles existing recipes and stock wi
     to: "g",
     factor: 125,
   });
-  const row = shopping(k).rows[0];
-  assert.equal(row.required, 125);
-  assert.equal(row.available, 50);
-  assert.equal(row.shortage, 75);
-  assert.equal(shopping(k).issues.length, 0);
   assert.deepEqual(k.checked, ["flour:cup"]);
   assert.deepEqual(
     { recipes: k.recipes, pantry: k.pantry, selection: k.selection },
@@ -221,16 +205,16 @@ test("a supplied flour rate immediately reconciles existing recipes and stock wi
 
 test("ml-based ingredients alone automatically use custom kitchen cups and spoons", () => {
   const k = kitchen(ingredient("milk", "ml"));
-  k.pantry = [
-    {
-      ingredientId: "milk",
-      mode: "measured",
-      quantities: [quantity(100, "ml")],
-    },
-  ];
-  assert.equal(shopping(k).rows[0].shortage, 150);
   k.preferences.measures = { cup: 240, tbsp: 20, tsp: 6 };
-  assert.equal(shopping(k).rows[0].required, 240);
+  assert.deepEqual(
+    calculationQuantity(
+      quantity(1, "cup"),
+      k.preferences.measures,
+      false,
+      k.ingredients[0],
+    ),
+    { amount: 240, unit: "ml" },
+  );
   assert.deepEqual(
     calculationQuantity(
       quantity(2, "tbsp"),
@@ -261,23 +245,20 @@ test("ml-based ingredients alone automatically use custom kitchen cups and spoon
   );
 });
 
-test("an existing explicit volume rate remains usable when a weight comparison is unresolved", () => {
-  const k = kitchen(
-    withIngredientRate(ingredient(), { from: "cup", to: "ml", factor: 240 }),
+test("an explicit volume rate remains usable when a weight comparison is unresolved", () => {
+  const definition = withIngredientRate(ingredient(), {
+    from: "cup",
+    to: "ml",
+    factor: 240,
+  });
+  assert.deepEqual(
+    conversionTo(quantity(1, "cup"), "ml", definition),
+    quantity(240, "ml"),
   );
-  k.pantry = [
-    {
-      ingredientId: "flour",
-      mode: "measured",
-      quantities: [quantity(100, "ml")],
-    },
-  ];
-  const row = shopping(k).rows[0];
-  assert.equal(row.unit, "ml");
-  assert.equal(row.required, 240);
-  assert.equal(row.available, 100);
-  assert.equal(row.shortage, 140);
-  assert.ok(shopping(k).issues.some((i) => i.code === "missing-definition"));
+  assert.deepEqual(conversionTo(quantity(1, "cup"), "g", definition), {
+    error: "missing-definition",
+    unit: "cup",
+  });
 });
 
 test("a reusable rate applies immediately to every existing source quantity", () => {
@@ -285,13 +266,19 @@ test("a reusable rate applies immediately to every existing source quantity", ()
     withIngredientRate(ingredient(), { from: "cup", to: "g", factor: 125 }),
   );
   const before = structuredClone(k.recipes);
-  assert.equal(shopping(k).rows[0].required, 125);
+  assert.deepEqual(
+    conversionTo(k.recipes[0].ingredients[0], "g", k.ingredients[0]),
+    quantity(125, "g"),
+  );
   k.ingredients[0] = withIngredientRate(k.ingredients[0], {
     from: "cup",
     to: "g",
     factor: 130,
   });
-  assert.equal(shopping(k).rows[0].required, 130);
+  assert.deepEqual(
+    conversionTo(k.recipes[0].ingredients[0], "g", k.ingredients[0]),
+    quantity(130, "g"),
+  );
   assert.deepEqual(k.recipes, before);
   assert.deepEqual(
     conversionTo(
@@ -304,43 +291,24 @@ test("a reusable rate applies immediately to every existing source quantity", ()
   );
 });
 
-test("count-to-weight conversions are explicit and package suggestions use only a supplied usual amount", () => {
+test("package-to-weight conversions use an explicit package amount and count-to-weight rate", () => {
   const egg = withIngredientRate(
     { ...ingredient("egg", "piece"), name: "Œuf", packageAmount: 12 },
     { from: "piece", to: "g", factor: 50 },
   );
-  const k = kitchen(egg, quantity(1250, "g"));
-  k.pantry = [
-    {
-      ingredientId: "egg",
-      mode: "measured",
-      quantities: [quantity(1, "piece")],
-    },
-  ];
-  const row = shopping(k).rows[0];
-  assert.equal(row.required, 1250);
-  assert.equal(row.available, 50);
-  assert.equal(row.shortage, 1200);
-  assert.equal(row.purchaseCount, 2);
-  assert.equal(row.remaining, 0);
-  k.ingredients[0].packageAmount = null;
-  assert.equal(shopping(k).rows[0].purchaseCount, undefined);
-  k.ingredients[0].conversionRates = [];
-  assert.equal(shopping(k).rows[0].available, 0);
-  assert.equal(shopping(k).rows[0].stockKnown, false);
-  const flour = kitchen(
-    { ...ingredient(), packageAmount: 1000 },
-    quantity(1500, "g"),
+  assert.deepEqual(
+    conversionTo(quantity(2, "package"), "g", egg),
+    quantity(1200, "g"),
   );
-  flour.pantry = [
-    {
-      ingredientId: "flour",
-      mode: "measured",
-      quantities: [quantity(300, "g")],
-    },
-  ];
-  assert.equal(shopping(flour).rows[0].purchaseCount, 2);
-  assert.equal(shopping(flour).rows[0].remaining, 800);
+  for (const definition of [
+    { ...egg, packageAmount: null },
+    { ...egg, conversionRates: [] },
+  ]) {
+    assert.deepEqual(conversionTo(quantity(2, "package"), "g", definition), {
+      error: "missing-definition",
+      unit: "package",
+    });
+  }
 });
 
 test("only current units are accepted in recipes, stock, targets and unfinished drafts", () => {

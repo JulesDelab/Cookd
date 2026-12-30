@@ -47,7 +47,7 @@
 - Use the ingredient’s existing unit when a cook selects it. Default standalone rows to a count, such as **Dentifrice**, quantity **2**, with **Tubes sans menthe** in the list note. Store the label and unit on the row so it stays usable if the ingredient link is removed.
 - Use **+ Nouvel article** for typed items, pasted lists and saved recipe suggestions. Keep pasted rows editable and flag lines that need review.
 - Give each recipe row its own scale and expandable ingredients. Apply a portion change or measured ingredient target to that grocery row using the saved recipe as the baseline.
-- Keep pantry use optional. Sync the active list state and shopping progress to the account. Use EDIT to build the list and READY to check off items. See the [Épicerie roadmap](ROADMAP.md#paste-to-fill-grocery-rows) for acceptance criteria.
+- Keep pantry use optional. Sync the grocery list and its EDIT or READY state across signed-in devices. Keep checkmarks and the pantry deduction setting in each browser. Use EDIT to build the list and READY to check off items. See the [Épicerie roadmap](ROADMAP.md#edit-and-ready-shopping-flow) for the shopping flow.
 
 ### Account deletion
 

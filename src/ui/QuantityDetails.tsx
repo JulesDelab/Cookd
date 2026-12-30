@@ -25,6 +25,7 @@ export function QuantityDetails({
   onSaveIngredient,
   targetUnit,
   disabled,
+  pending,
   compact = false,
 }: {
   quantity: Quantity;
@@ -34,6 +35,7 @@ export function QuantityDetails({
   onSaveIngredient?: (ingredient: Ingredient) => Promise<void>;
   targetUnit?: Unit;
   disabled?: boolean;
+  pending?: boolean;
   compact?: boolean;
 }) {
   const ingredient = kitchen.ingredients.find((i) => i.id === ingredientId);
@@ -179,7 +181,10 @@ export function QuantityDetails({
           }
           aria-haspopup="dialog"
           disabled={disabled}
-          onClick={() => setEditing(true)}
+          aria-disabled={pending || undefined}
+          onClick={() => {
+            if (!pending) setEditing(true);
+          }}
         >
           <span className="conversion-action-label">Conversion</span>
           <span className="conversion-action-compact">

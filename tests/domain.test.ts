@@ -5,15 +5,17 @@ import {
   newForm,
   formToRecipe,
   recipeErrors,
-  displayNumber,
   recipeToForm,
 } from "../src/domain/model";
 import { matches, ingredientErrors } from "../src/domain/ingredients";
-import { convertQuantity } from "../src/domain/units";
-import { shopping } from "../src/domain/shopping";
+import {
+  convertQuantity,
+  quantityDifference,
+  quantityTotal,
+} from "../src/domain/units";
 import { fullBackup } from "../src/domain/backup";
 import { validateKitchen } from "../src/domain/validation";
-import { fixture, cheddar, recipeA, selected, stock } from "./fixtures";
+import { fixture, cheddar, recipeA, selected } from "./fixtures";
 const convert = (
   amount: number,
   unit: import("../src/domain/model").Unit,
@@ -32,10 +34,7 @@ const convert = (
 
 test("pantry subtraction is optional and the preference is included in the rescue export", () => {
   const k = fixture();
-  k.selection = [selected("recipe-a", 2)];
-  k.pantry = [stock(75, "g")];
   k.preferences.subtractPantry = false;
-  assert.equal(shopping(k).rows[0].shortage, 100);
   assert.equal(
     JSON.parse(JSON.stringify(fullBackup(k))).data.preferences.subtractPantry,
     false,
@@ -82,62 +81,14 @@ test("optional recipe times round-trip as whole minutes and blank values clear t
   }
 });
 
-test("scaling and pantry subtraction respect exact package boundaries and genuine excess", () => {
-  const k = fixture();
-  k.recipes[0].portions = 6;
-  k.recipes[0].ingredients[0].amount = 480;
-  k.ingredients[0].packageAmount = 25;
-  k.selection = [selected("recipe-a", 1)];
-  for (const [available, shortage, packages] of [
-    [55, 25, 1],
-    [80, 0, 0],
-    [5, 75, 3],
-  ]) {
-    k.pantry = [stock(available)];
-    const row = shopping(k).rows[0];
-    assert.equal(row.required, 80);
-    assert.equal(row.shortage, shortage);
-    assert.equal(row.purchaseCount, packages);
-    assert.equal(row.remaining, 0);
-  }
-  k.pantry = [stock(55 - 1e-10)];
-  assert.equal(shopping(k).rows[0].purchaseCount, 2);
-  k.recipes[0].ingredients[0].amount = 6e-15;
-  k.pantry = [];
-  assert.equal(shopping(k).rows[0].purchaseCount, 1);
-});
-
-test("fractional package boundaries do not overbuy and tiny quantities stay visible", () => {
-  const k = fixture();
-  k.ingredients[0].packageAmount = 0.1;
-  k.recipes[0].ingredients[0].amount = 0.1;
-  k.recipes[1].ingredients[0].amount = 0.2;
-  k.selection = k.recipes.map((r) => selected(r.id, 2));
-  assert.equal(shopping(k).rows[0].purchaseCount, 3);
-  assert.equal(shopping(k).rows[0].remaining, 0);
-  k.recipes[0].ingredients[0].amount = 0.00001;
-  k.selection = [selected("recipe-a", 2)];
-  assert.equal(shopping(k).rows[0].shortage, 0.00001);
-  assert.notEqual(Number(displayNumber(0.00001)), 0);
-});
-
-test("counted quantities do not invent purchase counts; portions and stock recalculate without consumption", () => {
-  const k = fixture();
-  k.ingredients[0].defaultUnit = "piece";
-  k.ingredients[0].packageAmount = null;
-  k.ingredients[0].conversionRates = [];
-  k.recipes[0].ingredients[0].unit = "piece";
-  k.recipes[0].ingredients[0].amount = 1.5;
-  k.selection = [selected("recipe-a", 2)];
-  assert.equal(shopping(k).rows[0].purchaseCount, undefined);
-  assert.equal(shopping(k).rows[0].remaining, undefined);
-  k.selection[0].scaling = { method: "portions", portions: 4 };
-  k.pantry = [stock(1, "piece")];
-  assert.equal(shopping(k).rows[0].shortage, 2);
+test("quantity totals retain small terms and differences respect the scale of the inputs", () => {
   assert.equal(
-    k.pantry[0].mode === "measured" ? k.pantry[0].quantities[0].amount : null,
-    1,
+    quantityTotal([1e12, 0.00004, 0.00004, 0.00004]),
+    1e12 + 0.00012,
   );
+  assert.equal(quantityDifference(0.1 + 0.2, 0.3), 0);
+  assert.ok(quantityDifference(80, 55 - 1e-10) > 25);
+  assert.equal(quantityDifference(1e-15, 0), 1e-15);
 });
 
 test("a fresh kitchen has no recipes, ingredients, stock or seeded data", () =>
@@ -190,58 +141,10 @@ test("household volumes need an ml ingredient and weight conversions need explic
     { amount: 100, unit: "g" },
   );
 });
-test("shopping acceptance: 100 g + 150 g minus 75 g = 175 g; one 200 g pack leaves 25 g", () => {
-  const k = fixture();
-  k.selection = k.recipes.map((r) => selected(r.id, 2));
-  k.pantry = [stock(75, "g")];
-  const before = JSON.stringify(k);
-  const list = shopping(k);
-  assert.equal(list.rows[0].required, 250);
-  assert.equal(list.rows[0].shortage, 175);
-  assert.equal(list.rows[0].purchaseCount, 1);
-  assert.equal(list.rows[0].remaining, 25);
-  assert.equal(JSON.stringify(k), before);
-  assert.deepEqual(shopping(k), list);
-});
-test("portion scaling and duplicate selection cannot add requirements twice", () => {
+test("duplicate cooking sessions are rejected", () => {
   const k = fixture();
   k.selection = [selected("recipe-a", 4), selected("recipe-a", 4)];
-  assert.equal(shopping(k).rows[0].required, 200);
   assert.throws(() => validateKitchen(k), /Doublons.*recettes choisies/);
-});
-test("unsupported and to-taste quantities stay separate from numeric shopping requirements", () => {
-  const k = fixture();
-  k.recipes[0].ingredients.push(
-    {
-      id: "taste",
-      ingredientId: cheddar.id,
-      kind: "taste",
-      amount: null,
-      unit: "g",
-    },
-    {
-      id: "unknown-cup",
-      ingredientId: cheddar.id,
-      kind: "amount",
-      amount: 1,
-      unit: "cup",
-    },
-  );
-  k.selection = [selected("recipe-a", 2)];
-  const list = shopping(k);
-  assert.equal(list.rows[0].required, 100);
-  assert.equal(list.taste.length, 1);
-  assert.equal(list.rows[1].required, 1);
-  assert.equal(list.rows[1].unit, "cup");
-  assert.ok(list.issues.some((i) => i.code === "missing-definition"));
-});
-test("incompatible stock is never subtracted, and quantities are flagged", () => {
-  const k = fixture();
-  k.selection = [selected("recipe-a", 2)];
-  k.pantry = [stock(75, "ml")];
-  const list = shopping(k);
-  assert.equal(list.rows[0].shortage, 100);
-  assert.equal(list.issues[0].code, "incompatible-stock");
 });
 test("the rescue export includes active draft and relationships", () => {
   const k = fixture();

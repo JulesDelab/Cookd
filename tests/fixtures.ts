@@ -19,6 +19,8 @@ export const recipeA: Recipe = {
   id: "recipe-a",
   title: "Test A",
   portions: 2,
+  prepMinutes: null,
+  cookMinutes: null,
   notes: "",
   favourite: false,
   status: "ready",
@@ -59,7 +61,6 @@ export function fixture() {
 export function selected(recipeId = "recipe-a", portions = 2): CookingSession {
   return {
     recipeId,
-    includedInShopping: true,
     scaling: { method: "portions", portions },
     inputDraft: null,
   };

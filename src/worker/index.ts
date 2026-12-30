@@ -3,10 +3,9 @@ import { ingredientId, recipeId } from "../app/schema";
 import { groceryItemId } from "../app/grocery";
 import {
   deleteGroceryItem,
+  finishGroceryShopping,
   getGroceryList,
   pasteGroceryItems,
-  saveGroceryCheck,
-  saveGroceryDeductions,
   saveGroceryItem,
   saveGroceryNote,
   saveGroceryOrder,
@@ -42,10 +41,8 @@ import {
   deletePantry,
   getCookingSession,
   getPantry,
-  getShopping,
   putCookingSession,
   putPantry,
-  putShoppingCheck,
 } from "./planning";
 
 function requireSameOrigin(request: Request) {
@@ -106,7 +103,6 @@ const kitchenRoots = new Set([
   "ingredients",
   "preferences",
   "pantry",
-  "shopping",
   "grocery-list",
 ]);
 const kitchenRecords = new Set([
@@ -115,7 +111,7 @@ const kitchenRecords = new Set([
   "pantry",
   "shopping",
 ]);
-const groceryActions = new Set(["order", "state", "checks", "deductions"]);
+const groceryActions = new Set(["order", "state", "finish"]);
 
 export async function handle(request: Request, env: Env) {
   const url = new URL(request.url);
@@ -133,9 +129,7 @@ export async function handle(request: Request, env: Env) {
           (resource === "ingredients" && id === "paste") ||
           (resource === "grocery-list" &&
             (groceryActions.has(id) || groceryItemId.safeParse(id).success)) ||
-          (kitchenRecords.has(resource) &&
-            ((resource === "shopping" && id === "checks") ||
-              recipeId.safeParse(id).success));
+          (kitchenRecords.has(resource) && recipeId.safeParse(id).success);
     if (!auth?.success && !kitchen) throw missing();
     if (!["GET", "POST", "PUT", "PATCH", "DELETE"].includes(method))
       throw new HttpError(405, "Cette méthode est indisponible.");
@@ -242,11 +236,9 @@ export async function handle(request: Request, env: Env) {
         return json(await saveGroceryOrder(store, await readBody(request)));
       if (id === "state" && method === "PUT")
         return json(await saveGroceryState(store, await readBody(request)));
-      if (id === "checks" && method === "PUT")
-        return json(await saveGroceryCheck(store, await readBody(request)));
-      if (id === "deductions" && method === "PUT")
+      if (id === "finish" && method === "POST")
         return json(
-          await saveGroceryDeductions(store, await readBody(request)),
+          await finishGroceryShopping(store, await readBody(request)),
         );
       if (id && !groceryActions.has(id) && method === "PUT")
         return json(await saveGroceryItem(store, id, await readBody(request)));
@@ -256,9 +248,6 @@ export async function handle(request: Request, env: Env) {
         );
     }
     if (resource === "shopping") {
-      if (!id && method === "GET") return json(await getShopping(store));
-      if (id === "checks" && method === "PUT")
-        return json(await putShoppingCheck(store, await readBody(request)));
       if (id && method === "GET")
         return json(await getCookingSession(store, recipeId.parse(id)));
       if (id && method === "PUT")

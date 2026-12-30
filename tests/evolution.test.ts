@@ -18,7 +18,6 @@ import {
   scalingToForm,
   updateSessionInput,
 } from "../src/domain/sessions";
-import { shopping } from "../src/domain/shopping";
 import { fullBackup } from "../src/domain/backup";
 import { validateKitchen } from "../src/domain/validation";
 import { fixture, selected, stock } from "./fixtures";
@@ -219,11 +218,10 @@ test("150 g for two portions scales to 300 g and four portions, independently of
   const k = fixture();
   k.recipes[0].ingredients[0].amount = 150;
   k.recipes[1].ingredients[0].amount = 200;
-  k.ingredients[0].packageAmount = 500;
   const anchor = k.ingredients[0].id;
   k.selection = [
     {
-      ...newSession(k.recipes[0], true),
+      ...newSession(k.recipes[0]),
       scaling: {
         method: "ingredient",
         ingredientId: anchor,
@@ -232,27 +230,16 @@ test("150 g for two portions scales to 300 g and four portions, independently of
     },
     selected("recipe-b", 2),
   ];
-  k.pantry = [stock(350)];
   const original = structuredClone(k);
   assert.deepEqual(resolveSession(k.recipes[0], k.selection[0]), {
     factor: 2,
     portions: 4,
   });
-  const row = shopping(k).rows[0];
-  assert.equal(row.required, 500);
-  assert.equal(row.available, 350);
-  assert.equal(row.shortage, 150);
-  assert.equal(row.purchaseCount, 1);
-  assert.equal(row.remaining, 350);
+  assert.deepEqual(resolveSession(k.recipes[1], k.selection[1]), {
+    factor: 1,
+    portions: 2,
+  });
   assert.deepEqual(k, original);
-  assert.deepEqual(shopping(k), shopping(k));
-});
-test("cooking-only sessions do not enter groceries until explicitly included", () => {
-  const k = fixture();
-  k.selection = [newSession(k.recipes[0])];
-  assert.equal(shopping(k).rows.length, 0);
-  k.selection[0].includedInShopping = true;
-  assert.equal(shopping(k).rows[0].required, 100);
 });
 test("package quantities use the current usable package amount without changing source quantities", () => {
   const i = structuredClone(tuna),
@@ -299,73 +286,23 @@ test("piece and household conversions use current ingredient rates and kitchen m
     unit: "ml",
   });
 });
-test("zero, unknown and availability stock remain distinct", () => {
+test("zero, unknown and availability stock remain distinct in the rescue export", () => {
   const k = fixture();
-  k.selection = [selected()];
-  for (const availability of ["available", "low", "unknown"] as const) {
-    k.pantry = [
-      { ingredientId: k.ingredients[0].id, mode: "availability", availability },
-    ];
-    assert.equal(shopping(k).rows[0].stockKnown, false);
-    assert.equal(shopping(k).rows[0].shortage, 100);
+  const ingredientId = k.ingredients[0].id;
+  for (const entry of [
+    stock(0),
+    stock(null),
+    ...(["available", "low", "unknown", "unavailable"] as const).map(
+      (availability) => ({
+        ingredientId,
+        mode: "availability" as const,
+        availability,
+      }),
+    ),
+  ]) {
+    k.pantry = [entry];
+    assert.deepEqual(fullBackup(k).data.pantry, [entry]);
   }
-  k.pantry = [stock(null)];
-  assert.equal(shopping(k).rows[0].stockKnown, false);
-  k.pantry = [];
-  assert.equal(shopping(k).rows[0].stockKnown, false);
-  k.pantry = [stock(0)];
-  assert.equal(shopping(k).rows[0].stockKnown, true);
-  assert.doesNotThrow(() => validateKitchen(k));
-  k.pantry = [
-    {
-      ingredientId: k.ingredients[0].id,
-      mode: "availability",
-      availability: "unavailable",
-    },
-  ];
-  assert.equal(shopping(k).rows[0].stockKnown, true);
-});
-test("multiple measured stock entries are summed once and incompatible quantities disclosed", () => {
-  const k = fixture();
-  k.selection = [selected(), selected("recipe-b")];
-  k.pantry = [
-    {
-      ingredientId: k.ingredients[0].id,
-      mode: "measured",
-      quantities: [
-        { amount: 50, unit: "g" },
-        { amount: 25, unit: "g" },
-        { amount: 5, unit: "ml" },
-      ],
-    },
-  ];
-  const list = shopping(k);
-  assert.equal(list.rows[0].available, 75);
-  assert.equal(list.rows[0].shortage, 175);
-  assert.equal(list.rows[0].stockKnown, false);
-  assert.ok(list.issues.some((i) => i.code === "incompatible-stock"));
-});
-test("known sufficient stock covers a requirement despite unrelated unknown quantities", () => {
-  const k = fixture();
-  k.selection = [selected()];
-  k.pantry = [
-    {
-      ...stock(200),
-      quantities: [...stock(200).quantities, ...stock(null, "ml").quantities],
-    },
-  ];
-  assert.equal(shopping(k).rows[0].stockKnown, true);
-  assert.equal(shopping(k).rows[0].shortage, 0);
-});
-test("usual packages can be suggested from an explicitly supplied counted-unit weight", () => {
-  const k = fixture();
-  k.ingredients[0].defaultUnit = "piece";
-  k.ingredients[0].packageAmount = 1;
-  k.ingredients[0].conversionRates = [{ from: "piece", to: "g", factor: 60 }];
-  k.selection = [selected()];
-  assert.equal(shopping(k).rows[0].purchaseCount, 2);
-  assert.equal(shopping(k).rows[0].remaining, 20);
-  assert.equal(k.recipes[0].ingredients[0].amount, 100);
 });
 test("fractions and mixed numbers are complete tokens and share the decimal quantity rules", () => {
   for (const value of ["1/2", "½", "1 ⁄ 2", "0,5"])
@@ -438,21 +375,20 @@ test("recipe and scaling forms use parsed fractions with ingredient conversions"
       k.preferences.measures,
       k.ingredients,
     );
-  k.selection = [scale("1/")];
-  assert.equal(shopping(k).issues[0].code, "incomplete-session");
-  assert.equal(k.selection[0].inputDraft?.amount, "1/");
-  k.selection = [scale("1 1/2")];
-  assert.equal(shopping(k).rows[0].required, 180);
-  k.selection = [
-    updateSessionInput(recipe, selected(), {
-      ...scalingToForm(selected().scaling),
-      portions: "1/2",
-    }),
-  ];
-  assert.equal(shopping(k).rows[0].required, 15);
+  const resolve = (session: ReturnType<typeof scale>) =>
+    resolveSession(recipe, session, k.preferences.measures, k.ingredients);
+  const incomplete = scale("1/");
+  assert.deepEqual(resolve(incomplete), { error: "incomplete-session" });
+  assert.equal(incomplete.inputDraft?.amount, "1/");
+  assert.deepEqual(resolve(scale("1 1/2")), { factor: 3, portions: 6 });
+  const byPortions = updateSessionInput(recipe, selected(), {
+    ...scalingToForm(selected().scaling),
+    portions: "1/2",
+  });
+  assert.deepEqual(resolve(byPortions), { factor: 0.25, portions: 0.5 });
 });
 
-test("invalid session drafts persist and suspend previous requirements instead of retaining stale totals", () => {
+test("invalid session drafts persist and suspend scaling", () => {
   const k = fixture(),
     initial = selected(),
     form = { ...scalingToForm(initial.scaling), portions: "2," };
@@ -463,8 +399,9 @@ test("invalid session drafts persist and suspend previous requirements instead o
     portions: "unfinished",
   });
   k.selection = [invalid];
-  assert.equal(shopping(k).rows.length, 0);
-  assert.equal(shopping(k).issues[0].code, "incomplete-session");
+  assert.deepEqual(resolveSession(k.recipes[0], invalid), {
+    error: "incomplete-session",
+  });
   assert.equal(
     fullBackup(k).data.selection[0].inputDraft?.portions,
     "unfinished",
@@ -529,7 +466,7 @@ test("saved recipe changes recalculate an anchor and qualitative ingredients sta
     factor: 2,
     portions: 4,
   });
-  assert.equal(shopping(k).taste.length, 1);
+  assert.equal(r.ingredients.at(-1)?.kind, "taste");
 });
 test("reviewed consolidation converts compatible amounts and rejects incompatible amounts", () => {
   const measures = emptyKitchen().preferences.measures;

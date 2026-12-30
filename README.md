@@ -3,7 +3,7 @@
 Cookd is a private recipe book with a French Canadian interface. Sign in with your email address and password. Recipes, ingredients, display settings and one unfinished recipe are available on every device signed in to your account.
 
 - **Recettes** lists saved recipes and lets you create or edit one. **Retour à mes recettes** leaves the editor after saving the latest draft. **Reprendre le brouillon** loads the current draft, including unfinished amounts such as `1/`. The ingredient picker offers templates and lets you create custom ingredients independently of stock tracking.
-- **Repas & Épicerie** combines the requirements of selected recipes and subtracts compatible measured stock once. Adapt recipes by portions or by a measured ingredient. Unfinished scaling input is saved separately and its recipe is flagged for review. Shopping checks are saved per ingredient and unit.
+- **Épicerie** combines saved articles and scaled recipe ingredients, with an option to subtract measured pantry stock. The list and its note are shared across signed-in devices. Each browser keeps its own shopping checks and pantry deduction setting.
 - **Garde-manger** tracks measured quantities or availability for saved ingredients. A blank amount means unknown, and a zero means the ingredient is out of stock. Use **Gérer les ingrédients** to add or edit ingredients. Removing tracking leaves the ingredient in the picker.
 - Open **Ma cuisine** from the profile button to edit your display name and photo or change temperature, household measure and rounding preferences.
 
@@ -54,7 +54,7 @@ For account switching, leave a draft or **Ma cuisine** open in one tab. In a sec
 ## Hosted release
 
 1. Confirm the target Supabase project and its applied migration versions. Take a database backup and verify the restore procedure before changing the target. If upgrading an existing deployment, use a staging copy with representative data to check the upgrade and review the treatment of old shopping checks and any anonymous kitchens.
-2. Apply the pending migrations in order and deploy the matching Worker with the target project's `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. For an upgrade from a Worker that uses the RPCs removed by migrations `007` or `008`, schedule a maintenance window for the database change and Worker deployment. Legacy checks without a quantity snapshot stop appearing, and migration `009` requires registered accounts.
+2. Apply the pending migrations in order and deploy the matching Worker with the target project's `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. Schedule a maintenance window when upgrading a Worker that uses RPCs removed by the pending migrations. Migration `026` discards server-side shopping checkmarks. The grocery list, its note, and browser-saved checkmarks for the current run carry forward.
 3. Verify hosted email delivery for signup confirmation and password reset. Run the browser checks above and verify that a shopping list and its checks survive a reload. If an upgrade fails during the maintenance window, restore a compatible Worker and database before reopening the app to writes.
 
 ## Cloud architecture

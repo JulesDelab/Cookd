@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { units, type Unit } from "../domain/model";
-import type { PreferenceState } from "./planning";
+import type { PreferenceState, StoredPantryItem } from "./planning";
 import {
   ingredientId,
   recipeId,
@@ -50,12 +50,8 @@ export const groceryNoteWrite = groceryVersion.extend({
   note: z.string().trim().max(groceryNoteLimit),
 });
 export const groceryStateWrite = groceryVersion.extend({ state: groceryState });
-export const groceryDeductionsWrite = groceryVersion.extend({
-  subtractPantry: z.boolean(),
-});
-export const groceryCheckWrite = groceryVersion.extend({
-  key: z.string().max(44),
-  checked: z.boolean(),
+export const groceryFinishWrite = groceryVersion.extend({
+  shoppingRunId: z.uuid(),
 });
 
 export type GroceryArticle = z.input<typeof articleFields> & { id: string };
@@ -79,17 +75,28 @@ export type GroceryShoppingLine = {
   toTaste?: boolean;
   conversionTarget?: Unit;
 };
+const groceryPurchase = z.strictObject({
+  identity: z.array(z.string()).min(1).max(3),
+  amount: z.number().nonnegative().nullable(),
+  unit: z.enum(units).nullable(),
+});
+export const groceryChecks = z.record(z.string(), groceryPurchase);
+export type GroceryPurchase = z.infer<typeof groceryPurchase>;
+export type GroceryChecks = z.infer<typeof groceryChecks>;
+
+export type GroceryPurchaseInputs = {
+  items: GroceryItem[];
+  settings: PreferenceState;
+  pantry: StoredPantryItem[];
+  ingredients: Ingredient[];
+};
 export type GroceryList = {
   version: number;
+  shoppingRunId: string | null;
   items: GroceryItem[];
   note: string;
   state: GroceryState;
-  checked: string[];
-  shopping?: {
-    settings: PreferenceState;
-    ingredients: Ingredient[];
-    lines: GroceryShoppingLine[];
-  };
+  shopping?: Omit<GroceryPurchaseInputs, "items">;
 };
 
 export function groceryLineKey(itemId: string, lineId: string | null) {

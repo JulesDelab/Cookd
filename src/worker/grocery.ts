@@ -1,6 +1,5 @@
 import {
-  groceryCheckWrite,
-  groceryDeductionsWrite,
+  groceryFinishWrite,
   groceryItemWrite,
   groceryNoteWrite,
   groceryOrderWrite,
@@ -8,47 +7,45 @@ import {
   groceryStateWrite,
   groceryVersion,
   type GroceryList,
+  type GroceryPurchaseInputs,
 } from "../app/grocery";
-import { HttpError, missing, type Store } from "./database";
-import {
-  groceryPurchases,
-  matchingGroceryChecks,
-  type GrocerySnapshot,
-} from "./groceryPurchases";
+import type { Store } from "./database";
 
-function groceryView(snapshot: GrocerySnapshot) {
-  const { version, items, note, state, settings, ingredients, checks } =
-    snapshot;
-  const plan = groceryPurchases(snapshot);
-  const progress = matchingGroceryChecks(checks, plan);
-  const list: GroceryList = {
+type GrocerySnapshot = Pick<
+  GroceryList,
+  "version" | "shoppingRunId" | "note" | "state"
+> &
+  GroceryPurchaseInputs;
+
+function groceryView(snapshot: GrocerySnapshot): GroceryList {
+  const {
     version,
+    shoppingRunId,
     items,
     note,
     state,
-    checked: Object.keys(progress.matched).sort(),
+    settings,
+    ingredients,
+    pantry,
+  } = snapshot;
+  return {
+    version,
+    shoppingRunId,
+    items,
+    note,
+    state,
     ...(state === "READY"
-      ? { shopping: { settings, ingredients, lines: plan.lines } }
+      ? { shopping: { settings, ingredients, pantry } }
       : {}),
   };
-  return {
-    list,
-    progress,
-  };
 }
 
-function snapshot(store: Store) {
-  return store.call<GrocerySnapshot>("get_grocery_list");
-}
-
-async function currentForWrite(store: Store, version: number) {
-  const current = await snapshot(store);
-  if (current.version !== version)
-    throw new HttpError(
-      409,
-      "Une version plus récente existe. Chargez la dernière copie.",
-    );
-  return current;
+export function finishGroceryShopping(store: Store, payload: unknown) {
+  const { version, shoppingRunId } = groceryFinishWrite.parse(payload);
+  return writeList(store, "finish_grocery_shopping", {
+    p_version: version,
+    p_shopping_run_id: shoppingRunId,
+  });
 }
 
 async function writeList(
@@ -56,34 +53,11 @@ async function writeList(
   operation: string,
   parameters: Record<string, unknown>,
 ) {
-  return groceryView(await store.call<GrocerySnapshot>(operation, parameters))
-    .list;
+  return groceryView(await store.call<GrocerySnapshot>(operation, parameters));
 }
 
 export async function getGroceryList(store: Store) {
-  const current = await snapshot(store);
-  const { list, progress } = groceryView(current);
-  if (
-    list.state !== "READY" ||
-    progress.keep.length === Object.keys(current.checks).length
-  )
-    return list;
-  try {
-    // A stock or conversion edit can leave old purchase amounts in the saved checks.
-    return await writeList(store, "prune_grocery_checks", {
-      p_version: list.version,
-      p_keep: progress.keep,
-    });
-  } catch (error) {
-    if (!(error instanceof HttpError) || error.status !== 409) throw error;
-    return groceryView(await snapshot(store)).list;
-  }
-}
-
-export async function reconcileGroceryProgress(store: Store) {
-  // The supply write is already committed. If reconciliation fails, the next
-  // grocery read or write still compares the checks against current quantities.
-  await getGroceryList(store).catch(() => undefined);
+  return groceryView(await store.call<GrocerySnapshot>("get_grocery_list"));
 }
 
 export function saveGroceryNote(store: Store, payload: unknown) {
@@ -119,46 +93,11 @@ export function pasteGroceryItems(store: Store, payload: unknown) {
   });
 }
 
-export async function saveGroceryState(store: Store, payload: unknown) {
+export function saveGroceryState(store: Store, payload: unknown) {
   const { version, state } = groceryStateWrite.parse(payload);
-  const current = await currentForWrite(store, version);
-  const { progress } = groceryView(current);
   return writeList(store, "set_grocery_state", {
     p_version: version,
     p_state: state,
-    p_keep: progress.keep,
-  });
-}
-
-export async function saveGroceryDeductions(store: Store, payload: unknown) {
-  const { version, subtractPantry } = groceryDeductionsWrite.parse(payload);
-  const current = await currentForWrite(store, version);
-  const previouslyChecked = new Set(groceryView(current).progress.keep);
-  const plan = groceryPurchases(current, subtractPantry);
-  const keep = matchingGroceryChecks(current.checks, plan).keep.filter((key) =>
-    previouslyChecked.has(key),
-  );
-  return writeList(store, "set_grocery_deductions", {
-    p_version: version,
-    p_subtract: subtractPantry,
-    p_keep: keep,
-  });
-}
-
-export async function saveGroceryCheck(store: Store, payload: unknown) {
-  const { version, key, checked } = groceryCheckWrite.parse(payload);
-  const current = await currentForWrite(store, version);
-  if (current.state !== "READY")
-    throw new HttpError(422, "La liste doit être prête pour les achats.");
-  const plan = groceryPurchases(current);
-  const purchase = plan.purchases.get(key);
-  if (!purchase) throw missing();
-  const { matched } = matchingGroceryChecks(current.checks, plan);
-  if (checked) matched[key] = purchase;
-  else delete matched[key];
-  return writeList(store, "replace_grocery_checks", {
-    p_version: version,
-    p_checks: matched,
   });
 }
 

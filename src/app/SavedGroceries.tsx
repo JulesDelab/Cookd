@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -22,18 +23,22 @@ import { ErrorNotice, ErrorText, Loader, Modal, move } from "../ui/common";
 import { IngredientSearchInput } from "../ui/RecipeIngredientInput";
 import { QuantityControls } from "../ui/RecipeQuantity";
 import { QuantityDetails } from "../ui/QuantityDetails";
+import { RecipeActions } from "../ui/RecipeActions";
 import { RecipeReorderHandle } from "../ui/RecipeReorderHandle";
 import { ApiError, type apiClient } from "./client";
 import {
   groceryNoteLimit,
   type GroceryArticle,
+  type GroceryChecks,
   type GroceryItem,
   type GroceryItemInput,
   type GroceryList,
   type GroceryRecipe,
   type GroceryShoppingLine,
 } from "./grocery";
+import { groceryBrowserStorage } from "./groceryBrowser";
 import { parseGroceryPaste } from "./groceryPaste";
+import { groceryPurchases, retainGroceryChecks } from "./groceryPurchases";
 import type { PreferenceState } from "./planning";
 import {
   editorIngredient,
@@ -81,13 +86,16 @@ type WriteFailure = {
 };
 
 export function SavedGroceries({
+  accountId,
   request,
   ingredients,
   measures,
   saveIngredient,
   refreshIngredients,
   acceptPreferences,
+  onFooterHeightChange,
 }: {
+  accountId: string;
   request: ReturnType<typeof apiClient>;
   ingredients: Ingredient[];
   measures: Measures;
@@ -97,10 +105,20 @@ export function SavedGroceries({
   ) => Promise<Ingredient>;
   refreshIngredients: () => Promise<void>;
   acceptPreferences: (settings: PreferenceState) => void;
+  onFooterHeightChange: (height: number) => void;
 }) {
   const [list, setList] = useState<GroceryList>();
+  const [localShopping, setLocalShopping] = useState<{
+    subtractPantry: boolean;
+    plan: ReturnType<typeof groceryPurchases>;
+    checks: GroceryChecks;
+  }>();
+  const browserStorage = useMemo(
+    () => groceryBrowserStorage(accountId),
+    [accountId],
+  );
   const [loadError, setLoadError] = useState("");
-  const [retry, setRetry] = useState(0);
+  const [reload, setReload] = useState<{ ingredients: boolean }>();
   const [loading, setLoading] = useState(true);
   const [entryId, setEntryId] = useState(id);
   const [dropTarget, setDropTarget] = useState<string>();
@@ -111,18 +129,41 @@ export function SavedGroceries({
   const [noteDraft, setNoteDraft] = useState<string>();
   const [failure, setFailure] = useState<WriteFailure>();
   const [busy, setBusy] = useState(false);
+  const [finishTarget, setFinishTarget] = useState<{
+    version: number;
+    shoppingRunId: string;
+  }>();
+  const [finishError, setFinishError] = useState("");
+  const [finishConflict, setFinishConflict] = useState(false);
+  const [refreshRequired, setRefreshRequired] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const pending = useRef(false);
+  const reading = useRef(true);
   const noteId = useId();
   const modeId = useId();
   const pasteId = useId();
-  const deductionId = useId();
+  const tasteId = useId();
+  const finishId = useId();
   const ready = list?.state === "READY";
   const shopping = list?.shopping;
+  const tasteOnly = (line: GroceryShoppingLine) =>
+    line.toTaste && line.amount === null;
+  const lines = localShopping?.plan.lines ?? [];
+  const tasteLines = lines.filter(tasteOnly);
+  const mainLines = lines.filter((line) => !tasteOnly(line));
+  const checkedCount = Object.keys(localShopping?.checks ?? {}).length;
+  const progress =
+    lines.length === 0
+      ? "Aucun article à cocher."
+      : checkedCount === lines.length
+        ? "Tous les articles sont cochés."
+        : `${checkedCount} ${checkedCount > 1 ? "articles cochés" : "article coché"} sur ${lines.length}`;
+  const subtractPantry = localShopping?.subtractPantry ?? false;
   const editingNote = noteDraft !== undefined;
   const pasting = pasteDraft !== undefined;
+  const shoppingControlsDisabled = refreshRequired || busy || !!failure;
   const rowsDisabled =
-    loading || busy || !!failure || editingNote || !!quantityItem;
+    loading || shoppingControlsDisabled || editingNote || !!quantityItem;
   const searchRecipes = useCallback(
     async (query: string) => {
       const params = new URLSearchParams({ q: query });
@@ -135,18 +176,49 @@ export function SavedGroceries({
     if (shopping) acceptPreferences(shopping.settings);
   }, [shopping, acceptPreferences]);
 
+  const acceptList = useCallback(
+    (fresh: GroceryList) => {
+      const { shoppingRunId, shopping } = fresh;
+      const saved = browserStorage.progress();
+      let plan: ReturnType<typeof groceryPurchases> | undefined;
+      if (shopping && shoppingRunId) {
+        const subtractPantry = browserStorage.deductions(
+          shopping.settings.preferences.subtractPantry,
+        );
+        plan = groceryPurchases(
+          { ...shopping, items: fresh.items },
+          subtractPantry,
+        );
+        const checks = retainGroceryChecks(
+          saved?.runId === shoppingRunId ? saved.checks : {},
+          plan.purchases,
+        );
+        browserStorage.saveProgress(shoppingRunId, checks);
+        setLocalShopping({ subtractPantry, plan, checks });
+      } else {
+        if (saved && shoppingRunId && saved.runId !== shoppingRunId)
+          browserStorage.saveProgress(shoppingRunId, {});
+        setLocalShopping(undefined);
+      }
+      setList(fresh);
+      setRefreshRequired(false);
+      return plan;
+    },
+    [browserStorage],
+  );
+
   useEffect(() => {
     let current = true;
     setLoadError("");
     void Promise.all([
       request<GroceryList>("grocery-list"),
-      retry ? refreshIngredients() : undefined,
+      reload?.ingredients ? refreshIngredients() : undefined,
     ])
       .then(
         ([fresh]) => {
           if (current) {
-            setList(fresh);
-            if (retry) setAnnouncement("Liste actualisée.");
+            acceptList(fresh);
+            if (reload) setAnnouncement("Liste actualisée.");
           }
         },
         (error: unknown) => {
@@ -154,20 +226,54 @@ export function SavedGroceries({
         },
       )
       .finally(() => {
-        if (current) setLoading(false);
+        if (current) {
+          reading.current = false;
+          setLoading(false);
+        }
       });
     return () => {
       current = false;
     };
-  }, [request, retry, refreshIngredients]);
+  }, [request, reload, refreshIngredients, acceptList]);
 
-  function refresh() {
-    if (loading || pending.current || editingNote || quantityItem || failure)
-      return;
-    setLoading(true);
-    setAnnouncement("");
-    setRetry((current) => current + 1);
-  }
+  const refresh = useCallback(
+    (ingredients: boolean) => {
+      if (
+        reading.current ||
+        pending.current ||
+        editingNote ||
+        quantityItem ||
+        pasting ||
+        failure ||
+        finishTarget
+      )
+        return;
+      reading.current = true;
+      setLoading(true);
+      setAnnouncement("");
+      setReload({ ingredients });
+    },
+    [editingNote, quantityItem, pasting, failure, finishTarget],
+  );
+
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "visible") refresh(false);
+    };
+    window.addEventListener("focus", onReturn);
+    window.addEventListener("pageshow", onReturn);
+    document.addEventListener("visibilitychange", onReturn);
+    return () => {
+      window.removeEventListener("focus", onReturn);
+      window.removeEventListener("pageshow", onReturn);
+      document.removeEventListener("visibilitychange", onReturn);
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (finishConflict && !loading && !loadError)
+      focusControl(ready ? finishId : modeId);
+  }, [finishConflict, loading, loadError, ready, finishId, modeId]);
 
   function closeQuantity() {
     if (pending.current || !quantityItem) return;
@@ -194,7 +300,10 @@ export function SavedGroceries({
   async function finish(
     work: (version: number) => Promise<GroceryList>,
     message: string,
-    onSaved?: (fresh: GroceryList) => void,
+    onSaved?: (
+      fresh: GroceryList,
+      plan: ReturnType<typeof groceryPurchases> | undefined,
+    ) => void,
   ) {
     if (!list || pending.current) return;
     pending.current = true;
@@ -203,9 +312,9 @@ export function SavedGroceries({
     setAnnouncement("");
     try {
       const fresh = await work(list.version);
-      setList(fresh);
+      const plan = acceptList(fresh);
       setAnnouncement(message);
-      onSaved?.(fresh);
+      onSaved?.(fresh, plan);
     } catch (error) {
       setFailure({
         message: errorMessage(error),
@@ -216,6 +325,81 @@ export function SavedGroceries({
       pending.current = false;
       setBusy(false);
     }
+  }
+
+  function closeFinish() {
+    if (pending.current) return;
+    setFinishTarget(undefined);
+    setFinishError("");
+    focusControl(finishId);
+  }
+
+  async function finishShopping() {
+    if (!finishTarget || pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setFinishError("");
+    try {
+      const fresh = await request<GroceryList>(
+        "grocery-list/finish",
+        "POST",
+        finishTarget,
+      );
+      acceptList(fresh);
+      setFinishTarget(undefined);
+      setAnnouncement("Achats terminés.");
+      focusControl(modeId);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setFinishTarget(undefined);
+        setFinishConflict(true);
+        setRefreshRequired(true);
+        reading.current = true;
+        setLoading(true);
+        setReload({ ingredients: false });
+      } else {
+        setFinishError(errorMessage(error));
+      }
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
+  function changeCheck(key: string, checked: boolean) {
+    if (shoppingControlsDisabled || !localShopping || !list?.shoppingRunId)
+      return;
+    const purchase = localShopping.plan.purchases.get(key);
+    if (!purchase) return;
+    const checks = { ...localShopping.checks };
+    if (checked) checks[key] = purchase;
+    else delete checks[key];
+    browserStorage.saveChecks(list.shoppingRunId, checks);
+    setLocalShopping({ ...localShopping, checks });
+  }
+
+  function changeDeductions() {
+    if (
+      shoppingControlsDisabled ||
+      !localShopping ||
+      !shopping ||
+      !list?.shoppingRunId
+    )
+      return;
+    const subtractPantry = !localShopping.subtractPantry;
+    const plan = groceryPurchases(
+      { ...shopping, items: list.items },
+      subtractPantry,
+    );
+    const checks = retainGroceryChecks(localShopping.checks, plan.purchases);
+    browserStorage.saveDeductions(subtractPantry);
+    browserStorage.saveChecks(list.shoppingRunId, checks);
+    setLocalShopping({ subtractPantry, plan, checks });
+    setAnnouncement(
+      subtractPantry
+        ? "Les provisions sont soustraites."
+        : "Les quantités complètes sont affichées.",
+    );
   }
 
   function writeItem(
@@ -273,9 +457,10 @@ export function SavedGroceries({
   }
 
   function changeState() {
-    if (!list || rowsDisabled) return;
+    if (!list || rowsDisabled || pending.current) return;
     const state = ready ? "EDIT" : "READY";
     setPasteError("");
+    setFinishConflict(false);
     void finish(
       (version) =>
         request<GroceryList>("grocery-list/state", "PUT", { version, state }),
@@ -289,9 +474,8 @@ export function SavedGroceries({
   function renderCheck(line: GroceryShoppingLine) {
     const { key, label, unit, toBuy, conversionTarget } = line;
     const control = checkId(key);
-    const amount = line.toTaste
-      ? "Au goût"
-      : line.amount === null || unit === null
+    const amount =
+      line.amount === null || unit === null
         ? ""
         : `${displayNumber(line.amount)} ${unitLabel(unit, line.amount)}`;
     const expected = conversionTarget
@@ -303,21 +487,9 @@ export function SavedGroceries({
           <input
             id={control}
             type="checkbox"
-            checked={list?.checked.includes(key) ?? false}
-            disabled={rowsDisabled}
-            onChange={(event) => {
-              const checked = event.target.checked;
-              void finish(
-                (version) =>
-                  request<GroceryList>("grocery-list/checks", "PUT", {
-                    version,
-                    key,
-                    checked,
-                  }),
-                checked ? "Article coché." : "Article décoché.",
-                () => focusControl(control),
-              );
-            }}
+            checked={!!localShopping?.checks[key]}
+            disabled={shoppingControlsDisabled}
+            onChange={(event) => changeCheck(key, event.target.checked)}
           />
           <span className="grocery-check-name">{label}</span>
           {amount && (
@@ -340,6 +512,9 @@ export function SavedGroceries({
                   </strong>
                 </>
               )}
+              {line.toTaste && (
+                <span className="grocery-taste-note"> + au goût</span>
+              )}
             </span>
           )}
         </label>
@@ -360,8 +535,8 @@ export function SavedGroceries({
                 await finish(
                   () => request<GroceryList>("grocery-list"),
                   "Conversion enregistrée.",
-                  (fresh) => {
-                    const merged = fresh.shopping?.lines.find(
+                  (_, plan) => {
+                    const merged = plan?.lines.find(
                       (item) =>
                         item.ingredientId === expected.id &&
                         item.amount !== null,
@@ -586,7 +761,7 @@ export function SavedGroceries({
             unit: line.unit ?? "piece",
           })),
         },
-        { recipeId, includedInShopping: false, inputDraft: null, scaling },
+        { recipeId, inputDraft: null, scaling },
         measures,
         ingredients,
       );
@@ -733,40 +908,25 @@ export function SavedGroceries({
           </div>
         )}
       </div>
+      {ready && list.note && <p className="grocery-note-text">{list.note}</p>}
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      <ErrorNotice message={loadError} onRetry={refresh} />
+      <ErrorNotice
+        message={loadError}
+        onRetry={() => refresh(!refreshRequired)}
+      />
+      {finishConflict && !loading && !loadError && (
+        <p className="notice warning" role="status">
+          La liste a changé sur un autre appareil. La dernière version est
+          affichée.
+        </p>
+      )}
       {!list && !loadError && (
         <Loader label="Chargement de votre liste d’épicerie" />
       )}
       {list && (
         <>
-          {shopping && (
-            <label className="check-label grocery-deductions">
-              <input
-                id={deductionId}
-                type="checkbox"
-                checked={shopping.settings.preferences.subtractPantry}
-                disabled={rowsDisabled}
-                onChange={(event) => {
-                  const subtractPantry = event.target.checked;
-                  void finish(
-                    (version) =>
-                      request<GroceryList>("grocery-list/deductions", "PUT", {
-                        version,
-                        subtractPantry,
-                      }),
-                    subtractPantry
-                      ? "Les provisions sont soustraites."
-                      : "Les quantités complètes sont affichées.",
-                    () => focusControl(deductionId),
-                  );
-                }}
-              />
-              Soustraire les provisions
-            </label>
-          )}
           <ol
             className="cookbook-editor-list grocery-items"
             data-ready={ready}
@@ -774,7 +934,7 @@ export function SavedGroceries({
             aria-busy={busy}
           >
             {ready
-              ? shopping?.lines.map(renderCheck)
+              ? mainLines.map(renderCheck)
               : list.items.map((item, index) =>
                   "recipeId" in item
                     ? renderRecipe(item, index)
@@ -793,85 +953,166 @@ export function SavedGroceries({
                 true,
               )}
           </ol>
+          {tasteLines.length > 0 && (
+            <details className="grocery-taste">
+              <summary id={tasteId} className="text-button">
+                Au goût ({tasteLines.length})
+              </summary>
+              <ol
+                className="cookbook-editor-list grocery-items"
+                data-ready="true"
+                aria-labelledby={tasteId}
+                aria-busy={busy}
+              >
+                {tasteLines.map(renderCheck)}
+              </ol>
+            </details>
+          )}
           {ready && !list.items.length && <p>Votre liste est vide.</p>}
           {!pasting && <ErrorText>{pasteError}</ErrorText>}
           {!editingNote && !quantityItem && !pasting && feedback}
-          {(!ready || list.note) && (
+          {!ready && (
             <section
               className="grocery-note"
               aria-labelledby={noteId + "-heading"}
             >
               <h2 id={noteId + "-heading"}>Note de la liste</h2>
-              {ready ? (
-                <p className="grocery-note-text">{list.note}</p>
-              ) : (
-                <form
-                  aria-busy={busy}
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    if (
-                      noteDraft === undefined ||
-                      failure?.conflict ||
-                      busy ||
-                      noteDraft.trim().length > groceryNoteLimit ||
-                      noteDraft.trim() === list.note
-                    )
-                      return;
-                    void finish(
-                      (version) =>
-                        request<GroceryList>("grocery-list", "PATCH", {
-                          version,
-                          note: noteDraft.trim(),
-                        }),
-                      "Note enregistrée.",
-                      () => {
-                        setNoteDraft(undefined);
-                        focusControl(noteId);
-                      },
-                    );
-                  }}
-                >
-                  <textarea
-                    id={noteId}
-                    aria-labelledby={noteId + "-heading"}
-                    rows={1}
-                    placeholder="Rappels pour vos achats…"
-                    maxLength={groceryNoteLimit}
-                    value={noteDraft ?? list.note}
-                    readOnly={loading || busy || !!quantityItem || !!failure}
-                    onChange={(event) => setNoteDraft(event.target.value)}
-                  />
-                  {editingNote && (
-                    <>
-                      {feedback}
-                      <div className="grocery-actions">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={closeNote}
-                        >
-                          Annuler
-                        </button>
-                        <button
-                          type="submit"
-                          className="grocery-save"
-                          disabled={
-                            busy ||
-                            !!failure ||
-                            noteDraft.trim().length > groceryNoteLimit ||
-                            noteDraft.trim() === list.note
-                          }
-                        >
-                          Enregistrer
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </form>
-              )}
+              <form
+                aria-busy={busy}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (
+                    noteDraft === undefined ||
+                    failure?.conflict ||
+                    busy ||
+                    noteDraft.trim().length > groceryNoteLimit ||
+                    noteDraft.trim() === list.note
+                  )
+                    return;
+                  void finish(
+                    (version) =>
+                      request<GroceryList>("grocery-list", "PATCH", {
+                        version,
+                        note: noteDraft.trim(),
+                      }),
+                    "Note enregistrée.",
+                    () => {
+                      setNoteDraft(undefined);
+                      focusControl(noteId);
+                    },
+                  );
+                }}
+              >
+                <textarea
+                  id={noteId}
+                  aria-labelledby={noteId + "-heading"}
+                  rows={1}
+                  placeholder="Rappels pour vos achats…"
+                  maxLength={groceryNoteLimit}
+                  value={noteDraft ?? list.note}
+                  readOnly={loading || busy || !!quantityItem || !!failure}
+                  onChange={(event) => setNoteDraft(event.target.value)}
+                />
+                {editingNote && (
+                  <>
+                    {feedback}
+                    <div className="grocery-actions">
+                      <button type="button" disabled={busy} onClick={closeNote}>
+                        Annuler
+                      </button>
+                      <button
+                        type="submit"
+                        className="grocery-save"
+                        disabled={
+                          busy ||
+                          !!failure ||
+                          noteDraft.trim().length > groceryNoteLimit ||
+                          noteDraft.trim() === list.note
+                        }
+                      >
+                        Enregistrer
+                      </button>
+                    </div>
+                  </>
+                )}
+              </form>
             </section>
           )}
+          {ready && localShopping && (
+            <RecipeActions
+              className="grocery-footer"
+              onHeightChange={onFooterHeightChange}
+            >
+              <span className="grocery-footer-status">
+                <strong>Liste prête pour les achats</strong>
+                <small role="status">{progress}</small>
+              </span>
+              <div className="actions">
+                <button
+                  type="button"
+                  className="text-button grocery-deductions"
+                  aria-pressed={subtractPantry}
+                  disabled={shoppingControlsDisabled}
+                  onClick={changeDeductions}
+                >
+                  <span className="grocery-deductions-track" aria-hidden="true">
+                    <span className="grocery-deductions-thumb" />
+                  </span>
+                  Déduire les provisions
+                </button>
+                <button
+                  type="button"
+                  id={finishId}
+                  className="primary grocery-finish"
+                  aria-haspopup="dialog"
+                  disabled={rowsDisabled}
+                  onClick={() => {
+                    if (!list.shoppingRunId) return;
+                    setFinishConflict(false);
+                    setFinishTarget({
+                      version: list.version,
+                      shoppingRunId: list.shoppingRunId,
+                    });
+                  }}
+                >
+                  Terminer les achats
+                </button>
+              </div>
+            </RecipeActions>
+          )}
         </>
+      )}
+      {finishTarget && (
+        <Modal
+          title="Terminer les achats ?"
+          className="cookbook-dialog"
+          onClose={closeFinish}
+        >
+          <p>
+            Les cases seront décochées. Votre liste et votre note seront
+            conservées pour la prochaine fois.
+          </p>
+          <ErrorText>{finishError}</ErrorText>
+          <div className="actions" aria-busy={busy}>
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              data-autofocus
+              onClick={closeFinish}
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void finishShopping()}
+            >
+              {finishError ? "Réessayer" : "Terminer les achats"}
+            </button>
+          </div>
+        </Modal>
       )}
       {pasting && (
         <Modal

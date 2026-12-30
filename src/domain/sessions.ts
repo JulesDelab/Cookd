@@ -26,11 +26,9 @@ export type CookingRecipe = Pick<
 >;
 export function newSession(
   recipe: Pick<CookingRecipe, "id" | "portions">,
-  includedInShopping = false,
 ): CookingSession {
   return {
     recipeId: recipe.id,
-    includedInShopping,
     scaling: { method: "portions", portions: recipe.portions! },
     inputDraft: null,
   };

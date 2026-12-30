@@ -1,25 +1,20 @@
 import {
   groceryLineKey,
-  type GroceryList,
+  type GroceryChecks,
+  type GroceryPurchase,
+  type GroceryPurchaseInputs,
   type GroceryShoppingLine,
-} from "../app/grocery";
-import type { PreferenceState, StoredPantryItem } from "../app/planning";
-import type { Ingredient as StoredIngredient } from "../app/schema";
+} from "./grocery";
 import type { Ingredient, Quantity, Unit } from "../domain/model";
-import { quantityDifference, quantityTotal } from "../domain/shopping";
 import {
   conversionFactor,
   conversionTo,
+  quantityDifference,
   quantityGroupUnit,
+  quantityTotal,
 } from "../domain/units";
 
-type Purchase = {
-  identity: string[];
-  unit: Unit | null;
-  amount: number | null;
-};
-
-type Requirement = Purchase & {
+type Requirement = GroceryPurchase & {
   key: string;
   label: string;
   ingredientId: string | null;
@@ -35,17 +30,7 @@ type ShoppingGroup = {
   sources: Source[];
 };
 
-export type GrocerySnapshot = Pick<
-  GroceryList,
-  "version" | "items" | "note" | "state"
-> & {
-  checks: Record<string, Purchase>;
-  settings: PreferenceState;
-  pantry: StoredPantryItem[];
-  ingredients: StoredIngredient[];
-};
-
-function requirements(items: GrocerySnapshot["items"]): Requirement[] {
+function requirements(items: GroceryPurchaseInputs["items"]): Requirement[] {
   return items.flatMap<Requirement>((item) =>
     "recipeId" in item
       ? item.recipe.ingredients.map((line) => ({
@@ -71,7 +56,7 @@ function requirements(items: GrocerySnapshot["items"]): Requirement[] {
 }
 
 export function groceryPurchases(
-  { items, pantry, ingredients, settings }: GrocerySnapshot,
+  { items, pantry, ingredients, settings }: GroceryPurchaseInputs,
   subtractPantry = settings.preferences.subtractPantry,
 ) {
   const definitions = new Map<string, Ingredient>(
@@ -79,6 +64,7 @@ export function groceryPurchases(
   );
   const { measures } = settings.preferences;
   const groups = new Map<string, ShoppingGroup>();
+  const measuredIngredients = new Set<string>();
   for (const source of requirements(items)) {
     const ingredient = source.ingredientId
       ? definitions.get(source.ingredientId)
@@ -97,6 +83,7 @@ export function groceryPurchases(
       }
       key = `${ingredient.id}:${unit}`;
       identity = [ingredient.id];
+      measuredIngredients.add(ingredient.id);
     } else if (source.toTaste && source.ingredientId) {
       key = `${source.ingredientId}:taste`;
       identity = [source.ingredientId, "taste"];
@@ -126,7 +113,7 @@ export function groceryPurchases(
   }
 
   const lines: GroceryShoppingLine[] = [];
-  const purchases = new Map<string, Purchase>();
+  const purchases = new Map<string, GroceryPurchase>();
   const firstUnit = new Map<string, Unit>();
   for (const {
     key,
@@ -136,6 +123,13 @@ export function groceryPurchases(
     sources,
   } of groups.values()) {
     const first = sources[0];
+    if (
+      first.toTaste &&
+      first.ingredientId &&
+      measuredIngredients.has(first.ingredientId)
+    )
+      continue;
+
     const sameUnit = sources.every(({ unit }) => unit === first.unit);
     const unit = sameUnit ? first.unit : canonical;
     const amount =
@@ -147,11 +141,16 @@ export function groceryPurchases(
             ),
           );
     let toBuy = amount;
+    let toTaste = first.toTaste;
     let conversionTarget: Unit | undefined;
     if (ingredient && toBuy !== null && unit !== null) {
       const previous = firstUnit.get(ingredient.id);
-      if (previous === undefined) firstUnit.set(ingredient.id, unit);
-      else if (conversionFactor(unit, previous, ingredient, measures) === null)
+      if (previous === undefined) {
+        firstUnit.set(ingredient.id, unit);
+        toTaste = groups.has(`${ingredient.id}:taste`);
+      } else if (
+        conversionFactor(unit, previous, ingredient, measures) === null
+      )
         conversionTarget = previous;
 
       for (const lot of stock.get(ingredient.id) ?? []) {
@@ -174,7 +173,7 @@ export function groceryPurchases(
       amount,
       unit,
       toBuy,
-      ...(first.toTaste ? { toTaste: true } : {}),
+      ...(toTaste ? { toTaste: true } : {}),
       ...(conversionTarget ? { conversionTarget } : {}),
     });
     purchases.set(key, {
@@ -183,10 +182,10 @@ export function groceryPurchases(
       unit: toBuy ? canonical : null,
     });
   }
-  return { lines, purchases, groups };
+  return { lines, purchases };
 }
 
-function sameIdentity(a: Purchase, b: Purchase) {
+function sameIdentity(a: GroceryPurchase, b: GroceryPurchase) {
   return (
     a.identity.length === b.identity.length &&
     a.identity.every((part, index) => part === b.identity[index])
@@ -199,53 +198,22 @@ function sameAmount(a: number | null, b: number | null) {
   );
 }
 
-function matchesLegacy(
-  sources: Source[],
-  amount: number | null,
-  checks: GrocerySnapshot["checks"],
-) {
-  const values = [];
-  for (const source of sources) {
-    const saved = checks[source.key];
-    if (
-      !saved ||
-      !sameIdentity(source, saved) ||
-      (saved.amount !== null && saved.amount > 0 && saved.unit !== source.unit)
-    )
-      return false;
-    values.push(saved.amount === null ? null : saved.amount * source.factor);
-  }
-  return amount === null
-    ? values.every((value) => value === null)
-    : values.every((value) => value !== null) &&
-        sameAmount(amount, quantityTotal(values as number[]));
+function sameGroceryPurchase(current: GroceryPurchase, saved: GroceryPurchase) {
+  return (
+    current.unit === saved.unit &&
+    sameIdentity(current, saved) &&
+    sameAmount(current.amount, saved.amount)
+  );
 }
 
-export function matchingGroceryChecks(
-  checks: GrocerySnapshot["checks"],
-  { groups, purchases }: ReturnType<typeof groceryPurchases>,
-) {
-  const keep: string[] = [];
-  const matched: GrocerySnapshot["checks"] = {};
-  for (const [key, current] of purchases) {
-    const saved = checks[key];
-    if (
-      saved &&
-      current.unit === saved.unit &&
-      sameIdentity(current, saved) &&
-      sameAmount(current.amount, saved.amount)
-    ) {
-      keep.push(key);
-      matched[key] = current;
-    } else if (!saved) {
-      // Older versions checked each source separately. A merged line is checked
-      // only if all its sources were checked for the same total purchase amount.
-      const { sources } = groups.get(key)!;
-      if (matchesLegacy(sources, current.amount, checks)) {
-        keep.push(...sources.map((source) => source.key));
-        matched[key] = current;
-      }
-    }
-  }
-  return { keep, matched };
+export function retainGroceryChecks(
+  checks: GroceryChecks,
+  purchases: ReadonlyMap<string, GroceryPurchase>,
+): GroceryChecks {
+  return Object.fromEntries(
+    Object.entries(checks).filter(([key, saved]) => {
+      const purchase = purchases.get(key);
+      return purchase && sameGroceryPurchase(purchase, saved);
+    }),
+  );
 }

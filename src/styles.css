@@ -1778,8 +1778,7 @@ main:has(> .cookbook) {
 }
 .cookbook-draft-title strong,
 .cookbook-draft-title small,
-.cookbook-draft-status strong,
-.cookbook-draft-status small {
+:is(.cookbook-draft-status, .grocery-footer-status) :is(strong, small) {
   display: block;
 }
 .cookbook-draft-title strong {
@@ -1788,7 +1787,7 @@ main:has(> .cookbook) {
   text-overflow: ellipsis;
 }
 .cookbook-draft-title small,
-.cookbook-draft-status small {
+:is(.cookbook-draft-status, .grocery-footer-status) small {
   font-size: 0.75em;
 }
 .cookbook-heading {
@@ -1857,6 +1856,7 @@ main:has(> .cookbook) {
   resize: none;
 }
 .grocery-note-text {
+  margin-block: 0 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1902,15 +1902,31 @@ main:has(> .cookbook) {
   min-height: 44px;
   overflow-wrap: anywhere;
 }
+.grocery-items[data-ready="true"] {
+  --grocery-checkbox-column: 42px;
+  --grocery-column-gap: 12px;
+}
 .grocery-items[data-ready="true"] > li {
+  position: relative;
   grid-template-columns: minmax(0, 1fr);
   row-gap: 0;
 }
+.grocery-items[data-ready="true"] > li::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: var(--grocery-checkbox-column);
+  border-inline-start: 1px solid var(--line);
+  pointer-events: none;
+}
 .grocery-check {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) fit-content(55%);
+  grid-template-columns:
+    var(--grocery-checkbox-column) minmax(0, 1fr)
+    fit-content(55%);
   align-items: center;
-  gap: 6px;
+  align-self: stretch;
+  column-gap: var(--grocery-column-gap);
   min-height: 44px;
   padding: 0;
   font: inherit;
@@ -1919,6 +1935,7 @@ main:has(> .cookbook) {
 }
 .grocery-check input {
   justify-self: center;
+  margin: 0;
 }
 .grocery-check-name {
   padding-inline: 2px;
@@ -1938,7 +1955,9 @@ main:has(> .cookbook) {
   color: var(--green);
 }
 .grocery-check-conversion {
-  margin-inline-start: 34px;
+  margin-inline-start: calc(
+    var(--grocery-checkbox-column) + var(--grocery-column-gap)
+  );
 }
 .grocery-check-conversion .ingredient-conversion {
   margin: 0;
@@ -1947,8 +1966,64 @@ main:has(> .cookbook) {
 .grocery-check-conversion .ingredient-conversion > p {
   display: none;
 }
-.grocery-deductions {
+.grocery-footer > .actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.grocery-footer button {
+  overflow-wrap: anywhere;
+}
+.cookbook .grocery-deductions.text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: inherit;
+  font-size: 0.9em;
+  font-style: normal;
+  justify-self: end;
+  text-align: start;
+}
+.grocery-deductions-track {
+  display: flex;
+  flex: 0 0 38px;
+  align-items: center;
+  justify-content: flex-start;
+  height: 22px;
+  padding: 2px;
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: transparent;
+}
+.grocery-deductions-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.grocery-deductions[aria-pressed="true"] .grocery-deductions-track {
+  justify-content: flex-end;
+  border-color: var(--green);
+  background: var(--green);
+}
+.grocery-deductions[aria-pressed="true"] .grocery-deductions-thumb {
+  background: var(--paper);
+}
+.grocery-taste {
+  border: 0;
+  padding: 0;
+}
+.grocery-taste > summary {
+  align-content: center;
   width: fit-content;
+}
+.grocery-taste-note {
+  display: inline-block;
+  margin-inline-start: 0.25em;
+  color: var(--muted);
+  font-size: 0.9em;
+  white-space: nowrap;
 }
 .grocery-feedback {
   margin-block: 8px;
@@ -2435,7 +2510,7 @@ html:has(.cooking-timer-tray) {
     gap: 4px 10px;
     padding: 7px 10px;
   }
-  .cookbook-draft-status small {
+  :is(.cookbook-draft-status, .grocery-footer-status) small {
     line-height: 1.3;
   }
   .recipe-action-bar > .actions {

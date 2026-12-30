@@ -27,7 +27,7 @@ If saving fails, **Télécharger une copie du brouillon (JSON)** downloads the c
 
 Pantry tracking is independent of the ingredient picker. Measured quantities can be unknown or zero, and an ingredient can also have a qualitative availability. A missing entry means the ingredient is untracked.
 
-Sessions scale recipes by portions or by a target amount for one measured ingredient. Shopping combines compatible units across included recipes and can deduct measured stock once from the total. Incomplete scaling input and unresolved conversions are flagged. A shopping check captures the result for an ingredient and unit. It appears checked when the required quantity, shortage, stock certainty and package count match that result. Checking leaves pantry stock intact.
+Sessions scale recipes by portions or by a target amount for one measured ingredient. The grocery list stores articles, recipe rows, their order, and a note. During shopping, the browser combines compatible quantities and can deduct measured stock once from the total. Checkmarks are stored in the browser for the current shopping run and are kept while the purchase identity and amount match. Finishing shopping starts a new run and returns the list to edit mode.
 
 ## Preparation and display
 

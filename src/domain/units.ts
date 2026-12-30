@@ -16,6 +16,29 @@ type Conversion =
       unit: Unit;
     };
 export const clean = (n: number) => Number(n.toPrecision(12));
+
+// Sum the unrounded conversions before comparing totals. Compensate for
+// small terms that would otherwise be lost when added to a much larger one.
+export function quantityTotal(values: number[]) {
+  let sum = 0,
+    correction = 0;
+  for (const value of values) {
+    const term = value - correction;
+    const next = sum + term;
+    correction = next - sum - term;
+    sum = next;
+  }
+  return sum;
+}
+
+// Compare at the scale of the actual operands, without a fixed minimum amount.
+export function quantityDifference(a: number, b: number) {
+  const delta = a - b;
+  return Math.abs(delta) <= 8 * Number.EPSILON * Math.max(a, b)
+    ? 0
+    : Number(delta.toPrecision(15));
+}
+
 export type Measures = Kitchen["preferences"]["measures"];
 export const householdUnit = (unit: Unit): unit is "cup" | "tbsp" | "tsp" =>
   unit === "cup" || unit === "tbsp" || unit === "tsp";
@@ -163,21 +186,6 @@ export function calculationQuantity(
   return "error" in converted && converted.error === "missing-definition"
     ? initial(q, allowZero)
     : converted;
-}
-export function preferredPurchase(ingredient: Ingredient, measures: Measures) {
-  const converted =
-    ingredient.packageAmount !== null
-      ? convertQuantity(
-          {
-            amount: ingredient.packageAmount,
-            unit: ingredient.defaultUnit,
-          },
-          false,
-          measures,
-          ingredient,
-        )
-      : { error: "missing-definition" as const, unit: "package" as const };
-  return { unit: "package" as const, converted };
 }
 export function rateSpecification(
   ingredient: Ingredient,

@@ -15,10 +15,7 @@ import {
 } from "../src/domain/display";
 import { fullBackup } from "../src/domain/backup";
 import { validateKitchen } from "../src/domain/validation";
-import { shopping } from "../src/domain/shopping";
-import { shoppingText } from "../src/domain/shoppingText";
-import { newSession, resolveSession } from "../src/domain/sessions";
-import { fixture, stock } from "./fixtures";
+import { fixture } from "./fixtures";
 
 const defaults = { quantityIncrement: 5, temperatureIncrement: 5 } as const;
 
@@ -164,42 +161,4 @@ test("the rescue export preserves display preferences and the active draft", () 
   const backup = JSON.parse(JSON.stringify(fullBackup(kitchen)));
   assert.deepEqual(backup.data.preferences, kitchen.preferences);
   assert.deepEqual(backup.data.draft, kitchen.draft);
-});
-
-test("rounded grocery exports do not change scaling, coverage, shortage or purchase calculations", () => {
-  const kitchen = fixture();
-  kitchen.recipes[0].ingredients[0].amount = 123;
-  kitchen.recipes[0].portions = 1.27;
-  kitchen.selection = [newSession(kitchen.recipes[0], true)];
-  kitchen.pantry = [stock(79)];
-  const source = structuredClone(kitchen);
-  const exact = shopping(kitchen);
-  const scale = resolveSession(kitchen.recipes[0], kitchen.selection[0]);
-  const text = shoppingText(kitchen);
-  assert.match(text, /1,3 portions/);
-  assert.match(
-    text,
-    /45 g à prévoir \(besoin : 125 g, provisions comptées : 80 g\)/,
-  );
-  assert.match(text, /1 × emballage habituel; reste prévu : 155 g/);
-  assert.doesNotMatch(text, /≈|Valeur arrondie|Valeur exacte/);
-  assert.deepEqual(kitchen, source);
-  kitchen.preferences.rounding = {
-    quantityIncrement: 25,
-    temperatureIncrement: 25,
-  };
-  kitchen.preferences.temperatureDisplay = "F";
-  assert.deepEqual(shopping(kitchen), exact);
-  assert.deepEqual(
-    resolveSession(kitchen.recipes[0], kitchen.selection[0]),
-    scale,
-  );
-  assert.equal(exact.rows[0].shortage, 44);
-  assert.equal(exact.rows[0].purchaseCount, 1);
-  assert.equal(exact.rows[0].remaining, 156);
-  assert.match(
-    shoppingText(kitchen),
-    /50 g à prévoir \(besoin : 125 g, provisions comptées : 75 g\)/,
-  );
-  assert.deepEqual({ ...kitchen, preferences: source.preferences }, source);
 });

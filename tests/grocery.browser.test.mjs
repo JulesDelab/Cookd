@@ -633,10 +633,10 @@ test(
     await signUp(other, testAccount("Autre épicerie test"));
     assert.deepEqual(await other.api("grocery-list"), {
       version: 0,
+      shoppingRunId: null,
       items: [],
       note: "",
       state: "EDIT",
-      checked: [],
     });
 
     await phone.fill(name, "Lai");
@@ -855,10 +855,9 @@ for (const [device, width] of [
     async (t) => {
       const newPage = await launchBrowser(t);
       const page = await newPage(width, device === "mobile");
-      const other = await newPage(
-        device === "mobile" ? 1260 : 390,
-        device !== "mobile",
-      );
+      const other = await (
+        await launchBrowser(t)
+      )(device === "mobile" ? 1260 : 390, device !== "mobile");
       const account = testAccount("Liste " + device);
       const entry = ".grocery-items [data-entry] input";
       const options = ".grocery-items [data-entry] [role=option]";
@@ -878,6 +877,8 @@ for (const [device, width] of [
       const milk = await ingredient("Lait", "ml");
       const flour = await ingredient("Farine", "g");
       const salt = await ingredient("Sel", "g");
+      const pepper = await ingredient("Poivre", "g");
+      const paprika = await ingredient("Paprika", "g");
       const aubergines = await ingredient("Aubergines", "piece");
       const ambiguous1 = await ingredient("Cacao", "g");
       const ambiguous2 = await ingredient("Cacao", "piece");
@@ -889,6 +890,8 @@ for (const [device, width] of [
           id: crypto.randomUUID(),
           title,
           portions,
+          prepMinutes: "",
+          cookMinutes: "",
           notes: "",
           favourite: false,
           ingredients: [
@@ -923,6 +926,15 @@ for (const [device, width] of [
             kind: "amount",
             amount: "1",
             unit: "piece",
+          });
+        }
+        for (const spice of withAubergines ? [pepper, paprika] : [aubergines]) {
+          form.ingredients.push({
+            id: crypto.randomUUID(),
+            ingredientId: spice.id,
+            kind: "taste",
+            amount: "",
+            unit: spice.defaultUnit,
           });
         }
         const draft = { form, base: null };
@@ -1103,6 +1115,7 @@ for (const [device, width] of [
 
       const note = ".grocery-note textarea";
       const noteText = "Vérifier les fruits\nAcheter du lait";
+      const modeButton = ".grocery-heading-actions .text-button";
       const noteHeight = () =>
         page.evaluate(
           (selector) =>
@@ -1110,6 +1123,25 @@ for (const [device, width] of [
           note,
         );
       await fieldValue(page, note, "");
+      await page.click("Liste prête", modeButton);
+      await page.text("Modifier la liste", modeButton);
+      assert.equal(
+        await page.evaluate(() =>
+          document.querySelector(".grocery-note, .grocery-note-text"),
+        ),
+        null,
+      );
+      await page.click("Modifier la liste", modeButton);
+      await fieldValue(page, note, "");
+      assert.ok(
+        await page.evaluate(
+          (note) =>
+            document.querySelector(".grocery-items").getBoundingClientRect()
+              .bottom <=
+            document.querySelector(note).getBoundingClientRect().top,
+          note,
+        ),
+      );
       const oneLine = await noteHeight();
       assert.equal(
         await page.evaluate(
@@ -1143,13 +1175,14 @@ for (const [device, width] of [
       await fieldValue(page, note, noteText);
 
       const toggle = ".grocery-deductions";
+      const tasteSection = ".grocery-taste";
+      const tasteSummary = tasteSection + " summary";
       const shoppingRow = (key) => `[data-shopping-key="${key}"]`;
       const milkKey = `${milk.id}:ml`;
       const milkPurchase = shoppingRow(milkKey);
       const auberginesCount = shoppingRow(`${aubergines.id}:piece`);
       const auberginesWeight = shoppingRow(`${aubergines.id}:g`);
       const toothpastePurchase = shoppingRow(toothpaste.id);
-      const modeButton = ".grocery-heading-actions .text-button";
       const fullMilk = (1000).toLocaleString("fr-CA") + " ml";
       const rowStyle = (selector, ready) =>
         page.evaluate(
@@ -1177,6 +1210,99 @@ for (const [device, width] of [
       await page.text("Modifier la liste", modeButton);
       await page.text("Aubergines", auberginesCount);
       await page.text("4 unités", auberginesCount);
+      await page.text("+ au goût", auberginesCount + " .grocery-taste-note");
+      await page.text(
+        "Dentifrice",
+        ".grocery-items[aria-label] " + toothpastePurchase,
+      );
+      await page.text("Au goût (3)", tasteSummary);
+      const footerProgress = ".grocery-footer-status [role=status]";
+      const purchaseCount = await page.evaluate(
+        () =>
+          document.querySelectorAll(".grocery-items input[type=checkbox]")
+            .length,
+      );
+      await page.text(
+        "Liste prête pour les achats",
+        ".grocery-footer-status strong",
+      );
+      await page.text(`0 article coché sur ${purchaseCount}`, footerProgress);
+      assert.equal(
+        await page.evaluate(
+          (selector) => document.querySelector(selector).open,
+          tasteSection,
+        ),
+        false,
+      );
+      assert.deepEqual(
+        await page.evaluate(
+          (toggle, purchase, tasteSection) => {
+            const pantry = document.querySelector(toggle);
+            const row = document.querySelector(purchase);
+            const list = row.closest("ol");
+            const bounds = pantry.getBoundingClientRect();
+            const listBounds = list.getBoundingClientRect();
+            const note = document
+              .querySelector(".grocery-note-text")
+              .getBoundingClientRect();
+            const heading = document
+              .querySelector(".grocery-heading")
+              .getBoundingClientRect();
+            const footer = pantry.closest(".grocery-footer");
+            const status = footer
+              .querySelector(".grocery-footer-status")
+              .getBoundingClientRect();
+            const finish = footer
+              .querySelector(".primary")
+              .getBoundingClientRect();
+            const rowBounds = row.getBoundingClientRect();
+            const checkbox = row.querySelector("input").getBoundingClientRect();
+            const divider = getComputedStyle(row, "::after");
+            const dividerX =
+              rowBounds.left + parseFloat(divider.insetInlineStart);
+            const taste = document.querySelector(tasteSection);
+            return {
+              header: Array.from(
+                document.querySelectorAll(".grocery-heading button"),
+                (button) => button.textContent.trim(),
+              ),
+              noteBetween:
+                heading.bottom <= note.top && note.bottom <= listBounds.top,
+              floating: getComputedStyle(footer).position === "fixed",
+              actions:
+                (status.right <= bounds.left || status.bottom <= bounds.top) &&
+                bounds.right <= finish.left &&
+                finish.right <= innerWidth,
+              centered:
+                Math.abs(
+                  (checkbox.left + checkbox.right) / 2 -
+                    (rowBounds.left + dividerX) / 2,
+                ) <= 1,
+              divider:
+                divider.borderInlineStartStyle === "solid" &&
+                divider.insetBlockStart === "0px" &&
+                divider.insetBlockEnd === "0px",
+              below: listBounds.bottom <= taste.getBoundingClientRect().top,
+              mixedIsSeparate: [
+                ...taste.querySelectorAll(".grocery-check-name"),
+              ].some((name) => name.textContent === "Aubergines"),
+            };
+          },
+          toggle,
+          auberginesCount,
+          tasteSection,
+        ),
+        {
+          header: ["Modifier la liste"],
+          noteBetween: true,
+          floating: true,
+          actions: true,
+          centered: true,
+          divider: true,
+          below: true,
+          mixedIsSeparate: false,
+        },
+      );
       assert.deepEqual(await rowStyle(auberginesCount, true), editStyle);
       assert.equal(
         await page.evaluate(
@@ -1199,23 +1325,69 @@ for (const [device, width] of [
         1,
       );
       await page.text(fullMilk, milkPurchase);
+      await page.evaluate(() => {
+        const fetchRequest = window.fetch;
+        window.shoppingRequests = [];
+        window.fetch = (...args) => {
+          window.shoppingRequests.push(String(args[0]));
+          return fetchRequest(...args);
+        };
+      });
       await setCheck(page, toothpastePurchase, true);
+      await page.text(`1 article coché sur ${purchaseCount}`, footerProgress);
+      const milkCheckbox = milkPurchase + " input";
+      const milkChecked = () =>
+        page.evaluate(
+          (selector) => document.querySelector(selector).checked,
+          milkCheckbox,
+        );
+      for (const checked of [true, false]) {
+        await setCheck(page, milkPurchase, checked);
+        assert.equal(await milkChecked(), checked);
+      }
       await setCheck(page, milkPurchase, true);
-      await setCheck(page, toggle, true);
+      await page.text(`2 articles cochés sur ${purchaseCount}`, footerProgress);
+      const pantrySwitch = () =>
+        page.evaluate((selector) => {
+          const button = document.querySelector(selector);
+          const track = button.querySelector(".grocery-deductions-track");
+          const { backgroundColor, borderTopStyle } = getComputedStyle(track);
+          const trackBounds = track.getBoundingClientRect();
+          const thumb = track
+            .querySelector(".grocery-deductions-thumb")
+            .getBoundingClientRect();
+          return {
+            backgroundColor,
+            borderTopStyle,
+            thumbAtEnd:
+              thumb.left + thumb.right > trackBounds.left + trackBounds.right,
+            pressed: button.getAttribute("aria-pressed"),
+          };
+        }, toggle);
+      const offSwitch = await pantrySwitch();
+      assert.equal(offSwitch.thumbAtEnd, false);
+      assert.equal(offSwitch.pressed, "false");
+      assert.equal(offSwitch.backgroundColor, "rgba(0, 0, 0, 0)");
+      assert.equal(offSwitch.borderTopStyle, "solid");
+      await setDeductions(page, true);
+      const onSwitch = await pantrySwitch();
+      assert.equal(onSwitch.thumbAtEnd, true);
+      assert.notEqual(onSwitch.backgroundColor, offSwitch.backgroundColor);
       await page.text("700 ml à acheter", milkPurchase);
       await page.text(fullMilk, milkPurchase + " s");
       assert.match(
         await page.accessibleName(milkPurchase + " input"),
         /Quantité requise\s+1\s?000 ml\s+700 ml à acheter/,
       );
-      assert.deepEqual((await page.api(path)).checked, [toothpaste.id]);
+      assert.equal(await milkChecked(), false);
+      await page.text(`1 article coché sur ${purchaseCount}`, footerProgress);
       assert.ok(
         await page.evaluate(
           () => document.documentElement.scrollWidth <= innerWidth,
         ),
       );
       await setCheck(page, milkPurchase, true);
-      await setCheck(page, toggle, false);
+      await setDeductions(page, false);
       await page.text(fullMilk, milkPurchase);
       assert.equal(
         await page.evaluate(
@@ -1224,8 +1396,10 @@ for (const [device, width] of [
         ),
         null,
       );
-      assert.deepEqual((await page.api(path)).checked, [toothpaste.id]);
-      await setCheck(page, toggle, true);
+      assert.equal(await milkChecked(), false);
+      await setDeductions(page, true);
+      assert.deepEqual(await page.evaluate(() => window.shoppingRequests), []);
+      assert.equal("checked" in (await page.api(path)), false);
       await page.click("Modifier la liste", modeButton);
       await fieldValue(page, note, noteText);
       await page.click(
@@ -1290,6 +1464,7 @@ for (const [device, width] of [
         conversionDialog + " button",
       );
       await page.text("800 g", auberginesWeight);
+      await page.text("+ au goût", auberginesWeight + " .grocery-taste-note");
       assert.equal(
         await page.evaluate(
           (selector) => !!document.querySelector(selector),
@@ -1299,6 +1474,78 @@ for (const [device, width] of [
       );
       await setCheck(page, toothpastePurchase, true);
 
+      async function setDeductions(browser, pressed) {
+        await browser.click("Déduire les provisions", toggle);
+        await waitForDeductions(browser, pressed);
+      }
+
+      async function waitForDeductions(browser, pressed) {
+        await until(
+          () =>
+            browser.evaluate(
+              (selector, pressed) => {
+                const button = document.querySelector(selector);
+                return (
+                  button &&
+                  !button.disabled &&
+                  button.getAttribute("aria-pressed") === String(pressed)
+                );
+              },
+              toggle,
+              pressed,
+            ),
+          "The saved pantry preference should be reflected in aria-pressed.",
+        );
+      }
+
+      async function expandTaste(browser) {
+        await browser.text("Au goût (3)", tasteSummary);
+        assert.equal(
+          await browser.evaluate(
+            (selector) => document.querySelector(selector).open,
+            tasteSection,
+          ),
+          false,
+        );
+        await browser.click("Au goût (3)", tasteSummary);
+        await browser.text("Sel", tasteSection);
+        await browser.text("Poivre", tasteSection);
+        await browser.text("Paprika", tasteSection);
+        const { main, taste } = await browser.evaluate(
+          (mainSelector, tasteSelector) => {
+            const rowLayout = (row) => {
+              const checkbox = row.querySelector('input[type="checkbox"]');
+              const name = row.querySelector(".grocery-check-name");
+              const divider = getComputedStyle(row, "::after");
+              const { left, right } = checkbox.getBoundingClientRect();
+              const { fontFamily, fontSize, fontWeight } =
+                getComputedStyle(name);
+              return {
+                checkboxCenter: (left + right) / 2,
+                nameStart: name.getBoundingClientRect().left,
+                dividerStart: divider.insetInlineStart,
+                dividerBorder: divider.borderInlineStart,
+                rowBorder: getComputedStyle(row).borderBlockEnd,
+                font: [fontFamily, fontSize, fontWeight],
+              };
+            };
+            return {
+              main: rowLayout(document.querySelector(mainSelector)),
+              taste: Array.from(
+                document.querySelectorAll(tasteSelector + " ol > li"),
+                rowLayout,
+              ),
+            };
+          },
+          auberginesWeight,
+          tasteSection,
+        );
+        assert.equal(taste.length, 3);
+        for (const row of taste) {
+          assert.deepEqual(row, main);
+        }
+      }
+
       async function setCheck(browser, selector, checked) {
         await until(
           () =>
@@ -1307,7 +1554,11 @@ for (const [device, width] of [
                 const input = document.querySelector(
                   selector + " input[type=checkbox]",
                 );
-                if (!input || input.disabled) return false;
+                if (
+                  !input ||
+                  input.matches(':disabled, [aria-disabled="true"]')
+                )
+                  return false;
                 if (input.checked !== desired) input.click();
                 return true;
               },
@@ -1323,7 +1574,11 @@ for (const [device, width] of [
                 const input = document.querySelector(
                   selector + " input[type=checkbox]",
                 );
-                return input && !input.disabled && input.checked === desired;
+                return (
+                  input &&
+                  !input.matches(':disabled, [aria-disabled="true"]') &&
+                  input.checked === desired
+                );
               },
               selector,
               checked,
@@ -1334,6 +1589,7 @@ for (const [device, width] of [
       const saltKey = `${salt.id}:taste`;
       const saltPurchase = shoppingRow(saltKey);
       const flourKey = `${flour.id}:g`;
+      await expandTaste(page);
       for (const purchase of [
         milkPurchase,
         shoppingRow(`${flour.id}:cup`),
@@ -1351,11 +1607,28 @@ for (const [device, width] of [
       await page.click("Liste prête", modeButton);
       await page.text("Modifier la liste", ".grocery-heading");
       const retained = [toothpaste.id, flourKey, saltKey].sort();
+      const checked = (browser) =>
+        browser.evaluate(() =>
+          Array.from(
+            document.querySelectorAll(".grocery-items input:checked"),
+            (input) => input.closest("[data-shopping-key]").dataset.shoppingKey,
+          ).sort(),
+        );
       const shopping = await page.api(path);
-      assert.deepEqual(shopping.checked, retained);
+      assert.deepEqual(await checked(page), retained);
 
       await page.open("/?view=shopping");
       await page.text("950 ml à acheter", milkPurchase);
+      assert.equal((await pantrySwitch()).pressed, "true");
+      await expandTaste(page);
+      assert.deepEqual(await checked(page), retained);
+      assert.equal(
+        await page.evaluate(
+          (selector) => document.querySelector(selector + " input").checked,
+          saltPurchase,
+        ),
+        true,
+      );
       assert.equal(
         await page.evaluate(
           () => document.querySelector(".grocery-note-text").textContent,
@@ -1392,55 +1665,161 @@ for (const [device, width] of [
       await other.fill('[name="password"]', password);
       await other.click("Se connecter");
       await openGroceries(other);
-      await other.text("950 ml à acheter", milkPurchase);
-      assert.equal(
-        await other.evaluate(
-          (selector) => document.querySelector(selector + " input").checked,
-          toggle,
-        ),
-        true,
-      );
-      assert.deepEqual(await other.api(path), shopping);
-      assert.equal(
-        await other.evaluate(
-          (selector) => document.querySelector(selector + " input").checked,
-          saltPurchase,
-        ),
-        true,
-      );
-      await setCheck(page, toothpastePurchase, false);
-      await other.evaluate(
-        (selector) => document.querySelector(selector + " input").click(),
-        saltPurchase,
-      );
-      await other.text(
-        "La liste a changé sur un autre appareil",
-        ".grocery-feedback",
-      );
-      await other.click("Charger la dernière version");
-      await until(
-        () =>
-          other.evaluate((selector) => {
-            const input = document.querySelector(selector + " input");
-            return input && !input.checked && !input.disabled;
-          }, toothpastePurchase),
-        "The second device should reload the current progress.",
-      );
-      assert.deepEqual(
-        (await other.api(path)).checked,
-        retained.filter((key) => key !== toothpaste.id),
-      );
-      assert.deepEqual(await other.api("pantry"), [stock]);
+      await waitForDeductions(other, false);
+      assert.deepEqual(await checked(other), []);
+      await setCheck(other, toothpastePurchase, true);
+      await other.open("/?view=shopping");
+      await waitForDeductions(other, false);
+      assert.deepEqual(await checked(other), [toothpaste.id]);
+      assert.deepEqual(await checked(page), retained);
+
+      await setCheck(page, milkPurchase, true);
       await other.api(pantryPath, "PUT", {
         version: stock.version,
         stock: milkStock(400),
       });
-      await other.open("/?view=shopping");
-      await other.text("850 ml à acheter", milkPurchase);
-      assert.deepEqual(
-        (await other.api(path)).checked,
-        [flourKey, saltKey].sort(),
+      const returnToShopping = (browser) =>
+        browser.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await returnToShopping(page);
+      await page.text("850 ml à acheter", milkPurchase);
+      assert.deepEqual(await checked(page), retained);
+
+      await page.click("Modifier la liste", modeButton);
+      await fieldValue(page, note, noteText);
+      const edit = await page.api(path);
+      const extraItems = Array.from({ length: 45 }, (_, i) => ({
+        id: crypto.randomUUID(),
+        label: "Article " + (i + 1),
+        ingredientId: null,
+        amount: null,
+        unit: "piece",
+      }));
+      await page.api(path, "POST", {
+        version: edit.version,
+        items: extraItems,
+      });
+      await page.open("/?view=shopping");
+      await page.click("Liste prête", modeButton);
+      await waitForDeductions(page, true);
+      await returnToShopping(other);
+      await other.text("Article 45", shoppingRow(extraItems.at(-1).id));
+      await waitForDeductions(other, false);
+      await setCheck(other, toothpastePurchase, true);
+      await setCheck(page, toothpastePurchase, true);
+
+      if (device === "mobile") await page.viewport(320);
+      assert.ok(
+        await page.evaluate(
+          (selector) => {
+            const footer = document.querySelector(".grocery-footer");
+            const row = document.querySelector(selector);
+            const start = footer.getBoundingClientRect();
+            const overflows = document.documentElement.scrollWidth > innerWidth;
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            const end = footer.getBoundingClientRect();
+            const last = row.getBoundingClientRect();
+            const button = footer
+              .querySelector(".primary")
+              .getBoundingClientRect();
+            const toggle = footer
+              .querySelector(".grocery-deductions")
+              .getBoundingClientRect();
+            return (
+              !overflows &&
+              scrollY > 0 &&
+              start.top === end.top &&
+              last.top >= 0 &&
+              last.bottom < end.top &&
+              end.left >= 0 &&
+              end.right <= innerWidth &&
+              end.bottom <= innerHeight &&
+              toggle.right <= button.left &&
+              toggle.left >= end.left &&
+              button.right <= end.right
+            );
+          },
+          shoppingRow(extraItems.at(-1).id),
+        ),
       );
+
+      const footerButton = ".grocery-footer .primary";
+      const finishDialog = 'dialog[aria-label="Terminer les achats ?"]';
+      const confirm = finishDialog + " .primary";
+      const openFinish = (browser) =>
+        browser.click("Terminer les achats", footerButton);
+      const beforeFinish = await page.api(path);
+      await page.evaluate(() => {
+        const fetchRequest = window.fetch;
+        window.finishRequests = 0;
+        window.fetch = (...args) => {
+          if (
+            args[0] === "/api/grocery-list/finish" &&
+            ++window.finishRequests === 1
+          )
+            return Promise.reject(new TypeError("Test hors connexion"));
+          return fetchRequest(...args);
+        };
+      });
+      await openFinish(page);
+      await page.text(
+        "Les cases seront décochées. Votre liste et votre note seront conservées pour la prochaine fois.",
+        finishDialog,
+      );
+      await page.click("Annuler", finishDialog + " button");
+      assert.equal(await page.evaluate(() => window.finishRequests), 0);
+      assert.deepEqual(await page.api(path), beforeFinish);
+
+      await openFinish(page);
+      await page.click("Terminer les achats", confirm);
+      await page.text(
+        "Impossible de joindre Cookd pour le moment.",
+        finishDialog,
+      );
+      assert.deepEqual(await checked(page), retained);
+      assert.deepEqual(await page.api(path), beforeFinish);
+      await page.click("Réessayer", confirm);
+      await fieldValue(page, note, noteText);
+      assert.equal(await page.evaluate(() => window.finishRequests), 2);
+      const finished = await page.api(path);
+      assert.notEqual(finished.shoppingRunId, beforeFinish.shoppingRunId);
+      assert.deepEqual(finished.items, beforeFinish.items);
+      assert.equal(finished.note, beforeFinish.note);
+      await returnToShopping(other);
+      await fieldValue(other, note, noteText);
+      assert.deepEqual(await other.api(path), finished);
+
+      await page.click("Liste prête", modeButton);
+      await waitForDeductions(page, true);
+      await returnToShopping(other);
+      await waitForDeductions(other, false);
+      assert.deepEqual(await checked(page), []);
+      assert.deepEqual(await checked(other), []);
+
+      await openFinish(other);
+      await openFinish(page);
+      await page.click("Terminer les achats", confirm);
+      await fieldValue(page, note, noteText);
+      await page.click("Liste prête", modeButton);
+      await waitForDeductions(page, true);
+      const next = await page.api(path);
+      await other.click("Terminer les achats", confirm);
+      await other.text(
+        "La dernière version est affichée.",
+        ".grocery-page .notice",
+      );
+      await waitForDeductions(other, false);
+      assert.equal(
+        await other.evaluate(
+          (selector) => document.querySelector(selector),
+          finishDialog,
+        ),
+        null,
+      );
+      assert.deepEqual(await other.api(path), next);
+      await openFinish(other);
+      await other.click("Terminer les achats", confirm);
+      await fieldValue(other, note, noteText);
+      assert.deepEqual((await other.api(path)).items, beforeFinish.items);
     },
   );
 }

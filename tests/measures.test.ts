@@ -8,14 +8,9 @@ import {
   type Quantity,
   type Unit,
 } from "../src/domain/model";
-import {
-  convertQuantity,
-  calculationQuantity,
-  combineQuantities,
-} from "../src/domain/units";
+import { calculationQuantity, combineQuantities } from "../src/domain/units";
 import { fullBackup } from "../src/domain/backup";
 import { validateKitchen } from "../src/domain/validation";
-import { shopping } from "../src/domain/shopping";
 import {
   newSession,
   resolveSession,
@@ -23,7 +18,6 @@ import {
   scalingToForm,
 } from "../src/domain/sessions";
 import { quantityText } from "../src/domain/display";
-import { shoppingText } from "../src/domain/shoppingText";
 import { fixture, selected, stock } from "./fixtures";
 
 const q = (amount: number | null, unit: Unit): Quantity => ({
@@ -44,7 +38,6 @@ function milkKitchen() {
     ...k.recipes[1].ingredients[0],
     ...q(2, "tbsp"),
   };
-  k.selection = k.recipes.map((r) => newSession(r, true));
   return k;
 }
 
@@ -74,108 +67,25 @@ test("fresh kitchens have Canadian volumes and existing settings must be complet
   }
 });
 
-test("recipes use live kitchen measures without being edited or mutated", () => {
-  const raw = milkKitchen() as any;
-  const k = validateKitchen(raw);
-  k.pantry = [stock(100, "ml")];
-  const original = structuredClone(k);
-  const first = shopping(k).rows[0];
-  assert.equal(first.required, 280);
-  assert.equal(first.available, 100);
-  assert.equal(first.shortage, 180);
-  assert.equal(first.purchaseCount, 1);
-  assert.equal(first.remaining, 820);
-  assert.deepEqual(k, original);
-  k.preferences.measures = { cup: 240, tbsp: 20, tsp: 6 };
-  assert.equal(shopping(k).rows[0].required, 280);
-  k.preferences.measures.cup = 300;
-  assert.equal(shopping(k).rows[0].required, 340);
-  assert.deepEqual({ ...k, preferences: original.preferences }, original);
-});
-
-test("all household entries follow current kitchen settings", () => {
+test("household totals follow current kitchen settings and preserve source quantities", () => {
   const k = milkKitchen();
   const before = structuredClone(k.recipes);
-  assert.equal(shopping(k).rows[0].required, 280);
-  k.preferences.measures.cup = 300;
-  assert.equal(shopping(k).rows[0].required, 330);
-  assert.deepEqual(
-    convertQuantity(
-      k.recipes[0].ingredients[0],
-      false,
+  const required = () =>
+    combineQuantities(
+      k.recipes.map((recipe) => recipe.ingredients[0]),
       k.preferences.measures,
       k.ingredients[0],
-    ),
-    { amount: 300, unit: "ml" },
-  );
+    );
+  assert.deepEqual(required(), q(1.12, "cup"));
+  k.preferences.measures = { cup: 240, tbsp: 20, tsp: 6 };
+  assert.deepEqual(required(), q(1.16666666667, "cup"));
+  k.preferences.measures.cup = 300;
+  assert.deepEqual(required(), q(1.13333333333, "cup"));
   assert.deepEqual(k.recipes, before);
 });
 
-test("cup and spoon stock compares with metric volumes in either direction", () => {
-  const k = milkKitchen();
-  k.selection = [selected()];
-  k.pantry = [stock(100, "ml")];
-  assert.equal(shopping(k).rows[0].shortage, 150);
-  k.recipes[0].ingredients[0] = {
-    ...k.recipes[0].ingredients[0],
-    ...q(300, "ml"),
-  };
-  k.pantry = [
-    {
-      ingredientId: k.ingredients[0].id,
-      mode: "measured",
-      quantities: [q(1, "cup"), q(2, "tbsp"), q(1, "tsp")],
-    },
-  ];
-  const originalStock = structuredClone(k.pantry);
-  assert.equal(shopping(k).rows[0].available, 285);
-  assert.equal(shopping(k).rows[0].shortage, 15);
-  k.preferences.measures.cup = 300;
-  assert.equal(shopping(k).rows[0].shortage, 0);
-  assert.deepEqual(k.pantry, originalStock);
-});
-
-test("volume-to-weight comparisons stay unresolved and show the original quantities", () => {
-  const k = milkKitchen();
-  k.selection = [selected()];
-  k.pantry = [stock(100, "g")];
-  const list = shopping(k);
-  assert.equal(list.rows[0].required, 250);
-  assert.equal(list.rows[0].available, 0);
-  assert.equal(list.rows[0].stockKnown, false);
-  assert.ok(list.issues.some((i) => i.code === "incompatible-stock"));
-  assert.deepEqual(list.rows[0].sources, [q(1, "cup")]);
-  const text = shoppingText(k);
-  assert.match(text, /1 tasse/);
-  assert.match(text, /Provisions saisies : 100 g/);
-  assert.match(text, /Besoins des recettes : 1 tasse/);
-  assert.match(text, /stock à vérifier/);
-});
-
-test("same-unit totals and stock comparisons work without ingredient conversions", () => {
-  const k = milkKitchen();
-  k.ingredients[0].packageAmount = null;
-  k.ingredients[0].conversionRates = [];
+test("same-unit totals work without ingredient conversions", () => {
   for (const unit of ["cup", "tbsp", "tsp", "piece", "package"] as Unit[]) {
-    k.recipes[0].ingredients[0] = {
-      ...k.recipes[0].ingredients[0],
-      ...q(1, unit),
-    };
-    k.recipes[1].ingredients[0] = {
-      ...k.recipes[1].ingredients[0],
-      ...q(2, unit),
-    };
-    k.pantry = [stock(1, unit)];
-    const row = shopping(k).rows[0];
-    const normalized = calculationQuantity(
-      q(1, unit),
-      k.preferences.measures,
-      false,
-      k.ingredients[0],
-    );
-    assert.ok(!("error" in normalized));
-    assert.equal(row.required, normalized.amount * 3);
-    assert.equal(row.shortage, normalized.amount * 2);
     assert.deepEqual(combineQuantities([q(1, unit), q(2, unit)]), q(3, unit));
   }
   assert.deepEqual(calculationQuantity(q(1e13, "package")), {
