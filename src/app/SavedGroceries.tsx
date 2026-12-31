@@ -572,7 +572,7 @@ export function SavedGroceries({
       {failure.conflict ? (
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           disabled={busy}
           onClick={() =>
             void finish(
@@ -592,7 +592,7 @@ export function SavedGroceries({
       ) : (
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           disabled={busy}
           onClick={failure.retry}
         >
@@ -885,7 +885,7 @@ export function SavedGroceries({
               <button
                 type="button"
                 id={pasteId}
-                className="secondary grocery-paste"
+                className="dotted-button"
                 aria-haspopup="dialog"
                 disabled={rowsDisabled}
                 onClick={() => {
@@ -1063,7 +1063,7 @@ export function SavedGroceries({
                 <button
                   type="button"
                   id={finishId}
-                  className="primary grocery-finish"
+                  className="filled-button grocery-finish"
                   aria-haspopup="dialog"
                   disabled={rowsDisabled}
                   onClick={() => {
@@ -1096,7 +1096,7 @@ export function SavedGroceries({
           <div className="actions" aria-busy={busy}>
             <button
               type="button"
-              className="secondary"
+              className="ghost-button"
               disabled={busy}
               data-autofocus
               onClick={closeFinish}
@@ -1105,7 +1105,7 @@ export function SavedGroceries({
             </button>
             <button
               type="button"
-              className="primary"
+              className="filled-button"
               disabled={busy}
               onClick={() => void finishShopping()}
             >
@@ -1155,7 +1155,7 @@ export function SavedGroceries({
               </button>
               <button
                 type="submit"
-                className="primary"
+                className="filled-button"
                 disabled={rowsDisabled || !pasteDraft.trim()}
               >
                 Ajouter à la liste
@@ -1257,7 +1257,7 @@ function GroceryQuantity({
       <div className="actions">
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           disabled={busy}
           onClick={onClose}
         >
@@ -1265,7 +1265,7 @@ function GroceryQuantity({
         </button>
         <button
           type="button"
-          className="primary"
+          className="filled-button"
           disabled={blocked}
           onClick={save}
         >

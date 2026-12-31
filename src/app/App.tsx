@@ -1,4 +1,5 @@
 import {
+  Activity,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -32,14 +33,17 @@ import { ApiError, apiClient } from "./client";
 import cookdWordmark from "../assets/cookd-wordmark.svg";
 import {
   useKitchenNavigation,
+  type KitchenLocation,
   type KitchenRoute,
   type KitchenView,
 } from "./kitchenNavigation";
 import { IngredientManagement, PantrySection } from "./PantrySection";
 import { SavedGroceries } from "./SavedGroceries";
 import { saveCookingSession, type PreferenceState } from "./planning";
+import { PublicHome } from "./PublicHome";
+import { authLinks, readAuthPage, type AuthPage } from "./publicNavigation";
 import { RecipeBook, RecipeDetails } from "./RecipeBook";
-import { readEmailLink, SignIn } from "./SignIn";
+import { authTitles, readEmailLink, SignIn } from "./SignIn";
 import { useCookbook } from "./useCookbook";
 import { useCookingTimers } from "./useCookingTimers";
 import {
@@ -64,22 +68,94 @@ type HomeSession =
   | { status: "checking" }
   | { status: "signed-out"; warning?: string }
   | { status: "signed-in"; account: Account }
+  | { status: "reconnecting"; account: Account; hasUnsavedDraft: () => boolean }
   | { status: "unavailable"; message: string };
+type KitchenReturn = KitchenLocation & { accountId: string; scroll: number };
 const wordmark = (
   <img src={cookdWordmark} alt="Cookd" width={137} height={44} />
 );
+const homeTitle = "Cookd — Votre livre de recettes";
+
+function replacePublicHash(hash = "") {
+  const { pathname, search } = window.location;
+  window.history.replaceState(
+    window.history.state,
+    "",
+    pathname + search + hash,
+  );
+}
+
+function protectUnsavedDraft(event: BeforeUnloadEvent) {
+  event.preventDefault();
+  event.returnValue = "";
+}
 
 export default function App() {
   const [emailLink, setEmailLink] = useState(readEmailLink);
+  const [authRoute, setAuthRoute] = useState<
+    | {
+        page: AuthPage;
+        notice?: string;
+      }
+    | undefined
+  >(() => {
+    const page = readAuthPage();
+    return page ? { page } : undefined;
+  });
   const [session, setSession] = useState<HomeSession>({
     status: emailLink ? "signed-out" : "checking",
   });
+  const reconnectDestination = useRef<KitchenReturn | undefined>(
+    window.history.state?.cookdReconnect,
+  );
+  const [resumedKitchen, setResumedKitchen] = useState<KitchenReturn>();
   const accountLoad = useRef(0);
+  const publicMain = useRef<HTMLElement>(null);
+  const screen = emailLink?.mode ?? authRoute?.page ?? "home";
+  const previousScreen = useRef(screen);
 
   function openRecipeBook(account: Account) {
     accountLoad.current++;
+    const destination = reconnectDestination.current;
+    if (destination) {
+      const resume = destination.accountId === account.id;
+      const url = new URL(window.location.href);
+      url.search = resume ? destination.search : "";
+      url.hash = "";
+      window.history.replaceState(
+        resume ? { cookdIndex: destination.index } : null,
+        "",
+        url,
+      );
+      reconnectDestination.current = undefined;
+      setResumedKitchen(resume ? destination : undefined);
+    } else if (readAuthPage()) replacePublicHash();
     setEmailLink(undefined);
+    setAuthRoute(undefined);
     setSession({ status: "signed-in", account });
+  }
+
+  function reconnect(
+    account: Account,
+    location: KitchenLocation,
+    hasUnsavedDraft: () => boolean,
+  ) {
+    const destination = {
+      ...location,
+      accountId: account.id,
+      scroll: window.scrollY,
+    };
+    reconnectDestination.current = destination;
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = authLinks["sign-in"];
+    window.history.replaceState({ cookdReconnect: destination }, "", url);
+    setEmailLink(undefined);
+    setAuthRoute({
+      page: "sign-in",
+      notice: "Votre session a expiré. Reconnectez-vous pour reprendre.",
+    });
+    setSession({ status: "reconnecting", account, hasUnsavedDraft });
   }
 
   function updateAccount(account: Account) {
@@ -104,94 +180,161 @@ export default function App() {
     }
   }
   useEffect(() => {
-    function followEmailLink() {
+    function followLocation() {
       const link = readEmailLink();
-      if (!link) return;
-      accountLoad.current++;
-      window.history.replaceState(
-        window.history.state,
-        "",
-        window.location.pathname + window.location.search,
-      );
       setEmailLink(link);
-      setSession({ status: "signed-out" });
+      const page = readAuthPage();
+      setAuthRoute(page ? { page } : undefined);
+      if (link) {
+        accountLoad.current++;
+        replacePublicHash();
+        setSession((current) =>
+          current.status === "reconnecting"
+            ? current
+            : { status: "signed-out" },
+        );
+      }
     }
-    if (emailLink) followEmailLink();
+    if (emailLink) followLocation();
     else void loadAccount();
-    window.addEventListener("hashchange", followEmailLink);
-    return () => window.removeEventListener("hashchange", followEmailLink);
+    window.addEventListener("hashchange", followLocation);
+    return () => window.removeEventListener("hashchange", followLocation);
   }, []);
-  if (session.status === "signed-in" && !emailLink)
-    return (
-      <Kitchen
-        key={session.account.id}
-        account={session.account}
-        onAccountChange={updateAccount}
-        onSignOut={(warning) => setSession({ status: "signed-out", warning })}
-      />
-    );
+
+  useEffect(() => {
+    if (session.status !== "reconnecting") return;
+    const protect = (event: BeforeUnloadEvent) => {
+      if (session.hasUnsavedDraft()) protectUnsavedDraft(event);
+    };
+    window.addEventListener("beforeunload", protect);
+    return () => window.removeEventListener("beforeunload", protect);
+  }, [session]);
+
+  useEffect(() => {
+    document.title =
+      session.status === "signed-in" || screen === "home"
+        ? homeTitle
+        : `${authTitles[screen]} — Cookd`;
+    if (session.status === "checking" || previousScreen.current === screen)
+      return;
+    publicMain.current?.querySelector("h1")?.focus();
+    previousScreen.current = screen;
+  }, [screen, session.status]);
+
+  const showKitchen = session.status === "signed-in" && !emailLink;
+  const kitchenAccount =
+    session.status === "signed-in" || session.status === "reconnecting"
+      ? session.account
+      : undefined;
+
   return (
     <>
-      <header className="topbar">
-        <span className="wordmark">{wordmark}</span>
-        {session.status === "signed-out" && !emailLink && (
-          <a className="text-button" href="#connexion">
-            Se connecter
-          </a>
-        )}
-      </header>
-      <main id="main">
-        {emailLink || session.status === "signed-out" ? (
-          <>
-            {!emailLink && (
-              <section className="welcome" aria-labelledby="welcome-title">
-                <h1 id="welcome-title">Votre livre de recettes privé</h1>
-                <p>
-                  Gardez vos recettes au même endroit, ajustez les portions et
-                  préparez votre liste d’épicerie selon ce que vous avez déjà.
-                </p>
-              </section>
+      {kitchenAccount && (
+        <Activity mode={showKitchen ? "visible" : "hidden"}>
+          <Kitchen
+            key={kitchenAccount.id}
+            account={kitchenAccount}
+            visible={showKitchen}
+            resumedKitchen={resumedKitchen}
+            onAccountChange={updateAccount}
+            onReconnect={(location, hasUnsavedDraft) =>
+              reconnect(kitchenAccount, location, hasUnsavedDraft)
+            }
+            onSignOut={(warning) => {
+              if (readAuthPage()) replacePublicHash();
+              setAuthRoute(undefined);
+              setResumedKitchen(undefined);
+              setSession({ status: "signed-out", warning });
+            }}
+          />
+        </Activity>
+      )}
+      {!showKitchen && (
+        <div className="public-site">
+          <header className="topbar public-header">
+            {screen === "home" ? (
+              <>
+                <span className="wordmark">{wordmark}</span>
+                <a className="text-button" href={authLinks["sign-in"]}>
+                  Se connecter
+                </a>
+              </>
+            ) : (
+              <a className="wordmark" href="/" aria-label="Cookd, accueil">
+                {wordmark}
+              </a>
+            )}
+          </header>
+          <main id="main" ref={publicMain}>
+            {session.status === "unavailable" && (
+              <ErrorNotice
+                message={session.message}
+                onRetry={() => void loadAccount()}
+              />
             )}
             {session.status === "signed-out" && session.warning && (
               <div className="notice warning" role="alert">
                 {session.warning}
               </div>
             )}
-            <SignIn
-              key={emailLink?.tokenHash}
-              emailLink={emailLink}
-              onSignIn={openRecipeBook}
-            />
-          </>
-        ) : session.status === "unavailable" ? (
-          <ErrorNotice
-            message={session.message}
-            onRetry={() => void loadAccount()}
-          />
-        ) : (
-          <Loader label="Ouverture de votre cuisine" />
-        )}
-      </main>
+            {session.status === "checking" ? (
+              <Loader label="Ouverture de votre cuisine" />
+            ) : screen === "home" ? (
+              <PublicHome />
+            ) : (
+              <SignIn
+                emailLink={emailLink}
+                page={authRoute?.page}
+                initialEmail={
+                  session.status === "reconnecting"
+                    ? session.account.email
+                    : undefined
+                }
+                signInNotice={authRoute?.notice}
+                onSignIn={openRecipeBook}
+                onShowSignIn={(notice) => {
+                  replacePublicHash(authLinks["sign-in"]);
+                  setEmailLink(undefined);
+                  setAuthRoute({ page: "sign-in", notice });
+                }}
+              />
+            )}
+          </main>
+        </div>
+      )}
     </>
   );
 }
 
 function Kitchen({
   account,
+  visible,
+  resumedKitchen,
   onAccountChange,
+  onReconnect,
   onSignOut,
 }: {
   account: Account;
+  visible: boolean;
+  resumedKitchen?: KitchenReturn;
   onAccountChange: (account: Account) => void;
+  onReconnect: (
+    location: KitchenLocation,
+    hasUnsavedDraft: () => boolean,
+  ) => void;
   onSignOut: (warning?: string) => void;
 }) {
   const [expired, setExpired] = useState(false);
+  const reconnecting = useRef(false);
   const timers = useCookingTimers(account.id);
   const [timerTrayOpen, setTimerTrayOpen] = useState(false);
   const [saveBarHeight, setSaveBarHeight] = useState(0);
   const [groceryFooterHeight, setGroceryFooterHeight] = useState(0);
   const request = useMemo(
-    () => apiClient(account.id, () => setExpired(true)),
+    () =>
+      apiClient(account.id, () => {
+        if (!reconnecting.current) setExpired(true);
+      }),
     [account.id],
   );
   const avatar = useAvatar(account, request);
@@ -357,6 +500,13 @@ function Kitchen({
     if (route.screen === "recipes") window.scrollTo(0, cookbookScroll.current);
   }, [route]);
 
+  useLayoutEffect(() => {
+    if (!visible || resumedKitchen?.accountId !== account.id) return;
+    reconnecting.current = false;
+    main.current?.focus({ preventScroll: true });
+    window.scrollTo(0, resumedKitchen.scroll);
+  }, [visible, resumedKitchen, account.id]);
+
   useEffect(() => {
     if (route.screen !== "draft" || !storedDraft || editor || pendingFavourite)
       return;
@@ -366,10 +516,7 @@ function Kitchen({
   }, [route, storedDraft, editor, pendingFavourite, navigateHistory]);
   useEffect(() => {
     function protect(event: BeforeUnloadEvent) {
-      if (autosave.unsaved) {
-        event.preventDefault();
-        event.returnValue = "";
-      }
+      if (autosave.unsaved) protectUnsavedDraft(event);
     }
     function flushWhenHidden() {
       if (document.visibilityState === "hidden" && autosave.unsaved)
@@ -424,7 +571,9 @@ function Kitchen({
   }
 
   useEffect(() => {
-    retryKitchen();
+    // On reconnect, keep the editor's original draft revision for conflict detection.
+    if (!editor) retryKitchen();
+    else if (autosave.unsaved) void autosave.flush().catch(() => {});
   }, [request]);
 
   function showDraft(value: RecipeDraft) {
@@ -685,6 +834,12 @@ function Kitchen({
     });
   }
 
+  function redirectToLogin() {
+    reconnecting.current = true;
+    setExpired(false);
+    onReconnect(navigation.location(), () => autosave.unsaved);
+  }
+
   return (
     <DialogAnnouncementContext.Provider
       value={{
@@ -703,7 +858,7 @@ function Kitchen({
       >
         Aller au contenu
       </a>
-      <header className="topbar">
+      <header className="topbar kitchen-header">
         {editor ? (
           <span className="wordmark">{wordmark}</span>
         ) : (
@@ -741,7 +896,7 @@ function Kitchen({
           </>
         )}
       </header>
-      <main id="main" ref={main} tabIndex={-1}>
+      <main id={visible ? "main" : undefined} ref={main} tabIndex={-1}>
         {kitchenLoaded &&
           route.screen !== "recipes" &&
           error !== recipeError && <ErrorNotice message={error} />}
@@ -760,7 +915,7 @@ function Kitchen({
               toujours affichée.
             </p>
             <button
-              className="secondary"
+              className="ghost-button"
               disabled={busy}
               onClick={() => void reloadDraft()}
             >
@@ -940,13 +1095,15 @@ function Kitchen({
               saveIngredient={saveIngredient}
             />
           ) : (
-            <PantrySection
-              request={request}
-              preferences={kitchen.preferences}
-              manage={() => showIngredients(true)}
-              acceptIngredients={setIngredients}
-              saveIngredient={saveIngredient}
-            />
+            <div className="cookbook pantry-page">
+              <PantrySection
+                request={request}
+                preferences={kitchen.preferences}
+                manage={() => showIngredients(true)}
+                acceptIngredients={setIngredients}
+                saveIngredient={saveIngredient}
+              />
+            </div>
           )
         ) : view === "shopping" ? (
           <div className="cookbook grocery-page">
@@ -962,22 +1119,9 @@ function Kitchen({
             />
           </div>
         ) : (
-          <>
-            <div className="page-heading">
+          <div className="cookbook kitchen-settings">
+            <div className="cookbook-heading cookbook-page-heading">
               <h1>Ma cuisine</h1>
-              <button
-                className="secondary"
-                disabled={busy}
-                onClick={() =>
-                  void action(async () => {
-                    setPreferences(
-                      await request<PreferenceState>("preferences"),
-                    );
-                  })
-                }
-              >
-                Actualiser les réglages
-              </button>
             </div>
             <div className="form-stack">
               <AccountProfile
@@ -988,7 +1132,7 @@ function Kitchen({
               />
               <DisplaySettings kitchen={kitchen} update={update} />
             </div>
-          </>
+          </div>
         )}
         <CookingTimerTray
           open={timerTrayOpen}
@@ -1001,7 +1145,11 @@ function Kitchen({
           onEmptyClose={() => main.current?.focus({ preventScroll: true })}
         />
         {expired && (
-          <Modal title="Session expirée" onClose={() => setExpired(false)}>
+          <Modal
+            title="Session expirée"
+            className="session-expired-dialog"
+            onClose={redirectToLogin}
+          >
             <SignIn
               account={account}
               onSignIn={(updated) => {

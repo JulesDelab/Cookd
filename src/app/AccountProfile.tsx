@@ -155,6 +155,9 @@ export function ProfileMenu({
           }
         }}
       >
+        <span className="profile-name" title={account.displayName}>
+          {account.displayName}
+        </span>
         <Avatar name={account.displayName} src={avatar} />
       </button>
       {open && (
@@ -162,7 +165,7 @@ export function ProfileMenu({
           id={menuId}
           role="menu"
           aria-labelledby={triggerId}
-          className="profile-dropdown"
+          className="dropdown-panel profile-dropdown"
           onKeyDown={menuKey}
         >
           <button
@@ -181,6 +184,7 @@ export function ProfileMenu({
           <button
             type="button"
             role="menuitem"
+            className="text-button"
             tabIndex={-1}
             ref={last}
             onClick={() => {
@@ -255,79 +259,78 @@ export function AccountProfile({
   }
 
   return (
-    <section className="paper form-stack">
+    <section className="settings-section form-stack">
       <h2>Compte</h2>
-      <div>
-        <h3>Adresse courriel</h3>
-        <p className="account-email">{account.email}</p>
-      </div>
-      <div className="profile-photo">
-        <Avatar name={account.displayName} src={avatar} />
-        <div className="form-stack">
-          <div>
-            <h3>Photo de profil</h3>
-            <p className="field-hint" id={photoHelp}>
-              Facultative. JPEG, PNG, WebP, HEIC ou HEIF, jusqu’à 20 Mo.
-            </p>
-          </div>
-          <input
-            ref={fileInput}
-            type="file"
-            accept={avatarInputAccept}
-            hidden
-            onChange={upload}
-          />
-          <div className="actions">
-            <button
-              type="button"
-              className="secondary"
-              disabled={busy}
-              aria-describedby={photoHelp}
-              onClick={() => fileInput.current?.click()}
-            >
-              {account.avatarVersion
-                ? "Remplacer la photo"
-                : "Ajouter une photo"}
-            </button>
-            {account.avatarVersion && (
+      <div className="settings-controls">
+        <div className="profile-photo">
+          <Avatar name={account.displayName} src={avatar} />
+          <div className="form-stack">
+            <input
+              ref={fileInput}
+              type="file"
+              accept={avatarInputAccept}
+              hidden
+              onChange={upload}
+            />
+            <div className="actions">
               <button
                 type="button"
-                className="text-button"
+                className="ghost-button"
                 disabled={busy}
-                onClick={() =>
-                  void save(
-                    () => request<Account>("me/avatar", "DELETE"),
-                    "Photo de profil retirée.",
-                  )
-                }
+                aria-describedby={photoHelp}
+                onClick={() => fileInput.current?.click()}
               >
-                Retirer la photo
+                {account.avatarVersion
+                  ? "Remplacer la photo"
+                  : "Ajouter une photo"}
               </button>
-            )}
+              {account.avatarVersion && (
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  onClick={() =>
+                    void save(
+                      () => request<Account>("me/avatar", "DELETE"),
+                      "Photo de profil retirée.",
+                    )
+                  }
+                >
+                  Retirer la photo
+                </button>
+              )}
+            </div>
+            <p className="field-hint" id={photoHelp}>
+              JPEG, PNG, WebP, HEIC ou HEIF, jusqu’à 20 Mo.
+            </p>
           </div>
         </div>
-      </div>
-      <form className="form-stack" onSubmit={rename}>
-        <label>
-          Nom d’affichage
-          <input
-            autoComplete="nickname"
-            required
-            maxLength={displayNameLimit}
-            value={name}
-            readOnly={busy}
-            onChange={(event) => setName(event.target.value)}
-          />
-        </label>
-        <div className="actions">
-          <button
-            className="primary"
-            disabled={busy || name.trim() === account.displayName}
-          >
-            Enregistrer le nom
-          </button>
+        <div className="form-stack">
+          <div>
+            <span className="field-label">Adresse courriel</span>
+            <p className="account-email">{account.email}</p>
+          </div>
+          <form className="profile-rename" onSubmit={rename}>
+            <label>
+              Nom d’affichage
+              <input
+                autoComplete="nickname"
+                required
+                maxLength={displayNameLimit}
+                value={name}
+                readOnly={busy}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </label>
+            <button
+              className="filled-button"
+              disabled={busy || name.trim() === account.displayName}
+            >
+              Enregistrer le nom
+            </button>
+          </form>
         </div>
-      </form>
+      </div>
       {status && <p role="status">{status}</p>}
       <ErrorText>{error}</ErrorText>
       {photo && (

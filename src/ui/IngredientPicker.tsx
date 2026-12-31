@@ -14,6 +14,7 @@ import {
   normalizeName,
 } from "../domain/ingredients";
 import { Modal, ErrorText } from "./common";
+import { Dropdown } from "./Dropdown";
 import { ingredientSuggestions } from "../app/suggestions";
 export function IngredientEditor({
   initial,
@@ -69,21 +70,21 @@ export function IngredientEditor({
         />
       </label>
       <ErrorText>{errors.name}</ErrorText>
-      <label>
-        Unité par défaut
-        <select
-          value={unit}
-          onChange={(e) => {
-            if (e.target.value !== unit) setPack("");
-            setUnit(e.target.value as BaseUnit);
-          }}
-          aria-invalid={!!errors.defaultUnit}
-        >
-          <option value="g">g</option>
-          <option value="ml">ml</option>
-          <option value="piece">unité</option>
-        </select>
-      </label>
+      <Dropdown<BaseUnit>
+        label="Unité par défaut"
+        value={unit}
+        disabled={busy}
+        onChange={(value) => {
+          if (value !== unit) setPack("");
+          setUnit(value);
+        }}
+        invalid={!!errors.defaultUnit}
+        options={[
+          { value: "g", label: "g" },
+          { value: "ml", label: "ml" },
+          { value: "piece", label: "unité" },
+        ]}
+      />
       <ErrorText>{errors.defaultUnit}</ErrorText>
       <label>
         Quantité dans un emballage habituel
@@ -105,7 +106,7 @@ export function IngredientEditor({
       <div className="actions">
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           disabled={busy}
           onClick={onCancel}
         >
@@ -113,7 +114,7 @@ export function IngredientEditor({
         </button>
         <button
           type="button"
-          className="primary"
+          className="filled-button"
           disabled={busy}
           onClick={() => void save()}
         >
@@ -279,7 +280,7 @@ export function IngredientPicker({
                   </p>
                   <button
                     type="button"
-                    className="primary"
+                    className="filled-button"
                     onClick={() => {
                       onChange(candidate.id);
                       close();
@@ -296,7 +297,7 @@ export function IngredientPicker({
               )}
               <button
                 type="button"
-                className="secondary"
+                className="ghost-button"
                 onClick={() => setCreate(true)}
               >
                 + Créer un ingrédient{query ? ` : ${query}` : ""}

@@ -62,17 +62,13 @@ export function PantrySection({
   if (!data)
     return (
       <>
-        <PantryHeading
-          manage={manage}
-          refresh={() => void load()}
-          busy={loading}
-        />
+        <PantryHeading manage={manage} busy={loading} />
         {loading ? (
           <Loader label="Chargement des provisions" />
         ) : (
           <div className="notice warning" role="alert">
             {error}
-            <button className="secondary" onClick={() => void load()}>
+            <button className="ghost-button" onClick={() => void load()}>
               Réessayer
             </button>
           </div>
@@ -151,7 +147,6 @@ export function PantrySection({
       kitchen={kitchen}
       update={update}
       onManage={manage}
-      onRefresh={() => void load()}
       refreshing={loading}
       refreshError={error}
     />
@@ -184,14 +179,14 @@ export function IngredientManagement({
         <h1>Gérer les ingrédients</h1>
         <div className="actions">
           <button
-            className="primary"
+            className="filled-button"
             disabled={busy}
             onClick={() => setSelected(null)}
           >
             Ajouter un ingrédient
           </button>
           <button
-            className="secondary"
+            className="ghost-button"
             disabled={busy}
             onClick={() => void refresh()}
           >

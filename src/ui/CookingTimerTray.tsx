@@ -159,7 +159,7 @@ export function CookingTimerTray({
                       {!done && (
                         <button
                           type="button"
-                          className="secondary"
+                          className="ghost-button"
                           aria-label={`${timer.status === "paused" ? "Reprendre" : "Mettre en pause"} la minuterie : ${label}`}
                           onClick={() =>
                             update({
@@ -174,7 +174,7 @@ export function CookingTimerTray({
                       )}
                       <button
                         type="button"
-                        className="secondary"
+                        className="ghost-button"
                         aria-label={`${done ? "Retirer" : "Arrêter"} la minuterie : ${label}`}
                         onClick={(event) => {
                           event.currentTarget

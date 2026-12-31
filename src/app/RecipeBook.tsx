@@ -88,7 +88,7 @@ export function RecipeBook({
               </span>
               <button
                 type="button"
-                className="primary"
+                className="filled-button"
                 disabled={recipeActionsDisabled}
                 onClick={resume}
               >
@@ -98,7 +98,7 @@ export function RecipeBook({
           ) : (
             <button
               type="button"
-              className="primary"
+              className="filled-button"
               disabled={recipeActionsDisabled}
               onClick={newRecipe}
             >
@@ -399,7 +399,7 @@ export function RecipeDetails({
           </button>
           <button
             type="button"
-            className="primary"
+            className="filled-button"
             disabled={busy}
             onClick={edit}
           >
@@ -546,7 +546,7 @@ export function RecipeDetails({
           <div className="actions">
             <button
               type="button"
-              className="secondary"
+              className="ghost-button"
               disabled={busy}
               onClick={() => setConfirming(false)}
             >
@@ -555,7 +555,7 @@ export function RecipeDetails({
             {failure && (
               <button
                 type="button"
-                className="secondary"
+                className="ghost-button"
                 disabled={busy}
                 onClick={() => {
                   setConfirming(false);
@@ -567,7 +567,7 @@ export function RecipeDetails({
             )}
             <button
               type="button"
-              className="danger-button"
+              className="filled-button"
               disabled={busy}
               onClick={() =>
                 void remove().catch((error: unknown) =>

@@ -11,6 +11,7 @@
   --muted: #687265;
   --line: #dcded1;
   --orange: #b85130;
+  --text-button-color: #ad4325;
   --white: #fffef9;
   --page-width: 1264px;
   --page-gutter: 40px;
@@ -213,27 +214,43 @@ label > textarea {
 .profile-menu {
   position: relative;
   flex: none;
+  max-width: min(38%, 15rem);
 }
 .profile-trigger {
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 0;
-  border-radius: 50%;
+  gap: 12px;
+  min-height: 52px;
+  max-width: 100%;
+  padding: 4px 4px 4px 16px;
+  border: 1px solid #9ea999;
+  border-radius: 30px;
+  color: #1a3823;
+  font:
+    18px/1.3 "Source Serif 4",
+    Georgia,
+    serif;
+}
+.profile-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .profile-avatar {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
+  width: 42px;
+  height: 42px;
   flex: none;
   overflow: hidden;
   border: 1px solid #b9c8b7;
   border-radius: 50%;
   background: #e6ede0;
   color: var(--green);
-  font-size: 14px;
-  font-weight: 700;
+  font-size: 20px;
+  font-style: italic;
+  font-weight: 600;
 }
 .profile-avatar img {
   display: block;
@@ -241,8 +258,8 @@ label > textarea {
   height: 100%;
   object-fit: cover;
 }
-.profile-trigger:hover .profile-avatar,
-.profile-trigger[aria-expanded="true"] .profile-avatar {
+.profile-trigger:hover,
+.profile-trigger[aria-expanded="true"] {
   border-color: var(--green);
 }
 .profile-dropdown {
@@ -250,22 +267,21 @@ label > textarea {
   z-index: 5;
   inset-inline-end: 0;
   top: calc(100% + 8px);
-  min-width: 172px;
-  max-width: calc(100vw - 2 * var(--page-gutter));
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--white);
-  box-shadow: 0 8px 20px #293e321a;
+  width: min(240px, calc(100vw - 2 * var(--page-gutter)));
 }
 .profile-dropdown button {
   display: block;
   width: 100%;
-  padding: 8px 12px;
-  border-radius: 5px;
+  min-height: 44px;
+  padding: 7px 10px;
   text-align: start;
-  font-size: 13px;
-  font-weight: 600;
+}
+.profile-dropdown button + button {
+  border-top: 1px solid #c4cbc2;
+}
+.profile-dropdown .text-button {
+  font-size: 16px;
+  font-style: italic;
 }
 .profile-dropdown button:hover,
 .profile-dropdown button[aria-current="page"] {
@@ -274,16 +290,27 @@ label > textarea {
 .profile-photo {
   display: flex;
   flex-wrap: wrap;
-  align-items: start;
-  gap: 16px;
+  align-items: center;
+  gap: 20px;
 }
 .profile-photo .profile-avatar {
-  width: 72px;
-  height: 72px;
-  font-size: 21px;
+  width: clamp(72px, 18vw, 96px);
+  height: clamp(72px, 18vw, 96px);
+  font-size: 32px;
 }
 .profile-photo .form-stack {
+  flex: 1 1 160px;
+  min-width: 0;
   gap: 8px;
+}
+.profile-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+.profile-rename label {
+  flex: 1 1 200px;
 }
 .avatar-crop-image {
   position: relative;
@@ -353,48 +380,55 @@ main {
   margin-top: 12px;
   font-size: 14px;
 }
-.primary,
-.secondary,
-.danger-button,
-.add-row {
+.filled-button,
+.ghost-button,
+.dotted-button {
   display: inline-flex;
   justify-content: center;
   align-items: center;
   gap: 8px;
-  border-radius: 7px;
+  border-radius: 30px;
   padding: 12px 19px;
   font-size: 13px;
   font-weight: 600;
   min-height: 46px;
   line-height: 1.4;
 }
-.primary {
+.filled-button {
   background: var(--green);
   color: #fffef5;
   border: 1px solid var(--green);
 }
-.primary:hover {
+.filled-button:hover:not(:disabled) {
   background: #3e604c;
 }
-.secondary {
-  border: 1px solid var(--line);
-  background: #f7f8ef;
+.ghost-button {
+  border: 1px solid #c4cbc2;
+  background: transparent;
+  color: var(--green);
+  font-weight: 400;
 }
-.secondary:hover {
-  background: #e9eddf;
+.ghost-button:hover:not(:disabled) {
+  border-color: var(--green);
+  background: #e6ede0;
 }
-.danger-button {
-  background: #a33f30;
-  color: white;
+.dotted-button {
+  border: 1px dotted var(--text-button-color);
+  background: transparent;
+  color: var(--text-button-color);
+}
+.dotted-button:hover:not(:disabled) {
+  background: #fff0e5;
 }
 .text-button {
+  color: var(--text-button-color);
   font-size: 13px;
   text-decoration: underline;
   text-underline-offset: 4px;
   padding: 8px;
 }
-.danger {
-  color: #9a3c2c;
+.text-button:not(:disabled):hover {
+  color: var(--green);
 }
 .icon {
   width: 44px;
@@ -918,21 +952,10 @@ small {
   background: #dce8d6;
   border-radius: 6px;
 }
-.ingredient-footer .row-actions .text-button {
-  color: var(--green);
-}
 .row-actions {
   display: flex;
   gap: 7px;
   justify-content: flex-end;
-}
-.row-actions .text-button {
-  color: var(--muted);
-}
-.add-row {
-  border: 1px dashed #91a47f;
-  background: #f2f6e9;
-  color: var(--green);
 }
 .field-error {
   color: #a13f2b !important;
@@ -968,13 +991,11 @@ small {
 .save-bar > .field-error {
   flex-basis: 100%;
 }
-.display-measures {
-  grid-column: 1 / -1;
-}
 .settings-controls {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 32px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 24px clamp(24px, 5vw, 64px);
+  align-items: start;
 }
 .settings-controls > div {
   min-width: 0;
@@ -1134,7 +1155,6 @@ dialog > p {
   .page-heading > button {
     flex-shrink: 0;
   }
-  .settings-controls,
   .detail-grid {
     grid-template-columns: 1fr;
   }
@@ -1283,8 +1303,7 @@ dialog > p {
     margin: 0 -5px;
     bottom: 5px;
   }
-  .save-bar .primary,
-  .save-bar .secondary {
+  .save-bar :is(.filled-button, .ghost-button) {
     padding: 12px 8px;
     font-size: 12px;
   }
@@ -1298,8 +1317,9 @@ dialog > p {
   h2 {
     font-size: 26px;
   }
-  .primary,
-  .secondary {
+  .filled-button,
+  .ghost-button,
+  .dotted-button {
     font-size: 13px;
   }
 }
@@ -1319,39 +1339,57 @@ dialog > p {
 }
 .pantry-grid {
   display: grid;
-  grid-template-columns: 0.9fr 1.1fr;
-  gap: 25px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 32px clamp(24px, 5vw, 64px);
   align-items: start;
 }
+.stock-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stock-list:empty {
+  display: none;
+}
 .stock-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 15px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(34%, 150px)) auto;
+  align-items: center;
+  column-gap: clamp(8px, 2vw, 16px);
+  min-height: 56px;
   border-bottom: 1px solid var(--line);
-  padding: 15px 0;
 }
-.stock-row h3 {
+.stock-quantity {
+  align-self: stretch;
+  padding: 6px 0 6px clamp(8px, 2vw, 16px);
+  border-inline-start: 1px solid var(--line);
+  text-align: start;
+  text-decoration: underline dotted;
+  text-underline-offset: 4px;
+}
+.stock-quantity:hover:not(:disabled) {
+  color: var(--orange);
+  text-decoration-style: solid;
+}
+.stock-unavailable {
+  color: var(--orange);
+  font-style: italic;
+}
+.stock-details {
+  grid-column: 1 / -1;
+  padding-block: 8px;
+}
+.stock-details:not(:has(.quantity-definition > *)) {
+  display: none;
+}
+.pantry-section .pantry-hint {
   font-size: 15px;
-}
-.stock-row p {
-  font-size: 13px;
-  margin-top: 6px;
-}
-.stock-row .actions {
-  gap: 5px;
-  justify-content: flex-end;
-}
-.stock-row .secondary,
-.stock-row .text-button {
-  font-size: 11px;
+  font-style: italic;
 }
 @media (max-width: 850px) {
   .pantry-grid {
     grid-template-columns: 1fr;
     gap: 20px;
-  }
-  .stock-row {
-    align-items: start;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1458,10 +1496,6 @@ textarea {
 .pantry-grid > * {
   min-width: 0;
 }
-.stock-row > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 @media (max-width: 600px) {
   .pantry-grid .two-fields {
     grid-template-columns: 1fr;
@@ -1469,29 +1503,224 @@ textarea {
   .instruction-composer .actions button {
     flex: 1 1 100%;
   }
-  .stock-row {
-    flex-direction: column;
-  }
-  .stock-row .actions {
-    justify-content: flex-start;
-  }
 }
 
-.welcome {
-  max-width: 32rem;
-  margin: clamp(1rem, 6vw, 4rem) auto 1.5rem;
+html:has(.public-site) {
+  background: #fef9f2;
 }
 
-.sign-in-form {
-  max-width: 32rem;
-  margin: 0 auto;
+.public-site,
+.cookbook,
+.cookbook-dialog {
+  --orange: var(--text-button-color);
 }
 
-dialog .sign-in-form {
-  margin: 0;
-  padding: 0;
+.public-site {
+  --page-width: 1280px;
+  --page-gutter: clamp(20px, 5vw, 72px);
+  --green: #1d482e;
+  --line: #c4cbc2;
+  color: #1a3823;
+  font:
+    18px/1.45 "Source Serif 4",
+    Georgia,
+    serif;
+}
+
+.public-header .text-button {
+  display: inline-flex;
+  align-items: center;
+}
+
+.public-site > main {
+  padding-block-start: clamp(32px, 5vw, 56px);
+}
+
+.public-site :is(h1, h2) {
+  font-family: inherit;
+  font-style: italic;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+
+.public-home {
+  max-width: 1000px;
+}
+
+.public-home h1 {
+  max-width: 760px;
+  margin-bottom: 16px;
+  font-size: clamp(38px, 6vw, 64px);
+  line-height: 1.08;
+}
+
+.public-home p {
+  line-height: 1.45;
+}
+
+.public-home > p {
+  max-width: 620px;
+  margin-bottom: 40px;
+  font-size: clamp(18px, 2.4vw, 21px);
+}
+
+.public-feature {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 40px;
+  padding-block: clamp(20px, 4vw, 28px);
+  border-top: 1px solid var(--line);
+}
+
+.public-feature h2 {
+  flex: 1 1 280px;
+  font-size: clamp(24px, 3vw, 28px);
+}
+
+.public-feature p {
+  flex: 2 1 320px;
+  font-size: clamp(18px, 2.4vw, 20px);
+}
+
+.auth-form {
+  gap: 24px;
+}
+
+.public-auth {
+  max-width: 380px;
+  margin-inline: auto;
+}
+
+.public-auth > :is(h1, .auth-description) {
+  text-align: center;
+}
+
+.public-auth h1 {
+  font-size: clamp(34px, 6vw, 38px);
+  line-height: 1.15;
+}
+
+.auth-form > p {
+  color: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+.auth-form > .auth-description {
+  font-size: inherit;
+}
+
+.auth-form label {
+  font: inherit;
+}
+
+.auth-form input {
+  min-height: 46px;
+  margin-top: 4px;
+  padding: 6px 0;
   border: 0;
-  box-shadow: none;
+  border-bottom: 2px solid #858f81;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.auth-form .field-hint {
+  margin-top: 4px;
+  font-size: 14px;
+}
+
+.auth-form .filled-button {
+  min-height: 48px;
+  border-radius: 30px;
+  font-size: inherit;
+}
+
+.password-entry {
+  position: relative;
+  margin-top: 4px;
+}
+
+.auth-form .password-entry input {
+  margin-top: 0;
+  padding-inline-end: 48px;
+}
+
+.password-toggle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  padding: 0;
+}
+
+.password-toggle:hover {
+  color: var(--text-button-color);
+}
+
+.password-entry input::-ms-reveal {
+  display: none;
+}
+
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 24px;
+}
+
+.auth-links a {
+  display: inline-flex;
+  align-items: center;
+}
+
+.session-expired-dialog {
+  --green: #1d482e;
+  max-width: 460px;
+  padding: 28px clamp(20px, 6vw, 32px);
+  border: 0;
+  border-radius: 20px;
+  background: #fef9f2;
+  color: #1a3823;
+  font:
+    18px/1.45 "Source Serif 4",
+    Georgia,
+    serif;
+  box-shadow: 0 12px 40px #1a382340;
+}
+
+.session-expired-dialog::backdrop {
+  background: #1a38238c;
+  backdrop-filter: none;
+}
+
+.session-expired-dialog .dialog-head {
+  align-items: flex-start;
+  margin-bottom: 22px;
+}
+
+.session-expired-dialog h2 {
+  font:
+    italic 600 clamp(28px, 6vw, 34px) / 1.2 "Source Serif 4",
+    Georgia,
+    serif;
+  letter-spacing: normal;
+}
+
+.session-expired-dialog .dialog-head .icon {
+  background: transparent;
+  border: 0;
+}
+
+.session-expired-dialog .auth-form {
+  gap: 22px;
+}
+
+.session-expired-dialog .auth-dialog-link {
+  align-self: flex-start;
+  margin-block: -10px;
 }
 
 /* Recipe book, detail and editor */
@@ -1502,13 +1731,17 @@ main:has(> .cookbook) {
   max-width: 1184px;
   padding: 16px clamp(16px, 4vw, 40px) 24px;
 }
+main:has(
+  > :is(.cookbook-index, .grocery-page, .pantry-page, .kitchen-settings)
+) {
+  padding-block-start: clamp(24px, 16px + 1.5vw, 32px);
+}
 .cookbook,
 .cookbook-dialog {
   --paper: #fef9f2;
   --white: #fef9f2;
   --green: #1d482e;
   --line: #c4cbc2;
-  --orange: #ad4325;
   --muted: #526856;
   --cookbook-soft: #f4eee1;
   color: #1a3823;
@@ -1538,7 +1771,7 @@ main:has(> .cookbook) {
   font-size: 24px;
   margin-top: 18px;
 }
-.cookbook :is(input:not([type="checkbox"]), textarea, select),
+.cookbook :is(input:not([type="checkbox"], [type="range"]), textarea, select),
 .cookbook-dialog :is(input:not([type="checkbox"]), textarea, select) {
   width: 100%;
   min-width: 0;
@@ -1562,36 +1795,20 @@ main:has(> .cookbook) {
   outline: 2px solid var(--orange);
   outline-offset: 2px;
 }
-.cookbook :is(.primary, .secondary, .danger-button, .text-button),
-.cookbook-dialog :is(.primary, .secondary, .danger-button, .text-button) {
+:is(.cookbook, .cookbook-dialog)
+  :is(.filled-button, .ghost-button, .dotted-button) {
   font-size: 0.9em;
   min-height: 44px;
-}
-.cookbook :is(.primary, .secondary, .danger-button),
-.cookbook-dialog :is(.primary, .secondary, .danger-button) {
   padding: 7px 17px;
-  border-radius: 30px;
 }
-.cookbook :is(.secondary, .text-button),
-.cookbook-dialog :is(.secondary, .text-button) {
-  color: var(--orange);
-}
-.cookbook .secondary,
-.cookbook-dialog .secondary {
-  border-color: var(--line);
-  background: transparent;
-}
-.cookbook .secondary:hover,
-.cookbook-dialog .secondary:hover {
-  background: var(--cookbook-soft);
-}
-.cookbook .text-button:not(.danger),
-.cookbook-dialog .text-button:not(.danger) {
-  font-style: italic;
-}
-.cookbook .text-button,
-.cookbook-dialog .text-button {
+:is(.cookbook, .cookbook-dialog, .public-site, .session-expired-dialog)
+  .text-button {
+  font-size: 0.9em;
   padding-inline: 0;
+}
+:is(.cookbook, .cookbook-dialog, .public-site, .session-expired-dialog)
+  .text-button:not(.danger) {
+  font-style: italic;
 }
 .cookbook button[aria-invalid="true"] {
   color: #9d2b16;
@@ -1620,10 +1837,16 @@ main:has(> .cookbook) {
   list-style: none;
 }
 .cookbook-tools {
+  display: grid;
+  gap: 14px;
   margin-bottom: 8px;
 }
-.cookbook-tools input {
-  font-style: italic;
+.cookbook-tools input[type="search"] {
+  display: block;
+  font:
+    18px/1.4 Arial,
+    Helvetica,
+    sans-serif;
 }
 .cookbook-tools button {
   border-bottom: 2px solid transparent;
@@ -1809,8 +2032,64 @@ main:has(> .cookbook) {
   flex: 1 1 auto;
   margin-block: 0;
 }
+.kitchen-header > nav button {
+  font:
+    16px/1.25 "Source Serif 4",
+    Georgia,
+    serif;
+}
+.kitchen-header > nav button:hover:not(:disabled) {
+  color: var(--green);
+}
+.kitchen-settings > .cookbook-page-heading,
+.pantry-page > .cookbook-page-heading {
+  margin-bottom: clamp(24px, 4vw, 32px);
+}
+.kitchen-settings > .form-stack {
+  gap: 32px;
+}
+.pantry-section > h2,
+.settings-section > h2 {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 2px solid currentColor;
+}
+.settings-section h3 {
+  margin: 0;
+  font-size: 21px;
+}
+.settings-section label,
+.pantry-section label {
+  font-size: 15px;
+  font-weight: 400;
+}
+:is(.settings-controls, .pantry-section)
+  :is(input[type="text"], select, .dropdown-trigger) {
+  font-size: 18px;
+}
+.settings-section > .filled-button {
+  align-self: flex-start;
+}
+@media (max-width: 720px) {
+  .kitchen-header > nav {
+    order: 1;
+    width: 100%;
+    margin: 0;
+    min-height: 52px;
+  }
+  .kitchen-header > nav button {
+    font-size: 15px;
+  }
+  .kitchen-header .profile-menu {
+    max-width: calc(100% - 145px);
+  }
+  .kitchen-header .profile-trigger {
+    gap: 8px;
+    padding-inline-start: 12px;
+    font-size: 16px;
+  }
+}
 .grocery-heading {
-  align-items: center;
   margin-bottom: 16px;
 }
 .grocery-heading-actions {
@@ -1979,7 +2258,6 @@ main:has(> .cookbook) {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  color: inherit;
   font-size: 0.9em;
   font-style: normal;
   justify-self: end;
@@ -2102,7 +2380,7 @@ main:has(> .cookbook) {
   gap: 6px 10px;
   align-items: center;
 }
-.cookbook-portion-controls .secondary {
+.cookbook-portion-controls .ghost-button {
   width: 44px;
   padding: 0;
   font-size: 21px;
@@ -2198,11 +2476,6 @@ main:has(> .cookbook) {
 .cookbook-section-heading {
   align-items: baseline;
 }
-.cookbook-section-heading .secondary,
-.cookbook .grocery-paste {
-  border-style: dashed;
-  border-color: var(--orange);
-}
 .cookbook-editor-list > li {
   display: grid;
   grid-template-columns: 28px minmax(0, 1fr) auto 68px;
@@ -2268,27 +2541,87 @@ main:has(> .cookbook) {
   position: relative;
   min-width: 0;
 }
+.dropdown-panel {
+  margin: 0;
+  padding: 0;
+  border: 1px solid #c4cbc2;
+  border-radius: 8px;
+  background: #fef9f2;
+  color: #1a3823;
+  box-shadow: 0 5px 14px #1a38231a;
+  list-style: none;
+  font:
+    18px/1.45 "Source Serif 4",
+    Georgia,
+    serif;
+}
 .cookbook .cookbook-suggestions {
   position: absolute;
   z-index: 4;
   top: 100%;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-  box-shadow: 0 5px 14px #1a38231a;
   min-width: min(200px, 56vw);
   width: 100%;
   max-height: 214px;
   overflow: auto;
 }
-.cookbook-suggestions li {
+.dropdown-options {
+  position: fixed;
+  inset: auto;
+  max-height: min(214px, var(--dropdown-space, 214px));
+  overflow-y: auto;
+}
+.dropdown-panel [role="option"] {
   padding: 7px 10px;
   min-height: 40px;
   cursor: pointer;
 }
-.cookbook-suggestions li:hover,
-.cookbook-suggestions [aria-selected="true"] {
-  background: var(--cookbook-soft);
+.dropdown-panel [role="option"]:hover,
+.cookbook-suggestions [aria-selected="true"],
+.dropdown-panel [data-active="true"] {
+  background: #f4eee1;
+}
+.dropdown-options [aria-selected="true"] {
+  font-weight: 600;
+}
+.dropdown-field {
+  min-width: 0;
+}
+.dropdown-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  margin-top: 5px;
+  padding: 6px 2px;
+  border-bottom: 2px solid #a1ac9c;
+  text-align: start;
+  font:
+    18px/1.45 "Source Serif 4",
+    Georgia,
+    serif;
+}
+.dropdown-trigger[aria-invalid="true"] {
+  border-color: #ad4735;
+}
+.dropdown-trigger > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dropdown-trigger:focus-visible,
+.dropdown-trigger[aria-expanded="true"] {
+  outline: 2px solid var(--text-button-color);
+  outline-offset: 2px;
+}
+.dropdown-trigger::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin: 0 5px 4px 0;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
 }
 .cookbook-handle {
   width: 36px;
@@ -2432,7 +2765,7 @@ html:has(.cooking-timer-tray) {
   text-align: center;
   font-size: 29px;
 }
-.cookbook-stepper .secondary {
+.cookbook-stepper .ghost-button {
   font-size: 24px;
   padding: 0;
 }

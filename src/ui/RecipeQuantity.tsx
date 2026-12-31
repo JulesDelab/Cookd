@@ -104,7 +104,7 @@ export function RecipeQuantity({
         </>
       )}
       <div className="actions">
-        <button type="button" className="primary" onClick={onClose}>
+        <button type="button" className="filled-button" onClick={onClose}>
           Terminé
         </button>
       </div>
@@ -156,7 +156,7 @@ export function QuantityControls({
       <div className="cookbook-stepper">
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           aria-label="Diminuer"
           disabled={disabled}
           onClick={() => adjust(-1)}
@@ -183,7 +183,7 @@ export function QuantityControls({
         />
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           aria-label="Augmenter"
           disabled={
             disabled || (amount !== null && amount + increments[unit] > 1e12)

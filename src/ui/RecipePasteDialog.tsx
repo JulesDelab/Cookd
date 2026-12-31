@@ -151,7 +151,7 @@ export function RecipePasteDialog({
           {preview === null ? (
             <button
               type="button"
-              className="primary"
+              className="filled-button"
               disabled={!input.trim() || tooLong}
               onClick={review}
             >
@@ -161,7 +161,7 @@ export function RecipePasteDialog({
             <>
               <button
                 type="button"
-                className="secondary"
+                className="ghost-button"
                 onClick={() => {
                   setPreview(null);
                   setFailure("");
@@ -171,7 +171,7 @@ export function RecipePasteDialog({
               </button>
               <button
                 type="button"
-                className="secondary"
+                className="ghost-button"
                 disabled={!lines.length || invalidIngredient}
                 onClick={() => void apply(true)}
               >
@@ -181,7 +181,7 @@ export function RecipePasteDialog({
               </button>
               <button
                 type="button"
-                className="primary"
+                className="filled-button"
                 disabled={!lines.length || invalidIngredient}
                 onClick={() => void apply(false)}
               >

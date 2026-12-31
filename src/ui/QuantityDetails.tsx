@@ -143,7 +143,7 @@ export function QuantityDetails({
         </label>
         <button
           type="button"
-          className="secondary"
+          className="ghost-button"
           disabled={busy}
           onClick={() => void saveRate()}
         >

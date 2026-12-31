@@ -11,6 +11,7 @@ export type KitchenView = "recipes" | "shopping" | "pantry" | "settings";
 export type KitchenRoute =
   | { screen: KitchenView | "ingredients" | "draft" }
   | { screen: "recipe"; id: string };
+export type KitchenLocation = { search: string; index: number };
 
 function readRoute(): KitchenRoute {
   const params = new URLSearchParams(window.location.search);
@@ -124,6 +125,10 @@ export function useKitchenNavigation(
     route,
     leaving,
     navigate,
+    location: (): KitchenLocation => ({
+      search: routeUrl(active.current.route).search,
+      index: active.current.index,
+    }),
     isCurrent: (route: KitchenRoute) =>
       active.current.route === route && readIndex() === active.current.index,
   };

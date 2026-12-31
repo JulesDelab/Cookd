@@ -150,6 +150,7 @@ async function launchBrowser(t) {
         Backspace: 8,
         Tab: 9,
         Enter: 13,
+        Escape: 27,
         ArrowUp: 38,
         ArrowDown: 40,
       };
@@ -167,6 +168,14 @@ async function launchBrowser(t) {
       evaluate,
       key,
       viewport,
+      async hover(selector) {
+        await call("Page.bringToFront");
+        const [x, y] = await evaluate((selector) => {
+          const rect = document.querySelector(selector).getBoundingClientRect();
+          return [rect.left + rect.width / 2, rect.top + rect.height / 2];
+        }, selector);
+        await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      },
       async accessibleName(selector) {
         const { root } = await call("DOM.getDocument");
         const { nodeId } = await call("DOM.querySelector", {
@@ -344,22 +353,14 @@ function testAccount(name) {
   };
 }
 
-async function signUp(page, account) {
-  await page.open();
-  await page.click("Créer un compte");
-  await page.fill('[name="displayName"]', account.name);
-  await page.fill('[name="email"]', account.email);
-  await page.fill('[name="password"]', password);
-  await page.click("Créer un compte");
-  await page.text("Consultez votre boîte de réception", "[role=status]");
-
-  const confirmation = await until(async () => {
+async function authEmailLink(account, subject, fragment) {
+  return until(async () => {
     const { messages } = await fetch(mailpit + "/api/v1/messages").then(
       (response) => response.json(),
     );
     const match = messages.find(
       (message) =>
-        message.Subject === "Confirmez votre adresse courriel Cookd" &&
+        message.Subject === subject &&
         message.To.some(({ Address }) => Address === account.email),
     );
     if (!match) return;
@@ -368,10 +369,33 @@ async function signUp(page, account) {
     );
     return [...HTML.matchAll(/href="([^"]+)"/g)]
       .map((match) => match[1])
-      .find((url) => url.startsWith(origin + "/#confirmation="));
-  }, "Mailpit did not receive a local Cookd confirmation link.");
+      .find((url) => url.startsWith(`${origin}/#${fragment}=`));
+  }, `Mailpit did not receive ${subject}.`);
+}
 
-  await page.open(confirmation);
+async function signUp(page, account, { checkPasswordMatch = false } = {}) {
+  await page.open();
+  await page.click("Se connecter", "header a");
+  await page.click("Créer un compte", "main a");
+  await page.fill('[name="displayName"]', account.name);
+  await page.fill('[name="email"]', account.email);
+  await page.fill('[name="password"]', password);
+  if (checkPasswordMatch) {
+    await page.fill('[name="passwordConfirmation"]', password + "different");
+    await page.click("Créer mon compte");
+    await page.text("Les mots de passe ne correspondent pas", "[role=alert]");
+  }
+  await page.fill('[name="passwordConfirmation"]', password);
+  await page.click("Créer mon compte");
+  await page.text("Consultez votre boîte de réception", "[role=status]");
+
+  await page.open(
+    await authEmailLink(
+      account,
+      "Confirmez votre adresse courriel Cookd",
+      "confirmation",
+    ),
+  );
   await page.click("Confirmer mon adresse courriel");
   await openGroceries(page);
 }
@@ -518,6 +542,405 @@ async function compareRecipeAndGroceries(page, recipeId) {
 }
 
 test(
+  "the kitchen header, account settings, and pantry work in the new layouts",
+  { timeout: 120_000 },
+  async (t) => {
+    const newPage = await launchBrowser(t);
+    const page = await newPage(1280);
+    const cook = testAccount("Cuisine et provisions");
+    const renamed = `${cook.name} révisée`;
+    const openProfileMenu = () =>
+      page.evaluate(() => document.querySelector(".profile-trigger").click());
+    await signUp(page, cook);
+    await page.text(
+      "Coller du texte",
+      ".grocery-heading-actions .dotted-button",
+    );
+    assert.equal(
+      await page.evaluate(
+        () =>
+          getComputedStyle(
+            document.querySelector(".grocery-heading-actions .dotted-button"),
+          ).borderTopStyle,
+      ),
+      "dotted",
+    );
+    await page.text(cook.name, ".profile-name");
+    await page.evaluate(() =>
+      document.querySelector(".profile-trigger").focus(),
+    );
+    await page.key("ArrowDown");
+    await page.text("Ma cuisine", ".profile-dropdown");
+    await page.key("Escape");
+    assert.equal(
+      await page.evaluate(() =>
+        document.activeElement.matches(".profile-trigger"),
+      ),
+      true,
+    );
+    await openProfileMenu();
+    await page.click("Ma cuisine", ".profile-dropdown button");
+    await page.text("Ma cuisine", ".kitchen-settings h1");
+    await page.text(cook.email, ".account-email");
+    await page.text("Ajouter une photo", ".profile-photo .ghost-button");
+    assert.deepEqual(
+      await page.evaluate(() =>
+        Array.from(
+          document.querySelectorAll(
+            ".profile-photo .ghost-button, .settings-section:last-child > .filled-button",
+          ),
+          (button) => getComputedStyle(button).backgroundColor,
+        ),
+      ),
+      ["rgba(0, 0, 0, 0)", "rgb(29, 72, 46)"],
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        document
+          .querySelector(".kitchen-settings")
+          .innerText.includes("Actualiser les réglages"),
+      ),
+      false,
+    );
+    await page.fill(".profile-rename input", renamed);
+    await page.click("Enregistrer le nom");
+    await page.text(renamed, ".profile-name");
+    const settings = ".kitchen-settings .settings-section:last-child";
+    assert.equal(
+      await page.evaluate(
+        (settings) =>
+          document.querySelectorAll(`${settings} [role=combobox]`).length,
+        settings,
+      ),
+      3,
+    );
+    assert.equal(
+      await page.evaluate(
+        (settings) => document.querySelectorAll(`${settings} input`).length,
+        settings,
+      ),
+      3,
+    );
+    const temperatureUnit = `${settings} .dropdown-field:last-child .dropdown-trigger`;
+    await page.evaluate(
+      (selector) => document.querySelector(selector).focus(),
+      temperatureUnit,
+    );
+    await page.key("ArrowDown");
+    await page.text("Fahrenheit", ".dropdown-panel:popover-open");
+    assert.equal(
+      await page.evaluate((selector) => {
+        const trigger = document
+          .querySelector(selector)
+          .getBoundingClientRect();
+        const popup = document
+          .querySelector(".dropdown-panel:popover-open")
+          .getBoundingClientRect();
+        return (
+          Math.abs(trigger.width - popup.width) < 1 &&
+          Math.abs(trigger.left - popup.left) < 1
+        );
+      }, temperatureUnit),
+      true,
+    );
+    await page.key("Escape");
+    await page.text("Celsius", temperatureUnit);
+    await page.key("ArrowDown");
+    await page.key("ArrowDown");
+    await page.key("Enter");
+    await page.click("Enregistrer les réglages");
+    await page.text("Réglages enregistrés", "#settings-feedback");
+    assert.equal(
+      (await page.api("preferences")).preferences.temperatureDisplay,
+      "F",
+    );
+    await page.text("Fahrenheit", temperatureUnit);
+
+    const flour = await page.api("ingredients", "POST", {
+      id: crypto.randomUUID(),
+      name: "Farine",
+      defaultUnit: "g",
+      conversionRates: [],
+      packageAmount: null,
+    });
+    await page.click("Garde-manger", "nav button");
+    await page.text("Vos provisions", ".pantry-grid section:first-child h2");
+    assert.equal(
+      await page.evaluate(
+        () =>
+          getComputedStyle(document.querySelector(".pantry-page .ghost-button"))
+            .backgroundColor,
+      ),
+      "rgba(0, 0, 0, 0)",
+    );
+    assert.equal(
+      await page.evaluate(() =>
+        document
+          .querySelector(".pantry-page")
+          .innerText.includes("Actualiser les provisions"),
+      ),
+      false,
+    );
+    const track = ".pantry-section:nth-child(2)";
+    const ingredient = `${track} > div:first-of-type .dropdown-trigger`;
+    const quantity = `${track} input[placeholder=Inconnue]`;
+    await page.click("Choisir un ingrédient", ingredient);
+    await page.click("Farine", ".dropdown-panel:popover-open [role=option]");
+    await page.fill(quantity, "1200");
+    await page.click("Enregistrer les provisions");
+    await page.text("Farine", ".stock-row");
+    assert.equal(
+      (await page.api("pantry")).find((item) => item.ingredientId === flour.id)
+        .quantities[0].amount,
+      1200,
+    );
+    await page.evaluate(() =>
+      document.querySelector(".stock-quantity").click(),
+    );
+    assert.equal(
+      await page.evaluate(
+        (selector) => document.activeElement.matches(selector),
+        ingredient,
+      ),
+      true,
+    );
+    await fieldValue(page, quantity, "1200");
+    await page.click("Retirer", ".stock-row .text-button");
+    await page.text(
+      "Aucun ingrédient suivi",
+      ".pantry-grid section:first-child",
+    );
+    await page.click("Gérer les ingrédients");
+    await page.text("Gérer les ingrédients", "#main h1");
+    await page.click("Ajouter un ingrédient");
+    const ingredientDialog = 'dialog[aria-label="Ajouter un ingrédient"]';
+    await page.text("Unité par défaut", ingredientDialog);
+    await page.evaluate(
+      (selector) =>
+        document.querySelector(`${selector} .dropdown-trigger`).focus(),
+      ingredientDialog,
+    );
+    await page.key("ArrowDown");
+    await page.text("ml", ".dropdown-panel:popover-open");
+    await page.key("Escape");
+    assert.equal(
+      await page.evaluate(() =>
+        document.querySelector(".dropdown-panel:popover-open"),
+      ),
+      null,
+    );
+    assert.equal(
+      await page.evaluate(
+        (selector) => document.querySelector(selector).open,
+        ingredientDialog,
+      ),
+      true,
+    );
+    await page.key("Escape");
+
+    async function checkPageLayout(title, viewportWidth) {
+      await page.text(title, "#main h1");
+      const layout = await page.evaluate(() => ({
+        fits: document.documentElement.scrollWidth <= innerWidth,
+        gap:
+          document.querySelector("#main h1").getBoundingClientRect().top -
+          document.querySelector(".kitchen-header").getBoundingClientRect()
+            .bottom,
+      }));
+      assert.equal(
+        layout.fits,
+        true,
+        `${title} should fit at ${viewportWidth}px`,
+      );
+      assert.equal(
+        layout.gap,
+        viewportWidth === 1280 ? 32 : 24,
+        `${title} should use the shared top spacing at ${viewportWidth}px`,
+      );
+    }
+
+    for (const width of [1280, 375, 320]) {
+      await page.viewport(width);
+      await openProfileMenu();
+      await page.click("Ma cuisine", ".profile-dropdown button");
+      await checkPageLayout("Ma cuisine", width);
+      await page.click("Garde-manger", "nav button");
+      await checkPageLayout("Garde-manger", width);
+      await page.click("Recettes", "nav button");
+      await checkPageLayout("Vos recettes", width);
+      await page.click("Épicerie", "nav button");
+      await checkPageLayout("Épicerie", width);
+    }
+  },
+);
+
+test(
+  "password confirmation and reveal work through signup and recovery",
+  { timeout: 120_000 },
+  async (t) => {
+    const newPage = await launchBrowser(t);
+    const cook = testAccount("Mot de passe");
+    const desktop = await newPage(1260);
+    await signUp(desktop, cook, { checkPasswordMatch: true });
+    const listAction = ".grocery-heading-actions .text-button";
+    await desktop.text("Liste prête", listAction);
+    const textColor = (selector) =>
+      getComputedStyle(document.querySelector(selector)).color;
+    assert.equal(
+      await desktop.evaluate(textColor, listAction),
+      "rgb(173, 67, 37)",
+    );
+    await desktop.hover(listAction);
+    await until(
+      () =>
+        desktop
+          .evaluate(textColor, listAction)
+          .then((color) => color === "rgb(29, 72, 46)"),
+      "Text buttons should turn green on hover",
+    );
+    const page = await newPage(390, true);
+    await page.open("/#mot-de-passe-oublie");
+    await page.fill('[name="email"]', cook.email);
+    await page.click("Envoyer le lien");
+    await page.text("vous recevrez un lien", "[role=status]");
+    await page.open(
+      await authEmailLink(
+        cook,
+        "Réinitialisez votre mot de passe Cookd",
+        "recuperation",
+      ),
+    );
+    await page.text("Nouveau mot de passe", "main h1");
+    const nextPassword = password + "Updated";
+    const passwordField = '[name="password"]';
+    const confirmation = '[name="passwordConfirmation"]';
+    await page.fill(passwordField, nextPassword);
+    await page.fill(confirmation, nextPassword + "different");
+    await page.click("", 'button[aria-label="Afficher le mot de passe"]');
+    assert.deepEqual(
+      await page.evaluate(
+        (first, second) => [
+          document.querySelector(first).type,
+          document.querySelector(second).type,
+        ],
+        passwordField,
+        confirmation,
+      ),
+      ["text", "password"],
+    );
+    await page.click("", 'button[aria-label="Masquer le mot de passe"]');
+    await fieldValue(page, passwordField, nextPassword);
+    await page.click("Enregistrer");
+    await page.text("Les mots de passe ne correspondent pas", "[role=alert]");
+    await page.fill(confirmation, nextPassword);
+    await page.click("Enregistrer");
+    await page.text("Votre mot de passe a été modifié", "[role=status]");
+    await page.fill('[name="email"]', cook.email);
+    await page.fill(passwordField, nextPassword);
+    await page.click("Se connecter");
+    await page.text("Vos recettes", "main h1");
+  },
+);
+
+test(
+  "dismissing an expired session opens login and resumes only the same kitchen",
+  { timeout: 120_000 },
+  async (t) => {
+    const newPage = await launchBrowser(t);
+    const page = await newPage(1260);
+    const other = await newPage(1260);
+    const cook = testAccount("Reconnexion");
+    const otherCook = testAccount("Autre cuisine");
+    const dialog = 'dialog[aria-label="Session expirée"]';
+    const recipeName = ".cookbook-form-fields input";
+    const draftTitle = "Brouillon à reprendre après connexion";
+
+    async function expireSession() {
+      assert.equal(
+        await page.evaluate(async () => {
+          const response = await fetch("/api/auth/sign-out", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
+          });
+          return response.status;
+        }),
+        204,
+      );
+    }
+
+    async function login(email) {
+      await page.text("Connexion", ".public-site h1");
+      assert.equal(await page.evaluate(() => location.hash), "#connexion");
+      assert.equal(await page.evaluate(() => location.search), "");
+      assert.equal(
+        await page.evaluate(
+          () => document.querySelector("nav")?.checkVisibility() ?? false,
+        ),
+        false,
+      );
+      if (email === cook.email) await fieldValue(page, '[name="email"]', email);
+      else await page.fill('[name="email"]', email);
+      await page.fill('[name="password"]', password);
+      await page.click("Se connecter", ".public-site button");
+      await until(
+        () => page.evaluate(() => !document.querySelector(".public-site")),
+        "Successful login should return to the kitchen",
+      );
+    }
+
+    await signUp(other, otherCook);
+    await signUp(page, cook);
+    await page.click("Recettes", "nav button");
+    await page.click("+ Ajouter votre première recette");
+    await page.text("Ajouter une recette", ".cookbook-editor h1");
+    await expireSession();
+    await page.fill(recipeName, draftTitle);
+    await page.text("Session expirée", dialog);
+    await page.text("Reconnectez-vous pour reprendre où vous en étiez", dialog);
+    await page.click(
+      "",
+      `${dialog} button[aria-label="Afficher le mot de passe"]`,
+    );
+    assert.equal(
+      await page.evaluate(
+        (selector) =>
+          document.querySelector(`${selector} [name=password]`).type,
+        dialog,
+      ),
+      "text",
+    );
+    await page.click("×", `${dialog} button[aria-label="Fermer la fenêtre"]`);
+    await login(cook.email);
+    await page.text("Ajouter une recette", ".cookbook-editor h1");
+    await fieldValue(page, recipeName, draftTitle);
+    assert.equal(await page.evaluate(() => location.search), "?view=draft");
+    await until(
+      async () => (await page.api("draft")).draft?.form.title === draftTitle,
+      "The recovered draft should resume autosaving",
+    );
+    await page.click("← Retour à mes recettes");
+
+    await expireSession();
+    await page.click("Garde-manger", "nav button");
+    await page.text("Session expirée", dialog);
+    await page.key("Escape");
+    await login(cook.email);
+    await page.text("Garde-manger", "#main h1");
+    assert.equal(await page.evaluate(() => location.search), "?view=pantry");
+
+    await expireSession();
+    await page.click("Épicerie", "nav button");
+    await page.text("Session expirée", dialog);
+    await page.key("Escape");
+    await login(otherCook.email);
+    await page.text("Vos recettes", "#main h1");
+    assert.equal(await page.evaluate(() => location.search), "");
+    assert.equal((await page.api("me")).email, otherCook.email);
+  },
+);
+
+test(
   "saved groceries work across accounts, sessions and viewport sizes",
   { timeout: 120_000 },
   async (t) => {
@@ -591,7 +1014,7 @@ test(
     await desktop.click("Enregistrer", noteButtons);
     await fieldValue(desktop, note, "Tubes sans menthe");
 
-    await phone.open();
+    await phone.open("/#connexion");
     await phone.fill('[name="email"]', cook.email);
     await phone.fill('[name="password"]', password);
     await phone.click("Se connecter");
@@ -1038,7 +1461,7 @@ for (const [device, width] of [
           const actions = document.querySelector(".grocery-heading-actions");
           const [paste, ready] = actions.querySelectorAll("button");
           return (
-            getComputedStyle(paste).borderTopStyle === "dashed" &&
+            getComputedStyle(paste).borderTopStyle === "dotted" &&
             paste.getBoundingClientRect().right <=
               ready.getBoundingClientRect().left &&
             !actions.textContent.includes("Actualiser la page")
@@ -1253,7 +1676,7 @@ for (const [device, width] of [
               .querySelector(".grocery-footer-status")
               .getBoundingClientRect();
             const finish = footer
-              .querySelector(".primary")
+              .querySelector(".filled-button")
               .getBoundingClientRect();
             const rowBounds = row.getBoundingClientRect();
             const checkbox = row.querySelector("input").getBoundingClientRect();
@@ -1660,7 +2083,7 @@ for (const [device, width] of [
         null,
       );
 
-      await other.open();
+      await other.open("/#connexion");
       await other.fill('[name="email"]', account.email);
       await other.fill('[name="password"]', password);
       await other.click("Se connecter");
@@ -1719,7 +2142,7 @@ for (const [device, width] of [
             const end = footer.getBoundingClientRect();
             const last = row.getBoundingClientRect();
             const button = footer
-              .querySelector(".primary")
+              .querySelector(".filled-button")
               .getBoundingClientRect();
             const toggle = footer
               .querySelector(".grocery-deductions")
@@ -1742,9 +2165,9 @@ for (const [device, width] of [
         ),
       );
 
-      const footerButton = ".grocery-footer .primary";
+      const footerButton = ".grocery-footer .filled-button";
       const finishDialog = 'dialog[aria-label="Terminer les achats ?"]';
-      const confirm = finishDialog + " .primary";
+      const confirm = finishDialog + " .filled-button";
       const openFinish = (browser) =>
         browser.click("Terminer les achats", footerButton);
       const beforeFinish = await page.api(path);

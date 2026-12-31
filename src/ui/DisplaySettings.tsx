@@ -10,6 +10,7 @@ import {
 } from "../domain/model";
 import { errorMessage } from "../messages";
 import { ErrorText } from "./common";
+import { Dropdown } from "./Dropdown";
 
 export function DisplaySettings({
   kitchen,
@@ -96,70 +97,56 @@ export function DisplaySettings({
     setError("");
   }
   return (
-    <section className="paper form-stack display-measures">
+    <section className="settings-section form-stack">
       <h2>Affichage et mesures</h2>
       <div className="settings-controls">
         <div className="form-stack">
           <h3>Affichage</h3>
-          <label>
-            Arrondi des quantités
-            <select
-              disabled={busy}
-              value={rounding.quantityIncrement}
-              onChange={(e) => {
-                setRounding({
-                  ...rounding,
-                  quantityIncrement: Number(
-                    e.target.value,
-                  ) as RoundingPreferences["quantityIncrement"],
-                });
-                edited();
-              }}
-            >
-              {quantityIncrements.map((value) => (
-                <option key={value} value={value}>
-                  Au multiple de {value} g/ml le plus proche
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Arrondi des températures
-            <select
-              disabled={busy}
-              value={rounding.temperatureIncrement}
-              onChange={(e) => {
-                setRounding({
-                  ...rounding,
-                  temperatureIncrement: Number(
-                    e.target.value,
-                  ) as RoundingPreferences["temperatureIncrement"],
-                });
-                edited();
-              }}
-            >
-              {temperatureIncrements.map((value) => (
-                <option key={value} value={value}>
-                  Au multiple de {value} {value === 1 ? "degré" : "degrés"} le
-                  plus proche
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Unité des températures
-            <select
-              disabled={busy}
-              value={unit}
-              onChange={(e) => {
-                setUnit(e.target.value as TemperatureUnit);
-                edited();
-              }}
-            >
-              <option value="C">Celsius (°C)</option>
-              <option value="F">Fahrenheit (°F)</option>
-            </select>
-          </label>
+          <Dropdown
+            label="Arrondi des quantités"
+            disabled={busy}
+            value={rounding.quantityIncrement}
+            onChange={(quantityIncrement) => {
+              setRounding({
+                ...rounding,
+                quantityIncrement,
+              });
+              edited();
+            }}
+            options={quantityIncrements.map((value) => ({
+              value,
+              label: `Au multiple de ${value} g/ml le plus proche`,
+            }))}
+          />
+          <Dropdown
+            label="Arrondi des températures"
+            disabled={busy}
+            value={rounding.temperatureIncrement}
+            onChange={(temperatureIncrement) => {
+              setRounding({
+                ...rounding,
+                temperatureIncrement,
+              });
+              edited();
+            }}
+            options={temperatureIncrements.map((value) => ({
+              value,
+              label: `Au multiple de ${value} ${value === 1 ? "degré" : "degrés"} le plus proche`,
+            }))}
+          />
+          <Dropdown<TemperatureUnit>
+            label="Unité des températures"
+            disabled={busy}
+            value={unit}
+            onChange={(value) => {
+              setUnit(value);
+              edited();
+            }}
+            options={[
+              { value: "C", label: "Celsius (°C)" },
+              { value: "F", label: "Fahrenheit (°F)" },
+            ]}
+          />
         </div>
         <div className="form-stack">
           <h3>Tasses et cuillères</h3>
@@ -188,7 +175,7 @@ export function DisplaySettings({
       </div>
       <button
         type="button"
-        className="secondary"
+        className="filled-button"
         disabled={busy}
         onClick={() => void save()}
       >

@@ -461,7 +461,7 @@ export function RecipeEditor({
                 <button
                   ref={ingredientPasteButton}
                   type="button"
-                  className="secondary"
+                  className="dotted-button"
                   onClick={() => setPasting("ingredients")}
                 >
                   Coller des ingrédients
@@ -619,7 +619,7 @@ export function RecipeEditor({
                 <button
                   ref={stepPasteButton}
                   type="button"
-                  className="secondary"
+                  className="dotted-button"
                   onClick={() => setPasting("steps")}
                 >
                   Coller des étapes
@@ -718,7 +718,7 @@ export function RecipeEditor({
               >
                 Abandonner le brouillon
               </button>
-              <button type="submit" className="primary">
+              <button type="submit" className="filled-button">
                 Enregistrer la recette
               </button>
             </div>
@@ -765,7 +765,7 @@ export function RecipeEditor({
           <div className="actions">
             <button
               type="button"
-              className="secondary"
+              className="ghost-button"
               disabled={saving}
               onClick={() => setDiscarding(false)}
             >
@@ -773,7 +773,7 @@ export function RecipeEditor({
             </button>
             <button
               type="button"
-              className="danger-button"
+              className="filled-button"
               disabled={saving}
               onClick={() => void discard()}
             >

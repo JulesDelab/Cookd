@@ -120,7 +120,7 @@ export function RecipeScaling({
           <button
             autoFocus
             type="button"
-            className="secondary"
+            className="ghost-button"
             aria-label="Moins de portions"
             disabled={portions <= 1}
             onClick={() => portionCount(Math.max(1, Math.ceil(portions) - 1))}
@@ -133,7 +133,7 @@ export function RecipeScaling({
           </span>
           <button
             type="button"
-            className="secondary"
+            className="ghost-button"
             aria-label="Plus de portions"
             disabled={portions >= 1e9}
             onClick={() => portionCount(Math.floor(portions) + 1)}
@@ -169,7 +169,7 @@ export function RecipeScaling({
         <div className="actions">
           <button
             type="button"
-            className="primary"
+            className="filled-button"
             disabled={unchanged}
             onClick={() => void save()}
           >

@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { type Unit, units } from "../domain/model";
+import { Dropdown } from "./Dropdown";
 
 export const DialogAnnouncementContext = createContext<{
   message: string;
@@ -122,7 +123,7 @@ export function ErrorNotice({
     <div className="notice warning" role="alert">
       {message}
       {onRetry && (
-        <button className="secondary" onClick={onRetry}>
+        <button className="ghost-button" onClick={onRetry}>
           Réessayer
         </button>
       )}
@@ -142,30 +143,24 @@ export function UnitSelect({
   ariaLabel?: string;
 }) {
   return (
-    <label>
-      {label}
-      <select
-        aria-label={ariaLabel}
-        value={value}
-        onChange={(e) => onChange(e.target.value as Unit)}
-      >
-        {units.map((u) => (
-          <option key={u} value={u}>
-            {
-              {
-                g: "g — grammes",
-                ml: "ml — millilitres",
-                piece: "unité",
-                package: "emballage",
-                cup: "Tasse",
-                tbsp: "C. à soupe",
-                tsp: "C. à thé",
-              }[u]
-            }
-          </option>
-        ))}
-      </select>
-    </label>
+    <Dropdown
+      label={label}
+      ariaLabel={ariaLabel}
+      value={value}
+      onChange={onChange}
+      options={units.map((u) => ({
+        value: u,
+        label: {
+          g: "g — grammes",
+          ml: "ml — millilitres",
+          piece: "unité",
+          package: "emballage",
+          cup: "Tasse",
+          tbsp: "C. à soupe",
+          tsp: "C. à thé",
+        }[u],
+      }))}
+    />
   );
 }
 export function download(

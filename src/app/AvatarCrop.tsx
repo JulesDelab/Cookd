@@ -206,7 +206,7 @@ export function AvatarCrop({
           {image && (
             <button
               type="button"
-              className="primary"
+              className="filled-button"
               onClick={() => void save()}
               disabled={saving}
             >
@@ -215,7 +215,7 @@ export function AvatarCrop({
           )}
           <button
             type="button"
-            className="secondary"
+            className="ghost-button"
             onClick={onClose}
             disabled={saving}
           >

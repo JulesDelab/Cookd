@@ -158,7 +158,7 @@ export function IngredientNameInput({
       />
       {expanded && (
         <ul
-          className="cookbook-suggestions"
+          className="dropdown-panel cookbook-suggestions"
           id={`${id}-list`}
           role="listbox"
           aria-label={listLabel}
