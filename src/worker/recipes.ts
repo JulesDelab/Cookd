@@ -6,6 +6,7 @@ import {
   recipeQueryLimit,
   revision,
   version,
+  type DraftSummary,
   type DraftState,
   type RecipeFavouriteResult,
   type RecipeSummary,
@@ -82,13 +83,20 @@ export function setRecipeFavourite(store: Store, id: string, payload: unknown) {
   });
 }
 
-export function getDraft(store: Store) {
-  return store.call<DraftState>("get_draft");
+export function listDrafts(store: Store) {
+  return store.call<DraftSummary[]>("list_drafts");
 }
 
-export function putDraft(store: Store, payload: unknown) {
+export function getDraft(store: Store, id: string) {
+  return store.call<DraftState>("get_draft", { p_id: id });
+}
+
+export function putDraft(store: Store, id: string, payload: unknown) {
   const { revision: expected, draft } = draftWrite.parse(payload);
+  if (draft.form.id !== id)
+    throw new HttpError(400, "La recette ne correspond pas à ce brouillon.");
   return store.call<DraftState>("put_draft", {
+    p_id: id,
     p_revision: expected,
     p_recipe_id: draft.base?.recipeId ?? null,
     p_base_version: draft.base?.version ?? null,
@@ -96,9 +104,12 @@ export function putDraft(store: Store, payload: unknown) {
   });
 }
 
-export function discardDraft(store: Store, payload: unknown) {
+export function discardDraft(store: Store, id: string, payload: unknown) {
   const { revision: expected } = z.strictObject({ revision }).parse(payload);
-  return store.call<DraftState>("discard_draft", { p_revision: expected });
+  return store.call<DraftState>("discard_draft", {
+    p_id: id,
+    p_revision: expected,
+  });
 }
 
 export function saveRecipe(store: Store, payload: unknown, id?: string) {

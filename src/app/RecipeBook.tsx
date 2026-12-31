@@ -18,7 +18,12 @@ import type { CookingTimerStart } from "../domain/cookingTimers";
 import { RecipeScaling, SessionSummary } from "../ui/RecipeScaling";
 import { ApiError, type apiClient } from "./client";
 import type { StoredSession } from "./planning";
-import { editorRecipe, recipeQueryLimit, type StoredRecipe } from "./schema";
+import {
+  editorRecipe,
+  recipeQueryLimit,
+  type DraftSummary,
+  type StoredRecipe,
+} from "./schema";
 import type { RecipePage } from "./useCookbook";
 
 type CardProps = {
@@ -39,7 +44,7 @@ export function RecipeBook({
   retryKitchen,
   pending,
   loadingFirstPage,
-  draftTitle,
+  drafts,
   busy,
   recipeActionsDisabled,
   query,
@@ -57,16 +62,15 @@ export function RecipeBook({
   retryKitchen?: () => void;
   pending: boolean;
   loadingFirstPage: boolean;
-  draftTitle: string | undefined;
+  drafts: DraftSummary[];
   recipeActionsDisabled: boolean;
   query: string;
   setQuery: (query: string) => void;
   favourites: boolean;
   setFavourites: (favourites: boolean) => void;
   newRecipe: () => void;
-  resume: () => void;
+  resume: (id: string) => void;
 }) {
-  const hasDraft = draftTitle !== undefined;
   const empty =
     page?.items.length === 0 &&
     page.nextCursor === null &&
@@ -80,36 +84,46 @@ export function RecipeBook({
       <div className="cookbook-heading cookbook-page-heading">
         <h1>Vos recettes</h1>
         <div className="actions">
-          {hasDraft ? (
-            <>
-              <span className="cookbook-draft-title">
-                <small>Brouillon en cours</small>
-                <strong>{draftTitle.trim() || "Votre recette en cours"}</strong>
-              </span>
-              <button
-                type="button"
-                className="filled-button"
-                disabled={recipeActionsDisabled}
-                onClick={resume}
-              >
-                Reprendre
-              </button>
-            </>
-          ) : (
-            <button
-              type="button"
-              className="filled-button"
-              disabled={recipeActionsDisabled}
-              onClick={newRecipe}
-            >
-              {empty
-                ? "+ Ajouter votre première recette"
-                : "+ Ajouter une recette"}
-            </button>
-          )}
+          <button
+            type="button"
+            className="filled-button"
+            disabled={recipeActionsDisabled}
+            onClick={newRecipe}
+          >
+            {empty && !drafts.length
+              ? "+ Ajouter votre première recette"
+              : "+ Ajouter une recette"}
+          </button>
         </div>
       </div>
       <ErrorNotice message={actionError} onRetry={retryKitchen} />
+      {!!drafts.length && (
+        <section
+          className="cookbook-drafts"
+          aria-labelledby="cookbook-drafts-heading"
+        >
+          <h2 id="cookbook-drafts-heading">Brouillons</h2>
+          <ul>
+            {drafts.map(({ id, title }) => {
+              const label = title.trim() || "Recette sans titre";
+              return (
+                <li key={id}>
+                  <strong>{label}</strong>
+                  <button
+                    type="button"
+                    className="ghost-button"
+                    aria-label={`Reprendre le brouillon · ${label}`}
+                    disabled={recipeActionsDisabled}
+                    onClick={() => resume(id)}
+                  >
+                    Reprendre
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
       {empty ? (
         <div className="cookbook-empty">
           <h2>
@@ -273,6 +287,7 @@ export function RecipeDetails({
   favouriteError,
   back,
   edit,
+  hasDraft,
   toggleFavourite,
   remove,
   reload,
@@ -290,6 +305,7 @@ export function RecipeDetails({
   favouriteError?: string;
   back: () => void;
   edit: () => void;
+  hasDraft?: boolean;
   toggleFavourite: () => void;
   remove: () => Promise<void>;
   reload: () => void;
@@ -403,7 +419,7 @@ export function RecipeDetails({
             disabled={busy}
             onClick={edit}
           >
-            Modifier la recette
+            {hasDraft ? "Reprendre le brouillon" : "Modifier la recette"}
           </button>
         </div>
       </div>

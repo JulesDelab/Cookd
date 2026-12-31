@@ -89,6 +89,7 @@ before(async () => {
     begin
       if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon nologin; end if;
       if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated nologin; end if;
+      if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role nologin; end if;
     end;
     $$;
   `,
@@ -469,7 +470,7 @@ test("recipe upgrades preserve notes, times and cooking sessions", async (t) => 
   const repeated = await api<StoredRecipe>("recipes/" + repeatedId, a);
   assert.equal(repeated.notes, "Texte en double");
 
-  const current = await api<DraftState>("draft", a);
+  const current = await api<DraftState>("draft/" + form.id, a);
   assert.equal(current.revision, 7);
   assert.ok(current.draft);
   assert.equal(current.draft.form.prepMinutes, "");
@@ -516,12 +517,10 @@ test("recipe book pages use French titles and stable IDs, including accent ties"
     "Biscuit",
   ];
   const forms = titles.map((title) => ready(item.id, title));
-  let revision = 0;
   for (const form of forms) {
     const draft = { base: null, form };
-    await api("draft", a, "PUT", { revision, draft });
-    await api("recipes", a, "POST", { revision: revision + 1, draft }, 201);
-    revision += 2;
+    await api("draft/" + form.id, a, "PUT", { revision: 0, draft });
+    await api("recipes", a, "POST", { revision: 1, draft }, 201);
   }
   const compare = new Intl.Collator("fr-CA", { sensitivity: "base" });
   const expected = [...forms].sort(
@@ -597,7 +596,7 @@ test("ingredient aliases resolve pasted recipe lines and stay within their accou
   assert.deepEqual(saved.aliases, ["patate"]);
   const form = ready(potato.id, "Gratin");
   const draft = { form, base: null };
-  const started = await api<DraftState>("draft", a, "PUT", {
+  const started = await api<DraftState>("draft/" + draft.form.id, a, "PUT", {
     revision: 0,
     draft,
   });
@@ -778,12 +777,12 @@ test("deleting ingredients preserves pantry, grocery, draft and recipe reference
   await api(groceryPath, a, "DELETE", { version: groceries.version });
 
   const draft = { form: ready(ingredient.id), base: null };
-  const started = await api<DraftState>("draft", a, "PUT", {
+  const started = await api<DraftState>("draft/" + draft.form.id, a, "PUT", {
     revision: 0,
     draft,
   });
   await refuse();
-  assert.deepEqual(await api("draft", a), started);
+  assert.deepEqual(await api("draft/" + draft.form.id, a), started);
   const { recipe } = await api<{ recipe: StoredRecipe }>(
     "recipes",
     a,
@@ -1077,7 +1076,7 @@ test("grocery paste, recipe rows and shopping mode share one account version", a
     unit: "g",
   });
   const draft = { base: null, form };
-  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("draft/" + draft.form.id, a, "PUT", { revision: 0, draft });
   await api("recipes", a, "POST", { revision: 1, draft }, 201);
 
   const toothpaste = {
@@ -1226,7 +1225,7 @@ test("grocery paste, recipe rows and shopping mode share one account version", a
       ],
     },
   };
-  await api("draft", a, "PUT", { revision: 2, draft: changed });
+  await api("draft/" + form.id, a, "PUT", { revision: 2, draft: changed });
   await api("recipes/" + form.id, a, "PUT", { revision: 3, draft: changed });
   await api(
     path + "/state",
@@ -1278,7 +1277,7 @@ test("a grocery paste resolves unique titles in order and keeps ambiguous names 
   );
   const form = ready(ingredient.id, "Crêpes du dimanche");
   const draft = { form, base: null };
-  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("draft/" + draft.form.id, a, "PUT", { revision: 0, draft });
   await api("recipes", a, "POST", { revision: 1, draft }, 201);
   const article = {
     id: crypto.randomUUID(),
@@ -1346,7 +1345,7 @@ test("grocery snapshots supply current stock and settings for the browser checkl
   const form = ready(milk.id);
   form.ingredients[0] = { ...form.ingredients[0], amount: "2", unit: "cup" };
   const draft = { base: null, form };
-  await api("draft", a, "PUT", { revision: 0, draft });
+  await api("draft/" + draft.form.id, a, "PUT", { revision: 0, draft });
   await api("recipes", a, "POST", { revision: 1, draft }, 201);
 
   const linked = {
@@ -1615,10 +1614,10 @@ test("pantry state and cooking sessions survive across devices and stay account 
   first.ingredients[0].amount = "100";
   const second = ready(flour.id, "Pain");
   second.ingredients[0].amount = "100";
-  for (const [index, form] of [first, second].entries()) {
+  for (const form of [first, second]) {
     const draft = { form, base: null };
-    const started = await api<DraftState>("draft", a, "PUT", {
-      revision: index * 2,
+    const started = await api<DraftState>("draft/" + form.id, a, "PUT", {
+      revision: 0,
       draft,
     });
     await api("recipes", a, "POST", { revision: started.revision, draft }, 201);
@@ -1764,7 +1763,7 @@ test("password sessions initialize one private empty kitchen per provider identi
     avatarVersion: null,
   });
   assert.equal(
-    await sql("select account_id from cookd_private.drafts"),
+    await sql("select account_id from cookd_private.preferences"),
     alice.id,
   );
   const cookies = signedIn.headers.getSetCookie();
@@ -1796,7 +1795,7 @@ test("password sessions initialize one private empty kitchen per provider identi
     "t",
   );
   assert.deepEqual(await api("ingredients", a), []);
-  assert.deepEqual(await api("draft", a), { revision: 0, draft: null });
+  assert.deepEqual(await api("draft", a), []);
   assert.deepEqual(await api("preferences", a), {
     version: 1,
     preferences: defaultPreferences(),
@@ -1811,7 +1810,87 @@ test("password sessions initialize one private empty kitchen per provider identi
   assert.equal(crossOrigin.status, 403);
 });
 
-test("raw draft resumes across devices and discard keeps ingredients and advances the revision", async (t) => {
+test("prepared account deletion blocks avatar writes and cascades through the kitchen", async (t) => {
+  const { api, sql, asUser, direct } = await fixture(t);
+  const flour = await api<Ingredient>("ingredients", a, "POST", custom(), 201);
+  const form = ready(flour.id);
+  const fresh = { form, base: null };
+  const path = "draft/" + form.id;
+  await api(path, a, "PUT", { revision: 0, draft: fresh });
+  await api("recipes", a, "POST", { revision: 1, draft: fresh }, 201);
+  const editing = { form, base: { recipeId: form.id, version: 1 } };
+  await api(path, a, "PUT", { revision: 2, draft: editing });
+  await api("pantry/" + flour.id, a, "PUT", {
+    version: null,
+    stock: { mode: "measured", quantities: [{ unit: "g", amount: 100 }] },
+  });
+  await api("shopping/" + form.id, a, "PUT", {
+    version: null,
+    scaling: { method: "portions", portions: 8 },
+    inputDraft: null,
+  });
+  await api("grocery-list/" + crypto.randomUUID(), a, "PUT", {
+    version: 0,
+    item: { ingredientId: flour.id, label: flour.name, amount: 125, unit: "g" },
+  });
+  await api("grocery-list", b, "PATCH", { version: 0, note: "Cuisine de Bob" });
+
+  const prepare = `select public.cookd_prepare_account_deletion('${alice.id}');`;
+  const avatar = `insert into storage.objects (bucket_id, name) values ('cookd-avatars', auth.uid() || '/avatar');`;
+  await sql(
+    "grant usage on schema storage to authenticated; grant insert on storage.objects to authenticated;",
+  );
+  await asUser(alice, avatar);
+  await assert.rejects(asUser(alice, prepare), /42501/);
+  assert.equal(await sql("set role service_role; " + prepare), "t");
+  await assert.rejects(asUser(alice, avatar), /42501/);
+  await asUser(bob, avatar);
+  assert.equal(await sql("set role service_role; " + prepare), "t");
+  assert.deepEqual(await api(path, a), { revision: 3, draft: editing });
+
+  await sql(`
+    delete from storage.objects where name = '${alice.id}/avatar';
+    delete from auth.users where id = '${alice.id}';
+  `);
+  for (const table of [
+    "preferences",
+    "recipes",
+    "recipe_ingredients",
+    "recipe_steps",
+    "drafts",
+    "draft_lines",
+    "draft_steps",
+    "ingredients",
+    "pantry_items",
+    "pantry_quantities",
+    "cooking_sessions",
+    "grocery_lists",
+    "grocery_items",
+  ]) {
+    assert.equal(
+      await sql(
+        `select count(*) from cookd_private.${table} where account_id = '${alice.id}';`,
+      ),
+      "0",
+      table,
+    );
+  }
+  assert.equal(await sql("select id from cookd_private.accounts;"), bob.id);
+  assert.equal(
+    await sql("select account_id from cookd_private.grocery_lists;"),
+    bob.id,
+  );
+  assert.equal(
+    await sql("select name from storage.objects;"),
+    bob.id + "/avatar",
+  );
+  await assert.rejects(direct(alice, "profile"), /PT401/);
+  await assert.rejects(direct(alice, "get_draft", { p_id: form.id }), /PT401/);
+  await assert.rejects(asUser(alice, avatar), /42501/);
+  assert.equal((await api<{ id: string }>("me", b)).id, bob.id);
+});
+
+test("each recipe draft resumes across devices and save or discard affects only that draft", async (t) => {
   const { api } = await fixture(t);
   const flour = await api<Ingredient>(
     "ingredients",
@@ -1832,16 +1911,53 @@ test("raw draft resumes across devices and discard keeps ingredients and advance
   form.steps[0].text = "";
   form.notes = "Pâte, ";
   const draft = { form, base: null };
-  await api("draft", a, "PUT", { revision: 0, draft });
-  assert.deepEqual(await api("draft", aliceSecondDevice), {
+  const path = "draft/" + form.id;
+  const secondDraft = {
+    base: null,
+    form: { ...ready(flour.id, "Pain"), id: crypto.randomUUID() },
+  };
+  // Even the same line IDs in separate drafts belong to separate forms.
+  secondDraft.form.ingredients[0].id = form.ingredients[0].id;
+  secondDraft.form.steps[0].id = form.steps[0].id;
+  const secondPath = "draft/" + secondDraft.form.id;
+  const thirdDraft = { base: null, form: ready(flour.id, "Galettes") };
+  const thirdPath = "draft/" + thirdDraft.form.id;
+  await Promise.all([
+    api(path, a, "PUT", { revision: 0, draft }),
+    api(secondPath, aliceSecondDevice, "PUT", {
+      revision: 0,
+      draft: secondDraft,
+    }),
+    api(thirdPath, a, "PUT", { revision: 0, draft: thirdDraft }),
+  ]);
+  const listed = await api<{ id: string; title: string }[]>(
+    "draft",
+    aliceSecondDevice,
+  );
+  assert.deepEqual(
+    listed.map(({ id, title }) => [id, title]).sort(),
+    [form, secondDraft.form, thirdDraft.form]
+      .map(({ id, title }) => [id, title])
+      .sort(),
+  );
+  assert.deepEqual(await api("draft", b), []);
+  assert.deepEqual(await api(path, b), { revision: 0, draft: null });
+  assert.deepEqual(await api(path, aliceSecondDevice), {
     revision: 1,
     draft,
   });
-  assert.deepEqual(await api("draft", a, "DELETE", { revision: 1 }), {
+  await api("recipes", a, "POST", { revision: 1, draft: secondDraft }, 201);
+  assert.deepEqual(await api(secondPath, a), { revision: 2, draft: null });
+  assert.deepEqual(await api(path, a), { revision: 1, draft });
+  assert.deepEqual(await api(path, a, "DELETE", { revision: 1 }), {
     revision: 2,
     draft: null,
   });
-  await api("draft", a, "PUT", { revision: 1, draft }, 409);
+  await api(path, a, "PUT", { revision: 1, draft }, 409);
+  assert.deepEqual(await api(thirdPath, a), { revision: 1, draft: thirdDraft });
+  assert.deepEqual(await api("draft", a), [
+    { id: thirdDraft.form.id, title: "Galettes" },
+  ]);
   assert.deepEqual(
     (await api<Ingredient[]>("ingredients", a)).map(({ id }) => id).sort(),
     [flour.id, other.id].sort(),
@@ -1871,7 +1987,8 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   });
   form.steps.push({ id: crypto.randomUUID(), text: "Servir." });
   const draft = { form, base: null };
-  await api("draft", a, "PUT", { revision: 0, draft });
+  const draftPath = "draft/" + form.id;
+  await api(draftPath, a, "PUT", { revision: 0, draft });
   for (const invalid of [
     { prepMinutes: "15,5" },
     { cookMinutes: "-1" },
@@ -1887,7 +2004,7 @@ test("final saves enforce shared validation, preserve order and prevent late aut
       { revision: 1, draft: { ...draft, form: { ...form, ...invalid } } },
       422,
     );
-    assert.deepEqual(await api("draft", aliceSecondDevice), {
+    assert.deepEqual(await api(draftPath, aliceSecondDevice), {
       revision: 1,
       draft,
     });
@@ -1901,8 +2018,8 @@ test("final saves enforce shared validation, preserve order and prevent late aut
     201,
   );
   assert.equal(result.revision, 2);
-  assert.deepEqual(await api("draft", a), { revision: 2, draft: null });
-  await api("draft", a, "PUT", { revision: 1, draft }, 409);
+  assert.deepEqual(await api(draftPath, a), { revision: 2, draft: null });
+  await api(draftPath, a, "PUT", { revision: 1, draft }, 409);
   assert.deepEqual(await api("recipes/" + form.id, a), result.recipe);
   assert.equal(result.recipe.prepMinutes, 15);
   assert.equal(result.recipe.cookMinutes, 30);
@@ -1924,8 +2041,11 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   assert.equal(list.items[0].notesPreview, "Une pâte légère");
   assert.deepEqual(list.items[0].ingredientPreview, [first.id, second.id]);
   const secondDraft = { form: ready(first.id, "Pain"), base: null };
-  await api("draft", a, "PUT", { revision: 2, draft: secondDraft });
-  await api("recipes", a, "POST", { revision: 3, draft: secondDraft }, 201);
+  await api("draft/" + secondDraft.form.id, a, "PUT", {
+    revision: 0,
+    draft: secondDraft,
+  });
+  await api("recipes", a, "POST", { revision: 1, draft: secondDraft }, 201);
   const page = await api<{
     items: Record<string, unknown>[];
     nextCursor: string;
@@ -1980,20 +2100,20 @@ test("final saves enforce shared validation, preserve order and prevent late aut
     base: { recipeId: form.id, version: 1 },
   };
   await api(
-    "draft",
+    draftPath,
     a,
     "PUT",
     {
-      revision: 4,
+      revision: 2,
       draft: { ...editing, form: incompleteForm },
     },
     422,
   );
-  await api("draft", a, "PUT", { revision: 4, draft: editing });
+  await api(draftPath, a, "PUT", { revision: 2, draft: editing });
   const writes = await Promise.all([
-    response(path, a, "PUT", { revision: 5, draft: editing }),
+    response(path, a, "PUT", { revision: 3, draft: editing }),
     response(path, aliceSecondDevice, "PUT", {
-      revision: 5,
+      revision: 3,
       draft: editing,
     }),
   ]);
@@ -2007,8 +2127,8 @@ test("final saves enforce shared validation, preserve order and prevent late aut
   const updatedList = await api<typeof list>("recipes?favourites=true", a);
   assert.equal(updatedList.items[0].prepMinutes, null);
   assert.equal(updatedList.items[0].cookMinutes, 30);
-  assert.deepEqual(await api("draft", a), { revision: 6, draft: null });
-  await api("draft", a, "PUT", { revision: 5, draft: editing }, 409);
+  assert.deepEqual(await api(draftPath, a), { revision: 4, draft: null });
+  await api(draftPath, a, "PUT", { revision: 3, draft: editing }, 409);
 });
 
 test("a favourite change updates the filter and preserves the current draft and recipe", async (t) => {
@@ -2021,7 +2141,8 @@ test("a favourite change updates the filter and preserves the current draft and 
     201,
   );
   const draft = { form: ready(ingredient.id), base: null };
-  await api("draft", a, "PUT", { revision: 0, draft });
+  const draftPath = "draft/" + draft.form.id;
+  await api(draftPath, a, "PUT", { revision: 0, draft });
   const { recipe } = await api<{ recipe: StoredRecipe }>(
     "recipes",
     a,
@@ -2034,7 +2155,7 @@ test("a favourite change updates the filter and preserves the current draft and 
     base: { recipeId: recipe.id, version: recipe.version },
     form: { ...draft.form, notes: "Notes en cours" },
   };
-  await api("draft", a, "PUT", { revision: 2, draft: editing });
+  await api(draftPath, a, "PUT", { revision: 2, draft: editing });
 
   const toggle = { version: recipe.version, favourite: true };
   await api(path, b, "PATCH", toggle, 404);
@@ -2062,8 +2183,8 @@ test("a favourite change updates the filter and preserves the current draft and 
     [recipe.id],
   );
   await api(path, a, "PATCH", toggle, 409);
-  await api("draft", a, "PUT", { revision: 3, draft: editing }, 409);
-  assert.deepEqual(await api("draft", aliceSecondDevice), changed.draftState);
+  await api(draftPath, a, "PUT", { revision: 3, draft: editing }, 409);
+  assert.deepEqual(await api(draftPath, aliceSecondDevice), changed.draftState);
 
   const unfavourited = await api<{
     recipe: StoredRecipe;
@@ -2135,10 +2256,14 @@ test("version races, rollback and cross-account references leave both kitchens i
     201,
   );
   const bobDraft = { form: ready(bobIngredient.id, "Bob"), base: null };
-  await api("draft", b, "PUT", { revision: 0, draft: bobDraft });
+  await api("draft/" + bobDraft.form.id, b, "PUT", {
+    revision: 0,
+    draft: bobDraft,
+  });
   await api("recipes", b, "POST", { revision: 1, draft: bobDraft }, 201);
   const fresh = { form: ready(flour.id), base: null };
-  await api("draft", a, "PUT", { revision: 0, draft: fresh });
+  const draftPath = "draft/" + fresh.form.id;
+  await api(draftPath, a, "PUT", { revision: 0, draft: fresh });
   const saved = await api<{ recipe: StoredRecipe }>(
     "recipes",
     a,
@@ -2161,24 +2286,25 @@ test("version races, rollback and cross-account references leave both kitchens i
     { version: 1, changes: { name: "Intrus" } },
     404,
   );
-  await api("draft", b, "PUT", { revision: 2, draft: editing }, 404);
+  await api(draftPath, b, "PUT", { revision: 2, draft: editing }, 404);
+  const foreignDraft = { ...fresh, form: ready(bobIngredient.id) };
   await api(
-    "draft",
+    "draft/" + foreignDraft.form.id,
     a,
     "PUT",
-    { revision: 2, draft: { ...fresh, form: ready(bobIngredient.id) } },
+    { revision: 0, draft: foreignDraft },
     404,
   );
 
   const writes = await Promise.all([
-    response("draft", a, "PUT", { revision: 2, draft: editing }),
-    response("draft", a, "PUT", {
+    response(draftPath, a, "PUT", { revision: 2, draft: editing }),
+    response(draftPath, a, "PUT", {
       revision: 2,
       draft: { ...editing, form: { ...editing.form, title: "Course" } },
     }),
   ]);
   assert.deepEqual(writes.map(({ status }) => status).sort(), [200, 409]);
-  const current = await api<DraftState>("draft", a);
+  const current = await api<DraftState>(draftPath, a);
   const foreignLine = {
     ...editing.form.ingredients[0],
     ingredientId: bobIngredient.id,
@@ -2198,7 +2324,7 @@ test("version races, rollback and cross-account references leave both kitchens i
     404,
   );
   assert.deepEqual(await api(path, a), saved.recipe);
-  assert.deepEqual(await api("draft", a), current);
+  assert.deepEqual(await api(draftPath, a), current);
   const unrelated = await api<Ingredient>(
     "ingredients",
     a,
@@ -2251,8 +2377,8 @@ test("version races, rollback and cross-account references leave both kitchens i
       parameter("p_id", fresh.form.id),
   );
   await api(path, a, "PUT", { revision: 3, draft: editing }, 409);
-  assert.deepEqual(await api("draft", a), current);
-  await api("draft", a, "DELETE", { revision: 3 });
+  assert.deepEqual(await api(draftPath, a), current);
+  await api(draftPath, a, "DELETE", { revision: 3 });
   await api(path, a, "DELETE", { version: 1 }, 409);
   await api(path, a, "DELETE", { version: 2 });
   await api(path, a, "GET", undefined, 404);
@@ -2273,14 +2399,19 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
   );
   await assert.rejects(direct(null, "list_ingredients"), /42501/);
   await assert.rejects(direct(null, "account"), /42501/);
-  for (const name of ["account", "profile", "get_draft", "get_grocery_list"]) {
+  for (const name of [
+    "account",
+    "profile",
+    "list_drafts",
+    "get_grocery_list",
+  ]) {
     await assert.rejects(
       asUser(alice, `select public.cookd_${name}();`, true),
       /PT401.*session_required/,
     );
   }
   await assert.rejects(
-    direct(null, "discard_draft", { p_revision: 0 }),
+    direct(null, "discard_draft", { p_id: alice.id, p_revision: 0 }),
     /42501/,
   );
   await assert.rejects(
@@ -2299,11 +2430,21 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
     /42501/,
   );
   await assert.rejects(
-    asUser(alice, "select cookd_private.clear_draft(auth.uid());"),
+    asUser(
+      alice,
+      "select cookd_private.clear_draft(auth.uid(), gen_random_uuid());",
+    ),
     /42501/,
   );
 
   // Exercise RLS independently of the baseline schema/table grant protections.
+  for (const cookie of [a, b]) {
+    const form = newForm();
+    await api("draft/" + form.id, cookie, "PUT", {
+      revision: 0,
+      draft: { form, base: null },
+    });
+  }
   await sql(
     "grant usage on schema cookd_private to authenticated; grant select, update on cookd_private.drafts to authenticated;",
   );
@@ -2324,7 +2465,7 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
   );
   assert.equal(
     await sql("select max(revision) from cookd_private.drafts;"),
-    "0",
+    "1",
   );
   await sql(
     "revoke usage on schema cookd_private from authenticated; revoke select, update on cookd_private.drafts from authenticated;",
@@ -2352,11 +2493,12 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
   await assert.rejects(
     direct(alice, "put_draft", {
       ...plan,
+      p_id: form.id,
       p_form: { ...form, account_id: bob.id },
     }),
     /PT422/,
   );
-  await direct(alice, "put_draft", { ...plan, p_form: form });
+  await direct(alice, "put_draft", { ...plan, p_id: form.id, p_form: form });
   const save = { ...plan, p_revision: 1 };
   for (const invalid of [
     { portions: 0 },
@@ -2388,11 +2530,11 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
     /PT404/,
   );
   await assert.rejects(
-    direct(alice, "discard_draft", { p_revision: null }),
+    direct(alice, "discard_draft", { p_id: form.id, p_revision: null }),
     /PT422/,
   );
   await assert.rejects(
-    direct(alice, "discard_draft", { p_revision: 0 }),
+    direct(alice, "discard_draft", { p_id: form.id, p_revision: 0 }),
     /PT409/,
   );
   await assert.rejects(
@@ -2403,7 +2545,10 @@ test("RLS and RPC grants prevent direct table writes and enforce the same owners
     }),
     /PT404/,
   );
-  assert.deepEqual(await api("draft", a), { revision: 1, draft: maybeDraft });
+  assert.deepEqual(await api("draft/" + form.id, a), {
+    revision: 1,
+    draft: maybeDraft,
+  });
   assert.deepEqual(await api("recipes", a), { items: [], nextCursor: null });
   await direct(alice, "save_recipe", { ...save, p_recipe: parsed.data });
   await assert.rejects(direct(bob, "get_recipe", { p_id: form.id }), /PT404/);

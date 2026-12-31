@@ -122,6 +122,7 @@ export const recipeDraftSchema = z
   .strictObject({ form, base: base.nullable() })
   .refine((draft) => !draft.base || draft.base.recipeId === draft.form.id);
 export type RecipeDraft = z.infer<typeof recipeDraftSchema>;
+export type DraftSummary = { id: string; title: string };
 export type DraftState = { revision: number; draft: RecipeDraft | null };
 export type RecipeFavouriteResult = {
   recipe: StoredRecipe;

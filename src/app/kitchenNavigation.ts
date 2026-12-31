@@ -9,8 +9,8 @@ import { recipeId } from "./schema";
 
 export type KitchenView = "recipes" | "shopping" | "pantry" | "settings";
 export type KitchenRoute =
-  | { screen: KitchenView | "ingredients" | "draft" }
-  | { screen: "recipe"; id: string };
+  | { screen: KitchenView | "ingredients" }
+  | { screen: "recipe" | "draft"; id: string };
 export type KitchenLocation = { search: string; index: number };
 
 function readRoute(): KitchenRoute {
@@ -21,11 +21,11 @@ function readRoute(): KitchenRoute {
     case "pantry":
     case "settings":
     case "ingredients":
-    case "draft":
       return { screen: view };
+    case "draft":
     case "recipe": {
       const id = recipeId.safeParse(params.get("recipe"));
-      if (id.success) return { screen: "recipe", id: id.data };
+      if (id.success) return { screen: view, id: id.data };
     }
   }
   return { screen: "recipes" };
@@ -35,7 +35,8 @@ function routeUrl(route: KitchenRoute) {
   const url = new URL(window.location.href);
   if (route.screen === "recipes") url.searchParams.delete("view");
   else url.searchParams.set("view", route.screen);
-  if (route.screen === "recipe") url.searchParams.set("recipe", route.id);
+  if (route.screen === "recipe" || route.screen === "draft")
+    url.searchParams.set("recipe", route.id);
   else url.searchParams.delete("recipe");
   url.hash = "";
   return url;

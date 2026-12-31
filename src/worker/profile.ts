@@ -88,7 +88,8 @@ async function readAvatar(request: Request) {
   return { bytes, type };
 }
 
-const bucket = "cookd-avatars";
+export const avatarBucket = "cookd-avatars";
+export const avatarKey = (accountId: string) => accountId + "/avatar";
 const storageError = () =>
   new HttpError(
     503,
@@ -102,7 +103,8 @@ export async function avatarRequest(
   access: string,
 ) {
   const method = request.method;
-  const key = account.id + "/avatar";
+  const bucket = avatarBucket;
+  const key = avatarKey(account.id);
   const headers = new Headers({
     apikey: env.SUPABASE_PUBLISHABLE_KEY ?? "",
     Authorization: "Bearer " + access,

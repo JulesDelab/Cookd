@@ -25,6 +25,7 @@ function request(
   body?: unknown,
   originHeader = origin,
   owner = id,
+  bindings = env,
 ) {
   return handle(
     new Request(origin + path, {
@@ -37,7 +38,7 @@ function request(
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     }),
-    env,
+    bindings,
   );
 }
 
@@ -87,6 +88,75 @@ test("Worker confirms the Auth UUID and uses the caller's token for Postgres RPC
   assert.deepEqual(paths, ["/auth/v1/user"]);
 });
 
+test("account deletion checks confirmation and ownership, and waits for both privileged purges", async (t) => {
+  const bindings = { ...env, SUPABASE_SECRET_KEY: "test-secret-key" };
+  const confirmation = { confirmation: "SUPPRIMER" };
+  const calls: string[] = [];
+  let storageDown = true;
+  let authDown = true;
+  let deleted = false;
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    const headers = new Headers(init.headers);
+    if (path === "/auth/v1/user") {
+      assert.equal(headers.get("apikey"), "test-publishable-key");
+      return deleted
+        ? Response.json({ code: "user_not_found" }, { status: 403 })
+        : Response.json(registeredIdentity);
+    }
+    calls.push(path);
+    assert.equal(headers.get("apikey"), "test-secret-key");
+    assert.equal(headers.get("Authorization"), null);
+    assert.equal(init.redirect, "manual");
+    const body = JSON.parse(String(init.body));
+    if (path === "/rest/v1/rpc/cookd_prepare_account_deletion") {
+      assert.deepEqual(body, { p_id: id });
+      assert.equal(init.method, "POST");
+      return Response.json(true);
+    }
+    assert.equal(init.method, "DELETE");
+    if (path === "/storage/v1/object/cookd-avatars") {
+      assert.deepEqual(body, { prefixes: [id + "/avatar"] });
+      return Response.json([], { status: storageDown ? 500 : 200 });
+    }
+    assert.equal(path, "/auth/v1/admin/users/" + id);
+    assert.deepEqual(body, { should_soft_delete: false });
+    if (authDown) return Response.json({}, { status: 500 });
+    deleted = true;
+    return Response.json({});
+  });
+
+  const erase = (body = confirmation, from = origin, owner = id) =>
+    request("/api/me", "DELETE", body, from, owner, bindings);
+  assert.equal((await erase({ confirmation: "" })).status, 422);
+  assert.equal((await erase(confirmation, "https://other.test")).status, 403);
+  assert.equal(
+    (await erase(confirmation, origin, crypto.randomUUID())).status,
+    401,
+  );
+  assert.deepEqual(calls, []);
+
+  const prepare = "/rest/v1/rpc/cookd_prepare_account_deletion";
+  const storage = "/storage/v1/object/cookd-avatars";
+  const auth = "/auth/v1/admin/users/" + id;
+  assert.equal((await erase()).status, 503);
+  assert.deepEqual(calls.splice(0), [prepare, storage]);
+  storageDown = false;
+  const failed = await erase();
+  assert.equal(failed.status, 503);
+  assert.deepEqual(failed.headers.getSetCookie(), []);
+  assert.deepEqual(calls.splice(0), [prepare, storage, auth]);
+
+  authDown = false;
+  const result = await erase();
+  assert.equal(result.status, 204);
+  assert.deepEqual(calls, [prepare, storage, auth]);
+  const cookies = result.headers.getSetCookie();
+  assert.equal(cookies.length, 4);
+  assert.ok(cookies.every((cookie) => cookie.includes("Max-Age=0")));
+  assert.equal((await request("/api/me", "GET")).status, 401);
+});
+
 test("The Worker sends raw drafts unchanged and surfaces Postgres revision conflicts", async (t) => {
   const form = newForm();
   form.portions = "1/";
@@ -100,6 +170,7 @@ test("The Worker sends raw drafts unchanged and surfaces Postgres revision confl
     rpcCalls++;
     assert.equal(url, provider + "/rest/v1/rpc/cookd_put_draft");
     assert.deepEqual(JSON.parse(String(init.body)), {
+      p_id: form.id,
       p_revision: 3,
       p_recipe_id: null,
       p_base_version: null,
@@ -110,19 +181,23 @@ test("The Worker sends raw drafts unchanged and surfaces Postgres revision confl
       { status: 409 },
     );
   });
-  const result = await request("/api/draft", "PUT", { revision: 3, draft });
+  const path = "/api/draft/" + form.id;
+  const result = await request(path, "PUT", { revision: 3, draft });
   assert.equal(result.status, 409);
   assert.match((await result.json()).error, /Chargez la dernière copie/);
   assert.equal(
-    (
-      await request(
-        "/api/draft",
-        "PUT",
-        { revision: 3, draft },
-        "https://other.test",
-      )
-    ).status,
+    (await request(path, "PUT", { revision: 3, draft }, "https://other.test"))
+      .status,
     403,
+  );
+  assert.equal(
+    (
+      await request("/api/draft/" + crypto.randomUUID(), "PUT", {
+        revision: 3,
+        draft,
+      })
+    ).status,
+    400,
   );
   assert.equal(
     (await request("/api/recipes", "POST", { revision: 3, draft })).status,
@@ -353,7 +428,13 @@ test("Sign-out from an old account tab leaves the active account signed in", asy
     assert.equal(new URL(url).pathname, "/auth/v1/user");
     return Response.json(registeredIdentity);
   });
-  const draft = await request("/api/draft", "PUT", {}, origin, oldAccount);
+  const draft = await request(
+    "/api/draft/" + id,
+    "PUT",
+    {},
+    origin,
+    oldAccount,
+  );
   const logout = await request(
     "/api/auth/sign-out",
     "POST",

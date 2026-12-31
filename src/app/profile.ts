@@ -18,3 +18,4 @@ export const avatarReadError =
 export const passwordError =
   "Choisissez un mot de passe d’au moins 8 caractères.";
 export const passwordLengthError = "Choisissez un mot de passe plus court.";
+export const accountDeletionConfirmation = "SUPPRIMER";

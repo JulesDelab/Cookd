@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  accountDeletionConfirmation,
   displayNameTaken,
   maximumPasswordBytes,
   minimumPasswordLength,
@@ -7,9 +8,15 @@ import {
   passwordLengthError,
 } from "../app/profile";
 import { HttpError, Store, projectUrl, type SupabaseConfig } from "./database";
-import { readDisplayName, getProfile } from "./profile";
+import {
+  avatarBucket,
+  avatarKey,
+  readDisplayName,
+  getProfile,
+} from "./profile";
 
 export type Env = SupabaseConfig & {
+  SUPABASE_SECRET_KEY?: string;
   ASSETS: { fetch(request: Request): Promise<Response> };
 };
 
@@ -100,7 +107,7 @@ async function authFailure(
     throw new HttpError(401, "Ce lien est invalide ou expiré.");
   const expired =
     action === "user"
-      ? ["bad_jwt", "session_expired", "session_not_found"]
+      ? ["bad_jwt", "session_expired", "session_not_found", "user_not_found"]
       : action === "refresh"
         ? [
             "refresh_token_not_found",
@@ -282,6 +289,73 @@ export function requireExpectedAccount(request: Request, accountId: string) {
   const expected = request.headers.get("X-Cookd-Account");
   if (expected && expected !== accountId)
     throw new HttpError(401, wrongAccount);
+}
+
+export async function deleteAccount(
+  request: Request,
+  env: Env,
+  accountId: string,
+  payload: unknown,
+) {
+  if (request.headers.get("X-Cookd-Account") !== accountId)
+    throw new HttpError(401, wrongAccount);
+  const { confirmation } = z
+    .strictObject({ confirmation: z.string() })
+    .parse(payload);
+  if (confirmation !== accountDeletionConfirmation)
+    throw new HttpError(422, "Saisissez SUPPRIMER pour confirmer.");
+  const secret = env.SUPABASE_SECRET_KEY;
+  if (!secret)
+    throw new HttpError(
+      503,
+      "La suppression de compte est temporairement indisponible.",
+    );
+
+  const deletionFailure = () =>
+    new HttpError(503, "La suppression n’a pas pu être confirmée. Réessayez.");
+  async function remove(path: string, body: unknown) {
+    return fetch(projectUrl(env, path), {
+      method: "DELETE",
+      headers: { apikey: secret!, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      redirect: "manual",
+    }).catch(() => {
+      throw deletionFailure();
+    });
+  }
+
+  const admin = new Store({
+    SUPABASE_URL: env.SUPABASE_URL,
+    SUPABASE_PUBLISHABLE_KEY: secret,
+  });
+  await admin
+    .call<boolean>("prepare_account_deletion", { p_id: accountId })
+    .catch(() => {
+      throw deletionFailure();
+    });
+  const avatar = await remove("/storage/v1/object/" + avatarBucket, {
+    prefixes: [avatarKey(accountId)],
+  });
+  if (!avatar.ok) throw deletionFailure();
+  const auth = await remove("/auth/v1/admin/users/" + accountId, {
+    should_soft_delete: false,
+  });
+  if (!auth.ok) {
+    const failure = await auth.json().catch(() => null);
+    if (
+      auth.status !== 404 ||
+      (failure?.error_code ?? failure?.code) !== "user_not_found"
+    )
+      throw deletionFailure();
+  }
+
+  // Auth hard deletion removes every session and refresh token for this user.
+  const { names } = requestSession(request);
+  const cookies = sessionCookies(request);
+  if (names) cookies.setTokens(names);
+  cookies.setActive();
+  cookies.setRecovery("");
+  return new Response(null, { status: 204, headers: cookies.headers });
 }
 
 async function signOut(request: Request, env: Env) {

@@ -28,7 +28,12 @@ import {
   Loader,
   Modal,
 } from "../ui/common";
-import { AccountProfile, ProfileMenu, useAvatar } from "./AccountProfile";
+import {
+  AccountDeletion,
+  AccountProfile,
+  ProfileMenu,
+  useAvatar,
+} from "./AccountProfile";
 import { ApiError, apiClient } from "./client";
 import cookdWordmark from "../assets/cookd-wordmark.svg";
 import {
@@ -39,6 +44,7 @@ import {
 } from "./kitchenNavigation";
 import { PantrySection } from "./PantrySection";
 import { IngredientManagement } from "./IngredientManagement";
+import { groceryBrowserStorage } from "./groceryBrowser";
 import { SavedGroceries } from "./SavedGroceries";
 import { saveCookingSession, type PreferenceState } from "./planning";
 import { PublicHome } from "./PublicHome";
@@ -53,6 +59,7 @@ import {
   recipeDraftSchema,
   type Account,
   type DraftState,
+  type DraftSummary,
   type Ingredient,
   type RecipeDraft,
   type RecipeFavouriteResult,
@@ -67,7 +74,7 @@ const kitchenViews = [
 ] as const;
 type HomeSession =
   | { status: "checking" }
-  | { status: "signed-out"; warning?: string }
+  | { status: "signed-out"; warning?: string; notice?: string }
   | { status: "signed-in"; account: Account }
   | { status: "reconnecting"; account: Account; hasUnsavedDraft: () => boolean }
   | { status: "unavailable"; message: string };
@@ -241,11 +248,11 @@ export default function App() {
             onReconnect={(location, hasUnsavedDraft) =>
               reconnect(kitchenAccount, location, hasUnsavedDraft)
             }
-            onSignOut={(warning) => {
+            onSignOut={(message) => {
               if (readAuthPage()) replacePublicHash();
               setAuthRoute(undefined);
               setResumedKitchen(undefined);
-              setSession({ status: "signed-out", warning });
+              setSession({ status: "signed-out", ...message });
             }}
           />
         </Activity>
@@ -276,6 +283,11 @@ export default function App() {
             {session.status === "signed-out" && session.warning && (
               <div className="notice warning" role="alert">
                 {session.warning}
+              </div>
+            )}
+            {session.status === "signed-out" && session.notice && (
+              <div className="notice" role="status">
+                {session.notice}
               </div>
             )}
             {session.status === "checking" ? (
@@ -323,7 +335,7 @@ function Kitchen({
     location: KitchenLocation,
     hasUnsavedDraft: () => boolean,
   ) => void;
-  onSignOut: (warning?: string) => void;
+  onSignOut: (message?: { warning?: string; notice?: string }) => void;
 }) {
   const [expired, setExpired] = useState(false);
   const reconnecting = useRef(false);
@@ -341,8 +353,10 @@ function Kitchen({
   const avatar = useAvatar(account, request);
   const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [preferences, setPreferences] = useState<PreferenceState>();
-  const [storedDraft, setStoredDraft] = useState<DraftState>();
-  const draft = useRef<DraftState>(undefined);
+  const [drafts, setDrafts] = useState<DraftSummary[]>();
+  const draft = useRef<{ id: string; state: DraftState }>(undefined);
+  const [draftLoadError, setDraftLoadError] = useState("");
+  const [draftReload, setDraftReload] = useState(0);
   const [editor, setEditor] = useState<{
     form: RecipeForm;
     base: RecipeDraft["base"];
@@ -376,20 +390,33 @@ function Kitchen({
   const main = useRef<HTMLElement>(null);
   const cookbookScroll = useRef(0);
 
-  function acceptDraft(next: DraftState) {
-    draft.current = next;
-    setStoredDraft(next);
+  function acceptDraft(id: string, state: DraftState) {
+    draft.current = { id, state };
+    setDrafts((current) => {
+      const remaining = (current ?? []).filter((item) => item.id !== id);
+      return state.draft
+        ? [{ id, title: state.draft.form.title }, ...remaining]
+        : remaining;
+    });
   }
+
+  function activeDraft(id: string) {
+    const current = draft.current;
+    if (current?.id !== id || !current.state.draft)
+      throw new ConflictError("Ce brouillon n’est plus en cours.");
+    return { revision: current.state.revision, base: current.state.draft.base };
+  }
+
   const [autosave] = useState(
     () =>
       new DraftAutosave(
         async ({ form }) => {
-          const current = draft.current!;
-          const next = await request<DraftState>("draft", "PUT", {
-            revision: current.revision,
-            draft: { form, base: current.draft!.base },
+          const { revision, base } = activeDraft(form.id);
+          const next = await request<DraftState>("draft/" + form.id, "PUT", {
+            revision,
+            draft: { form, base },
           });
-          acceptDraft(next);
+          acceptDraft(form.id, next);
         },
         (state, failure) => {
           setDraftState(state);
@@ -434,7 +461,7 @@ function Kitchen({
       current && current.version > fresh.version ? current : fresh,
     );
   }, []);
-  const refreshGroceryIngredients = useCallback(async () => {
+  const refreshIngredientsAndPreferences = useCallback(async () => {
     const [picker, settings] = await Promise.all([
       request<Ingredient[]>("ingredients"),
       request<PreferenceState>("preferences"),
@@ -442,6 +469,16 @@ function Kitchen({
     setIngredients(picker);
     acceptPreferences(settings);
   }, [request, acceptPreferences]);
+  const loadDraft = useCallback(
+    async (id: string) => {
+      const [latest] = await Promise.all([
+        request<DraftState>("draft/" + id),
+        refreshIngredientsAndPreferences(),
+      ]);
+      return latest;
+    },
+    [request, refreshIngredientsAndPreferences],
+  );
   const loadedRecipe =
     recipeLoad?.route === route && recipeLoad.attempt === recipeReload
       ? recipeLoad
@@ -451,7 +488,7 @@ function Kitchen({
       ? recipe
       : undefined;
   const recipeError = loadedRecipe?.error;
-  const kitchenLoaded = storedDraft !== undefined;
+  const kitchenLoaded = drafts !== undefined;
   const kitchen = {
     ...emptyKitchen(),
     recipes:
@@ -509,12 +546,49 @@ function Kitchen({
   }, [visible, resumedKitchen, account.id]);
 
   useEffect(() => {
-    if (route.screen !== "draft" || !storedDraft || editor || pendingFavourite)
+    if (
+      route.screen !== "draft" ||
+      !kitchenLoaded ||
+      editor ||
+      pendingFavourite
+    )
       return;
-    if (storedDraft.draft)
-      setEditor({ ...storedDraft.draft, key: ++editorKey.current });
-    else navigateHistory({ screen: "recipes" }, true);
-  }, [route, storedDraft, editor, pendingFavourite, navigateHistory]);
+    let current = true;
+    setDraftLoadError("");
+    void loadDraft(route.id).then(
+      (latest) => {
+        if (!current || !navigation.isCurrent(route)) return;
+        acceptDraft(route.id, latest);
+        if (latest.draft) showDraft(latest.draft);
+        else {
+          navigateHistory({ screen: "recipes" }, true);
+          setNotice("Ce brouillon n’est plus en cours.");
+        }
+      },
+      (error) => {
+        if (current) setDraftLoadError(errorMessage(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [route, kitchenLoaded, editor, pendingFavourite, draftReload, loadDraft]);
+
+  useEffect(() => {
+    if (route.screen !== "recipes" || !kitchenLoaded) return;
+    let current = true;
+    void request<DraftSummary[]>("draft").then(
+      (latest) => {
+        if (current && !running.current) setDrafts(latest);
+      },
+      (error) => {
+        if (current && !running.current) setError(errorMessage(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [route, kitchenLoaded, request]);
   useEffect(() => {
     function protect(event: BeforeUnloadEvent) {
       if (autosave.unsaved) protectUnsavedDraft(event);
@@ -557,12 +631,11 @@ function Kitchen({
     const [picker, settings, latest] = await Promise.all([
       request<Ingredient[]>("ingredients"),
       request<PreferenceState>("preferences"),
-      request<DraftState>("draft"),
+      request<DraftSummary[]>("draft"),
     ]);
     setIngredients(picker);
     setPreferences(settings);
-    acceptDraft(latest);
-    return latest;
+    setDrafts(latest);
   }
 
   function retryKitchen() {
@@ -580,7 +653,7 @@ function Kitchen({
   function showDraft(value: RecipeDraft) {
     rememberCookbookScroll();
     setEditor({ ...value, key: ++editorKey.current });
-    navigation.navigate({ screen: "draft" });
+    navigation.navigate({ screen: "draft", id: value.form.id });
     focusContent();
   }
 
@@ -591,26 +664,33 @@ function Kitchen({
         savedFavourite && savedFavourite.id === selected?.id
           ? savedFavourite
           : selected;
-      const current = draft.current!;
-      if (current.draft) {
-        showDraft(current.draft);
-        return;
-      }
       const value = recipeDraftSchema.parse({
         form: recipe ? recipeToForm(editorRecipe(recipe)) : newForm(),
         base: recipe ? { recipeId: recipe.id, version: recipe.version } : null,
       });
+      const id = value.form.id;
+      const path = "draft/" + id;
+      const current = recipe
+        ? await loadDraft(id)
+        : { revision: 0, draft: null };
+      if (!navigation.isCurrent(route)) return;
+      if (current.draft) {
+        acceptDraft(id, current);
+        showDraft(current.draft);
+        return;
+      }
       try {
-        const next = await request<DraftState>("draft", "PUT", {
+        const next = await request<DraftState>(path, "PUT", {
           revision: current.revision,
           draft: value,
         });
-        acceptDraft(next);
-        if (navigation.isCurrent(route)) showDraft(value);
+        acceptDraft(id, next);
+        if (navigation.isCurrent(route) && next.draft) showDraft(next.draft);
       } catch (error) {
         if (!(error instanceof ConflictError)) throw error;
-        const latest = await loadKitchen();
+        const latest = await loadDraft(id);
         if (!navigation.isCurrent(route)) return;
+        acceptDraft(id, latest);
         if (latest.draft) {
           setNotice("Un brouillon a été ouvert sur un autre appareil.");
           showDraft(latest.draft);
@@ -639,14 +719,13 @@ function Kitchen({
   }
 
   async function saveRecipe(form: RecipeForm) {
-    const current = draft.current!;
-    const base = editor!.base;
+    const { revision, base } = activeDraft(form.id);
     const result = await request<{ recipe: StoredRecipe; revision: number }>(
       base ? "recipes/" + base.recipeId : "recipes",
       base ? "PUT" : "POST",
-      { revision: current.revision, draft: { base, form } },
+      { revision, draft: { base, form } },
     );
-    acceptDraft({ revision: result.revision, draft: null });
+    acceptDraft(form.id, { revision: result.revision, draft: null });
     setRecipe(result.recipe);
     cookbook.update(result.recipe.id, result.recipe);
     return result.recipe.id;
@@ -680,11 +759,6 @@ function Kitchen({
           : current,
       );
       cookbook.update(changed.id, changed);
-      if (
-        result.draftState &&
-        result.draftState.revision > (draft.current?.revision ?? -1)
-      )
-        acceptDraft(result.draftState);
       return changed;
     } catch (error) {
       if (error instanceof ConflictError && navigation.isCurrent(route))
@@ -699,11 +773,13 @@ function Kitchen({
     }
   }
 
-  function discard() {
+  function discard(id: string) {
     return commitDraft(async () => {
+      const { revision } = activeDraft(id);
       acceptDraft(
-        await request<DraftState>("draft", "DELETE", {
-          revision: draft.current!.revision,
+        id,
+        await request<DraftState>("draft/" + id, "DELETE", {
+          revision,
         }),
       );
     });
@@ -711,8 +787,10 @@ function Kitchen({
 
   async function reloadDraft() {
     await action(async () => {
-      const latest = await loadKitchen();
+      const { id } = draft.current!;
+      const latest = await loadDraft(id);
       await autosave.cancel();
+      acceptDraft(id, latest);
       autosave.saved();
       if (latest.draft) showDraft(latest.draft);
       else {
@@ -796,15 +874,6 @@ function Kitchen({
     openRoute({ screen: "recipe", id });
   }
 
-  function resume() {
-    return action(async () => {
-      const latest = await loadKitchen();
-      if (!navigation.isCurrent(route)) return;
-      if (latest.draft) showDraft(latest.draft);
-      else setNotice("Le brouillon a été terminé sur un autre appareil.");
-    });
-  }
-
   function rememberCookbookScroll() {
     if (route.screen === "recipes") cookbookScroll.current = window.scrollY;
   }
@@ -838,12 +907,23 @@ function Kitchen({
         {},
       );
       navigation.navigate({ screen: "recipes" }, true);
-      onSignOut(
-        result?.revoked === false
-          ? "Vous êtes déconnecté de ce navigateur, mais la fermeture de la session auprès du service de connexion n’a pas pu être confirmée."
-          : undefined,
-      );
+      onSignOut({
+        warning:
+          result?.revoked === false
+            ? "Vous êtes déconnecté de ce navigateur, mais la fermeture de la session auprès du service de connexion n’a pas pu être confirmée."
+            : undefined,
+      });
     });
+  }
+
+  async function deleteAccount(confirmation: string) {
+    await action(async () => {
+      await request("me", "DELETE", { confirmation });
+      groceryBrowserStorage(account.id).clear();
+      timers.clear();
+      navigation.navigate({ screen: "recipes" }, true);
+      onSignOut({ notice: "Votre compte a été supprimé." });
+    }, true);
   }
 
   function redirectToLogin() {
@@ -961,7 +1041,22 @@ function Kitchen({
             )}
           </>
         ) : route.screen === "draft" && !editor ? (
-          <Loader label="Ouverture du brouillon" />
+          <>
+            <button
+              className="text-button back"
+              onClick={() => navigate("recipes")}
+            >
+              ← Toutes les recettes
+            </button>
+            {draftLoadError ? (
+              <ErrorNotice
+                message={draftLoadError}
+                onRetry={() => setDraftReload((previous) => previous + 1)}
+              />
+            ) : (
+              <Loader label="Ouverture du brouillon" />
+            )}
+          </>
         ) : editor ? (
           <RecipeEditor
             key={editor.key}
@@ -986,7 +1081,7 @@ function Kitchen({
               editing: !!editor.base,
               save: (currentForm) =>
                 commitDraft(() => saveRecipe(currentForm())),
-              discard,
+              discard: () => discard(editor.form.id),
             }}
             onClose={(message, recipeId) => {
               if (!navigation.isCurrent(route)) return;
@@ -1027,6 +1122,7 @@ function Kitchen({
               busy={busy}
               back={() => navigate("recipes")}
               edit={() => void begin(detail)}
+              hasDraft={drafts?.some(({ id }) => id === detail.id) ?? false}
               favourite={
                 pendingFavourite?.recipeId === detail.id
                   ? pendingFavourite.favourite
@@ -1078,10 +1174,10 @@ function Kitchen({
               actionError={error}
               pageError={cookbook.error}
               retryPage={cookbook.retry}
-              retryKitchen={kitchenLoaded ? undefined : retryKitchen}
+              retryKitchen={retryKitchen}
               pending={cookbook.pending}
               loadingFirstPage={cookbook.loadingFirstPage}
-              draftTitle={storedDraft?.draft?.form.title}
+              drafts={drafts ?? []}
               busy={busy && kitchenLoaded}
               recipeActionsDisabled={busy || !kitchenLoaded}
               query={cookbook.query}
@@ -1089,7 +1185,7 @@ function Kitchen({
               favourites={cookbook.favourites}
               setFavourites={cookbook.setFavourites}
               newRecipe={() => void begin()}
-              resume={() => void resume()}
+              resume={(id) => openRoute({ screen: "draft", id })}
               open={(id) => void open(id)}
             />
           )
@@ -1120,7 +1216,7 @@ function Kitchen({
               preferences={kitchen.preferences}
               saveIngredient={saveIngredient}
               acceptIngredient={acceptIngredient}
-              refreshIngredients={refreshGroceryIngredients}
+              refreshIngredients={refreshIngredientsAndPreferences}
               acceptPreferences={acceptPreferences}
               onFooterHeightChange={setGroceryFooterHeight}
             />
@@ -1139,6 +1235,7 @@ function Kitchen({
               />
               <DisplaySettings kitchen={kitchen} update={update} />
             </div>
+            <AccountDeletion busy={busy} onDelete={deleteAccount} />
           </div>
         )}
         <CookingTimerTray

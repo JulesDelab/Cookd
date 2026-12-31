@@ -22,6 +22,7 @@
 - Require a nonblank display name at signup and on profile edits. Enforce uniqueness across accounts without regard to case and retain the user’s capitalization for display. **Jules** and **jules** count as the same name. Include `displayName` in the signed-in account response.
 - Show **Se connecter** when signed out. Use a circular profile button with the account photo or initials in the signed-in header. Include the display name in its accessible label. The menu offers **Ma cuisine** and **Se déconnecter** and supports keyboard navigation and Escape.
 - Keep the email, display-name editing and preferences on **Ma cuisine**. Let cooks add, replace or remove a JPEG, PNG, WebP, HEIC or HEIF photo. The browser accepts originals up to 20 MiB and 30 megapixels. Preview the square crop and move its centre or adjust the zoom before saving. A browser worker decodes HEIC and HEIF locally using [libheif-js](https://github.com/catdad-experiments/libheif-js). The browser re-encodes the crop at up to 512 × 512 pixels without the original metadata. The upload has a 2 MiB limit and is stored in private Supabase Storage with one account-scoped object per profile.
+- Place **Supprimer mon compte** at the bottom of **Ma cuisine**. Require confirmation, revoke all sessions and erase the account’s live data. [Account deletion and retention](ARCHITECTURE.md#account-deletion-and-retention)
 
 ### Recipe drafts
 
@@ -49,10 +50,6 @@
 - Give each recipe row its own scale and expandable ingredients. Apply a portion change or measured ingredient target to that grocery row using the saved recipe as the baseline.
 - Keep pantry use optional. Sync the grocery list and its EDIT or READY state across signed-in devices. Keep checkmarks and the pantry deduction setting in each browser. Use EDIT to build the list and READY to check off items. See the [Épicerie roadmap](ROADMAP.md#edit-and-ready-shopping-flow) for the shopping flow.
 
-### Account deletion
-
-- Place **Supprimer mon compte** at the bottom of **Ma cuisine** with a confirmation step and define the deletion and retention behavior before shipping it.
-
 ### Capture and AI
 
 - Extend pasted preparation into a whole-recipe preview with editable ingredient matches, quantities, units and steps. Process photos and screenshots locally. Exclude URL scraping and bulk imports. Discard temporary images and OCR text after review.
@@ -75,5 +72,4 @@
 ## Decisions still open
 
 - **Before schema changes** — Can recipe sections repeat an ingredient? How will existing kitchens and backups migrate?
-- **Account retention** — Define how account data is retained, deleted and restored.
 - **Before external processing or publication** — Review Canadian copyright, Québec privacy, provider terms, consent, reporting and removal. Define what may be copied, translated, retained or reshared.

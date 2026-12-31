@@ -52,6 +52,15 @@ export function groceryBrowserStorage(accountId: string) {
     },
     progress,
     saveProgress,
+    clear() {
+      memory.clear();
+      try {
+        localStorage.removeItem(deductionsKey);
+        localStorage.removeItem(checksKey);
+      } catch {
+        // Browser storage can be unavailable.
+      }
+    },
     saveChecks(runId: string, checks: GroceryChecks) {
       // A tab still showing the previous run cannot replace newer progress.
       if (progress()?.runId === runId) saveProgress(runId, checks);

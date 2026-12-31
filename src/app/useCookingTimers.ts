@@ -239,5 +239,11 @@ export function useCookingTimers(accountId: string) {
     [state.timers],
   );
 
-  return { ...state, activeSources, start, update };
+  return {
+    ...state,
+    activeSources,
+    start,
+    update,
+    clear: () => saveTimers(key, []),
+  };
 }

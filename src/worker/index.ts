@@ -14,6 +14,7 @@ import {
 import {
   authAction,
   authActions,
+  deleteAccount,
   requireExpectedAccount,
   sessionFor,
   type Env,
@@ -33,6 +34,7 @@ import {
   discardDraft,
   getDraft,
   getRecipe,
+  listDrafts,
   listRecipes,
   putDraft,
   saveRecipe,
@@ -107,6 +109,7 @@ const kitchenRoots = new Set([
   "grocery-list",
 ]);
 const kitchenRecords = new Set([
+  "draft",
   "recipes",
   "ingredients",
   "pantry",
@@ -151,6 +154,13 @@ export async function handle(request: Request, env: Env) {
           .parse(await readBody(request));
         return json(await renameProfile(store, account, displayName));
       }
+      if (!id && method === "DELETE")
+        return await deleteAccount(
+          request,
+          env,
+          account.id,
+          await readBody(request),
+        );
       if (id === "avatar") {
         if (method === "GET") {
           return await avatarRequest(request, env, account, access);
@@ -162,12 +172,13 @@ export async function handle(request: Request, env: Env) {
         }
       }
     }
-    if (resource === "draft" && !id) {
-      if (method === "GET") return json(await getDraft(store));
-      if (method === "PUT")
-        return json(await putDraft(store, await readBody(request)));
-      if (method === "DELETE")
-        return json(await discardDraft(store, await readBody(request)));
+    if (resource === "draft") {
+      if (!id && method === "GET") return json(await listDrafts(store));
+      if (id && method === "GET") return json(await getDraft(store, id));
+      if (id && method === "PUT")
+        return json(await putDraft(store, id, await readBody(request)));
+      if (id && method === "DELETE")
+        return json(await discardDraft(store, id, await readBody(request)));
     }
     if (resource === "recipes") {
       const recipe = id ? recipeId.parse(id) : undefined;

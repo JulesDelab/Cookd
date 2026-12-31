@@ -78,15 +78,18 @@ export function apiClient(account?: string, onExpired?: () => void) {
         method,
         body: file ?? (body === undefined ? undefined : JSON.stringify(body)),
       });
-    const changesSession = [
-      "auth/sign-out",
-      "auth/sign-in",
-      "auth/sign-up",
-      "auth/confirm-email",
-    ].includes(path);
+    const changesSession =
+      (path === "me" && method === "DELETE") ||
+      [
+        "auth/sign-out",
+        "auth/sign-in",
+        "auth/sign-up",
+        "auth/confirm-email",
+      ].includes(path);
     let result = await (changesSession ? withSessionLock(run) : run());
     if (result.status === 401 && !path.startsWith("auth/")) {
-      if (await refreshSession()) result = await run();
+      if (await refreshSession())
+        result = await (changesSession ? withSessionLock(run) : run());
       if (result.status === 401) onExpired?.();
     }
     if (result.status === 204) return undefined as T;
@@ -100,7 +103,7 @@ export function apiClient(account?: string, onExpired?: () => void) {
     });
     if (
       result.status === 409 &&
-      (path === "draft" ||
+      (path.startsWith("draft/") ||
         (/^recipes(?:\/|$)/.test(path) && method !== "DELETE"))
     )
       throw new ConflictError(data.error);

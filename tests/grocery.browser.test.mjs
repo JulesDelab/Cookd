@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
-const origin = "http://127.0.0.1:4217";
-const mailpit = "http://127.0.0.1:54324";
+const origin = process.env.COOKD_BROWSER_ORIGIN ?? "http://127.0.0.1:4217";
+const mailpit = process.env.COOKD_BROWSER_MAILPIT ?? "http://127.0.0.1:54324";
 const chrome =
   process.env.COOKD_CHROME ??
   {
@@ -1001,9 +1001,14 @@ test(
     await login(cook.email);
     await page.text("Ajouter une recette", ".cookbook-editor h1");
     await fieldValue(page, recipeName, draftTitle);
-    assert.equal(await page.evaluate(() => location.search), "?view=draft");
+    const draftId = await page.evaluate(() => {
+      const params = new URLSearchParams(location.search);
+      return params.get("view") === "draft" && params.get("recipe");
+    });
+    assert.ok(draftId);
     await until(
-      async () => (await page.api("draft")).draft?.form.title === draftTitle,
+      async () =>
+        (await page.api("draft/" + draftId)).draft?.form.title === draftTitle,
       "The recovered draft should resume autosaving",
     );
     await page.click("← Retour à mes recettes");
@@ -1024,6 +1029,161 @@ test(
     await page.text("Vos recettes", "#main h1");
     assert.equal(await page.evaluate(() => location.search), "");
     assert.equal((await page.api("me")).email, otherCook.email);
+  },
+);
+
+test(
+  "separate cookbook drafts and account deletion across browser sessions",
+  { timeout: 120_000 },
+  async (t) => {
+    const newPage = await launchBrowser(t);
+    const page = await newPage(1260);
+    const secondDevice = await newPage(1260);
+    const cook = testAccount("Suppression du compte");
+    const name = ".cookbook-form-fields input";
+    const back = "← Retour à mes recettes";
+    const resume = (title) =>
+      page.click(
+        "Reprendre",
+        `button[aria-label="Reprendre le brouillon · ${title}"]`,
+      );
+    await signUp(page, cook);
+    await page.click("Recettes", "nav button");
+    await page.click("+ Ajouter votre première recette");
+    await page.fill(name, "Pâte à crêpes");
+    await page.click(back);
+    await page.click("+ Ajouter une recette");
+    await page.fill(name, "Galettes");
+    await page.fill('.cookbook-form-fields input[inputmode="decimal"]', "1/");
+    await page.click(back);
+    await page.text("Galettes", ".cookbook-drafts");
+    const drafts = await page.api("draft");
+    assert.equal(drafts.length, 2);
+    const first = drafts.find(({ title }) => title === "Pâte à crêpes");
+    const second = drafts.find(({ title }) => title === "Galettes");
+    assert.ok(first && second);
+
+    await resume(first.title);
+    await page.open("/?view=draft&recipe=" + first.id);
+    await fieldValue(page, name, first.title);
+    await page.click("Abandonner le brouillon");
+    await page.click("Confirmer l’abandon", "dialog button");
+    await resume(second.title);
+    await fieldValue(page, name, second.title);
+    await page.click(back);
+
+    const flour = await page.api("ingredients", "POST", {
+      id: crypto.randomUUID(),
+      name: "Farine",
+      defaultUnit: "g",
+      conversionRates: [],
+      packageAmount: null,
+    });
+    const { draft } = await page.api("draft/" + second.id);
+    const form = {
+      ...draft.form,
+      id: crypto.randomUUID(),
+      title: "Pain",
+      portions: "4",
+      ingredients: [
+        {
+          id: crypto.randomUUID(),
+          kind: "amount",
+          ingredientId: flour.id,
+          amount: "125",
+          unit: "g",
+        },
+      ],
+      steps: [{ id: crypto.randomUUID(), text: "Mélanger." }],
+    };
+    await page.api("draft/" + form.id, "PUT", {
+      revision: 0,
+      draft: { form, base: null },
+    });
+    await page.open("/");
+    await resume(form.title);
+    await page.click("Enregistrer la recette");
+    await page.text("Pain", ".cookbook-detail h1");
+    await page.click("Recettes", "nav button");
+    await page.text(second.title, ".cookbook-drafts");
+    assert.deepEqual(await page.api("draft"), [second]);
+
+    const savedPath = "/?view=recipe&recipe=" + form.id;
+    await page.open(savedPath);
+    await page.click("Modifier la recette");
+    await page.fill(name, "Pain de campagne");
+    await page.click(back);
+    await page.text("Pain de campagne", ".cookbook-drafts");
+    await page.open(savedPath);
+    await page.click("Reprendre le brouillon");
+    await fieldValue(page, name, "Pain de campagne");
+    await page.click("Abandonner le brouillon");
+    await page.click("Confirmer l’abandon", "dialog button");
+    await page.text(second.title, ".cookbook-drafts");
+    assert.equal((await page.api("recipes/" + form.id)).title, "Pain");
+
+    const account = await page.api("me");
+    await secondDevice.open();
+    await secondDevice.api("auth/sign-in", "POST", {
+      email: cook.email,
+      password,
+    });
+    assert.deepEqual(await secondDevice.api("draft"), [second]);
+    assert.equal(
+      (await secondDevice.api("draft/" + second.id)).draft.form.portions,
+      "1/",
+    );
+    assert.equal(
+      await page.evaluate(async () => {
+        const canvas = document.createElement("canvas");
+        const png = await new Promise((resolve) => canvas.toBlob(resolve));
+        return (await fetch("/api/me/avatar", { method: "PUT", body: png }))
+          .status;
+      }),
+      200,
+    );
+    assert.ok((await page.api("me")).avatarVersion);
+    const localKey = "cookd:grocery:" + account.id + ":deductions";
+    await page.evaluate((key) => localStorage.setItem(key, "true"), localKey);
+    await page.evaluate(() =>
+      document.querySelector(".profile-trigger").click(),
+    );
+    await page.click("Ma cuisine", ".profile-dropdown button");
+    const dialog = 'dialog[aria-label="Supprimer mon compte"]';
+    await page.click("Supprimer mon compte");
+    assert.equal(
+      await page.evaluate(
+        (selector) =>
+          document.querySelector(selector + ' button[type="submit"]').disabled,
+        dialog,
+      ),
+      true,
+    );
+    await page.click("Annuler", dialog + " button");
+    assert.equal((await page.api("me")).id, account.id);
+    await page.click("Supprimer mon compte");
+    await page.fill(dialog + " input", "SUPPRIMER");
+    await page.click("Supprimer définitivement", dialog + " button");
+    await page.text("Votre compte a été supprimé.", ".public-site .notice");
+    assert.equal(
+      await page.evaluate((key) => localStorage.getItem(key), localKey),
+      null,
+    );
+    for (const device of [page, secondDevice]) {
+      assert.deepEqual(
+        await device.evaluate(async () => [
+          (await fetch("/api/me")).status,
+          (
+            await fetch("/api/auth/refresh", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{}",
+            })
+          ).status,
+        ]),
+        [401, 401],
+      );
+    }
   },
 );
 
@@ -1072,9 +1232,8 @@ test(
       steps: [{ id: crypto.randomUUID(), text: "Mélanger et cuire." }],
     };
     const draft = { form: recipe, base: null };
-    const initialDraft = await desktop.api("draft");
-    const storedDraft = await desktop.api("draft", "PUT", {
-      revision: initialDraft.revision,
+    const storedDraft = await desktop.api("draft/" + recipe.id, "PUT", {
+      revision: 0,
       draft,
     });
     await desktop.api("recipes", "POST", {
@@ -1406,7 +1565,7 @@ for (const [device, width] of [
       const aubergines = await ingredient("Aubergines", "piece");
       const ambiguous1 = await ingredient("Cacao", "g");
       const ambiguous2 = await ingredient("Cacao", "piece");
-      async function recipe(title, portions, revision, withAubergines = false) {
+      async function recipe(title, portions, withAubergines = false) {
         const [milkLine, flourLine, saltLine] = Array.from({ length: 3 }, () =>
           crypto.randomUUID(),
         );
@@ -1462,12 +1621,15 @@ for (const [device, width] of [
           });
         }
         const draft = { form, base: null };
-        const saved = await page.api("draft", "PUT", { revision, draft });
+        const saved = await page.api("draft/" + form.id, "PUT", {
+          revision: 0,
+          draft,
+        });
         await page.api("recipes", "POST", { revision: saved.revision, draft });
         return { id: form.id, title, milkLine, flourLine, saltLine };
       }
-      const first = await recipe("Moussaka maison", "4", 0, true);
-      const second = await recipe("Muffins au lait", "6", 2);
+      const first = await recipe("Moussaka maison", "4", true);
+      const second = await recipe("Muffins au lait", "6");
       const pantryPath = "pantry/" + milk.id;
       const milkStock = (amount) => ({
         mode: "measured",

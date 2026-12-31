@@ -19,9 +19,16 @@ See the [README](../README.md) for setup and verification. The [roadmap](ROADMAP
 
 A recipe requires a title, positive portions, at least one ingredient, and at least one preparation step. Each ingredient appears once with a positive quantity or “au goût”. Ingredients keep their own IDs, default units, optional usual package amounts, and conversion rates.
 
-The account has one active draft. Autosave keeps raw input, including incomplete fractions. Leaving the editor flushes pending draft changes. Final save checks the draft revision and writes the recipe and clears the draft in one transaction. A conflict pauses autosave until the cook loads the latest copy.
+Each recipe ID can have one active draft per account. The cookbook lists drafts independently of saved recipes. Autosave keeps raw input, including incomplete fractions. Leaving the editor flushes pending changes. Final save checks the recipe and draft versions, writes the recipe, and clears its draft in one transaction. Saving or discarding keeps the empty draft's revision so a stale editor cannot revive it. A conflict pauses autosave until the cook loads the latest copy of that draft.
 
 If saving fails, **Télécharger une copie du brouillon (JSON)** downloads the current form, including unsaved input, in the version 5 rescue format. The file includes the ingredients, settings and any saved recipe already loaded in the editor. Use it to recover the draft text and quantities manually.
+
+## Account deletion and retention
+
+- **Ma cuisine → Supprimer mon compte** requires typing `SUPPRIMER` in a confirmation dialog. The Worker verifies the active account and same-origin request before using its server-only Supabase key. It blocks further avatar uploads for the account, removes the avatar through Storage, then permanently deletes the Auth user. A transient error can be retried from **Ma cuisine**. Success is shown after both deletions complete.
+- Auth deletion removes identities, sessions and refresh tokens. The account foreign key cascades to the Cookd profile, preferences, recipes, drafts, ingredients, pantry, cooking sessions and grocery list. Old access tokens cannot use Cookd's Data API after the account row is gone. The initiating browser clears its session cookies and attempts to remove the account’s local timers and grocery settings and checks. Copies on other devices and files the cook downloaded are controlled by the browser or cook.
+- Keep database snapshots, point-in-time recovery history and manual release backups for at most **30 days**. Limit backup access to operators and use copies only for disaster recovery. Before reopening a restored database, reconcile its Auth users against the surviving account list or verified deletion records and reapply erasures that occurred after the restore point. Keep a restored copy offline if those erasures cannot be reconciled. Supabase database backups carry Storage metadata. [Supabase database backups](https://supabase.com/docs/guides/platform/backups)
+- Security and operational logs may contain account identifiers, IP addresses and event metadata. Provider-managed logs follow the provider’s configured retention. Retain any Cookd-controlled log copies for at most **30 days**, including existing Auth audit rows in PostgreSQL. Disable the optional PostgreSQL audit log copy in hosted Auth and use the provider log store for new audit events. [Supabase Auth audit logs](https://supabase.com/docs/guides/auth/audit-logs)
 
 ## Pantry and shopping
 

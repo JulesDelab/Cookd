@@ -8,11 +8,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { errorMessage } from "../messages";
-import { ErrorText } from "../ui/common";
+import { ErrorText, Modal } from "../ui/common";
 import { AvatarCrop } from "./AvatarCrop";
 import type { apiClient } from "./client";
 import { avatarInputAccept } from "./prepareAvatar";
-import { displayNameError, displayNameLimit } from "./profile";
+import {
+  accountDeletionConfirmation,
+  displayNameError,
+  displayNameLimit,
+} from "./profile";
 import type { Account } from "./schema";
 
 type Request = ReturnType<typeof apiClient>;
@@ -344,5 +348,98 @@ export function AccountProfile({
         />
       )}
     </section>
+  );
+}
+
+export function AccountDeletion({
+  busy,
+  onDelete,
+}: {
+  busy: boolean;
+  onDelete: (confirmation: string) => Promise<void>;
+}) {
+  const [confirmation, setConfirmation] = useState<string>();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (deleting || confirmation !== accountDeletionConfirmation) return;
+    setDeleting(true);
+    setError("");
+    try {
+      await onDelete(confirmation);
+    } catch (error) {
+      setError(errorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  return (
+    <div className="account-deletion">
+      <button
+        type="button"
+        className="text-button danger"
+        disabled={busy}
+        onClick={() => {
+          setError("");
+          setConfirmation("");
+        }}
+      >
+        Supprimer mon compte
+      </button>
+      {confirmation !== undefined && (
+        <Modal
+          title="Supprimer mon compte"
+          className="cookbook-dialog"
+          onClose={() => {
+            if (!deleting) setConfirmation(undefined);
+          }}
+        >
+          <form className="form-stack" onSubmit={(event) => void submit(event)}>
+            <p>
+              Votre profil, vos recettes, vos brouillons, votre garde-manger et
+              votre liste d’épicerie seront supprimés. Toutes vos sessions
+              seront fermées. Cette action est définitive.
+            </p>
+            <p>Des copies de sauvegarde peuvent subsister jusqu’à 30 jours.</p>
+            <label>
+              Tapez {accountDeletionConfirmation} pour confirmer.
+              <input
+                data-autofocus
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={accountDeletionConfirmation.length}
+                readOnly={deleting}
+                value={confirmation}
+                onChange={(event) => setConfirmation(event.target.value)}
+              />
+            </label>
+            <ErrorText>{error}</ErrorText>
+            {deleting && <p role="status">Suppression du compte en cours…</p>}
+            <div className="actions">
+              <button
+                type="button"
+                className="ghost-button"
+                disabled={deleting}
+                onClick={() => setConfirmation(undefined)}
+              >
+                Annuler
+              </button>
+              <button
+                type="submit"
+                className="filled-button"
+                disabled={
+                  deleting || confirmation !== accountDeletionConfirmation
+                }
+              >
+                Supprimer définitivement
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+    </div>
   );
 }

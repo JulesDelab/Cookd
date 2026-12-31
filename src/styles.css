@@ -1933,24 +1933,34 @@ main:has(
 .recipe-action-bar > .field-error {
   flex-basis: 100%;
 }
-.cookbook-draft-title {
-  flex: 1;
-  min-width: 0;
-  max-width: min(210px, 39vw);
-}
-.cookbook-draft-title strong,
-.cookbook-draft-title small,
 :is(.cookbook-draft-status, .grocery-footer-status) :is(strong, small) {
   display: block;
 }
-.cookbook-draft-title strong {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.cookbook-draft-title small,
 :is(.cookbook-draft-status, .grocery-footer-status) small {
   font-size: 0.75em;
+}
+.cookbook-drafts {
+  margin-block: 16px 24px;
+}
+.cookbook-drafts h2 {
+  margin: 0;
+}
+.cookbook-drafts ul {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.cookbook-drafts li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.cookbook-drafts li strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .cookbook-heading {
   display: flex;
@@ -1985,6 +1995,11 @@ main:has(
 }
 .kitchen-settings > .form-stack {
   gap: 32px;
+}
+.account-deletion {
+  margin-top: 32px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
 .settings-section > h2 {
   margin: 0;
