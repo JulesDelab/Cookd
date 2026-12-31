@@ -664,55 +664,115 @@ test(
       packageAmount: null,
     });
     await page.click("Garde-manger", "nav button");
-    await page.text("Vos provisions", ".pantry-grid section:first-child h2");
-    assert.equal(
-      await page.evaluate(
-        () =>
-          getComputedStyle(document.querySelector(".pantry-page .ghost-button"))
-            .backgroundColor,
-      ),
-      "rgba(0, 0, 0, 0)",
+    await page.text("Garde-manger", ".pantry-page h1");
+    const dialog = ".cookbook-quantity-dialog";
+    const amountInput = dialog + ' input[aria-label="Quantité"]';
+    const flourStock = async () =>
+      (await page.api("pantry")).find(
+        ({ ingredientId }) => ingredientId === flour.id,
+      );
+    const stockAmount = ".provisions-stock .cookbook-quantity";
+    const done = () => page.click("Terminé", dialog + " button");
+    await page.fill("#pantry-add-name", "Farine");
+    await page.click("+ Ajouter", ".provisions-add button");
+    await page.text("Quantité · Farine", dialog);
+    assert.equal(await flourStock(), undefined);
+    await done();
+    await page.text("0 g", stockAmount);
+    assert.equal((await flourStock()).quantities[0].amount, 0);
+    await page.click("0 g", stockAmount);
+    await page.click("tasse", dialog + " button");
+    await page.fill(amountInput, "1/2");
+    await done();
+    await page.text("Indiquez la conversion vers l’unité par défaut", dialog);
+    await fieldValue(page, amountInput, "1/2");
+    const rate = dialog + " .conversion-input input";
+    await page.fill(rate, "-1");
+    await done();
+    await page.text("Entrez un taux de conversion supérieur à zéro", dialog);
+    await page.fill(rate, "200");
+    await page.key("Escape");
+    assert.equal((await flourStock()).quantities[0].amount, 0);
+    assert.deepEqual(
+      (await page.api("ingredients")).find(({ id }) => id === flour.id)
+        .conversionRates,
+      [],
     );
-    assert.equal(
-      await page.evaluate(() =>
-        document
-          .querySelector(".pantry-page")
-          .innerText.includes("Actualiser les provisions"),
-      ),
-      false,
+
+    await page.viewport(320);
+    await page.click("0 g", stockAmount);
+    await page.click("tasse", dialog + " button");
+    await page.fill(amountInput, "1/2");
+    await page.fill(rate, "200");
+    await page.key("Enter");
+    await page.text("0,5 tasse", stockAmount);
+    assert.deepEqual((await flourStock()).quantities[0], {
+      amount: 0.5,
+      unit: "cup",
+    });
+    assert.deepEqual(
+      (await page.api("ingredients")).find(({ id }) => id === flour.id)
+        .conversionRates,
+      [{ from: "cup", to: "g", factor: 200 }],
     );
-    const track = ".pantry-section:nth-child(2)";
-    const ingredient = `${track} > div:first-of-type .dropdown-trigger`;
-    const quantity = `${track} input[placeholder=Inconnue]`;
-    await page.click("Choisir un ingrédient", ingredient);
-    await page.click("Farine", ".dropdown-panel:popover-open [role=option]");
-    await page.fill(quantity, "1200");
-    await page.click("Enregistrer les provisions");
-    await page.text("Farine", ".stock-row");
-    assert.equal(
-      (await page.api("pantry")).find((item) => item.ingredientId === flour.id)
-        .quantities[0].amount,
-      1200,
-    );
-    await page.evaluate(() =>
-      document.querySelector(".stock-quantity").click(),
-    );
-    assert.equal(
-      await page.evaluate(
-        (selector) => document.activeElement.matches(selector),
-        ingredient,
-      ),
-      true,
-    );
-    await fieldValue(page, quantity, "1200");
-    await page.click("Retirer", ".stock-row .text-button");
-    await page.text(
-      "Aucun ingrédient suivi",
-      ".pantry-grid section:first-child",
-    );
+    await page.click("0,5 tasse", stockAmount);
+    await page.click("ml", dialog + " button");
+    await page.fill(amountInput, "0");
+    await done();
+    await page.text("0 ml", stockAmount);
+    assert.equal((await flourStock()).quantities[0].amount, 0);
+    await page.viewport(1280);
     await page.click("Gérer les ingrédients");
     await page.text("Gérer les ingrédients", "#main h1");
-    await page.click("Ajouter un ingrédient");
+    await page.click("Modifier", 'button[aria-label="Modifier : Farine"]');
+    await page.click("Supprimer l’ingrédient");
+    await page.click("Confirmer la suppression");
+    await page.text(
+      "Cet ingrédient est encore utilisé",
+      'dialog[aria-label="Supprimer l’ingrédient ?"]',
+    );
+    await page.click(
+      "Annuler",
+      'dialog[aria-label="Supprimer l’ingrédient ?"] button',
+    );
+    assert.ok(await flourStock());
+    await page.click("Fermer", 'button[aria-label="Fermer : Farine"]');
+
+    await page.click("Modifier", 'button[aria-label="Modifier : Farine"]');
+    await page.fill('input[aria-label="Autre nom"]', "Flour");
+    await page.key("Enter");
+    await page.text("Aussi : Flour", ".ingredient-management-name");
+    await page.fill('input[aria-label="Chercher un ingrédient"]', "flours");
+    await page.text("Farine", ".ingredient-management-name");
+    for (const width of [1280, 320]) {
+      await page.viewport(width);
+      assert.equal(
+        await page.evaluate(() => {
+          const row = document.querySelector(".ingredient-management-package");
+          const bounds = row.getBoundingClientRect();
+          const controls = Array.from(row.children, (child) =>
+            child.getBoundingClientRect(),
+          );
+          return controls.every(
+            ({ x, right, y, height }) =>
+              x >= bounds.x &&
+              right <= bounds.right &&
+              Math.abs(
+                y + height / 2 - (controls[0].y + controls[0].height / 2),
+              ) < 1,
+          );
+        }),
+        true,
+        `Package format should fit on one line at ${width}px`,
+      );
+    }
+    await page.viewport(1280);
+    await page.fill('input[aria-label="Quantité dans un format"]', "2500");
+    await page.key("Enter");
+    await page.text("1 emballage = 2500 g", ".ingredient-management-name");
+    await page.click("Flour ×", 'button[aria-label="Retirer le nom Flour"]');
+    await page.text("Aucun ingrédient trouvé.", ".ingredient-management");
+    await page.click("+ Ajouter un ingrédient");
     const ingredientDialog = 'dialog[aria-label="Ajouter un ingrédient"]';
     await page.text("Unité par défaut", ingredientDialog);
     await page.evaluate(
@@ -738,15 +798,41 @@ test(
     );
     await page.key("Escape");
 
+    const unused = await page.api("ingredients", "POST", {
+      id: crypto.randomUUID(),
+      name: "Camomille",
+      defaultUnit: "g",
+      conversionRates: [],
+      packageAmount: null,
+    });
+    await page.click("← Retour au garde-manger");
+    await page.click("Gérer les ingrédients");
+    await page.click("Modifier", 'button[aria-label="Modifier : Camomille"]');
+    await page.click("Supprimer l’ingrédient");
+    await page.click("Confirmer la suppression");
+    await until(
+      async () =>
+        !(await page.api("ingredients")).some(({ id }) => id === unused.id),
+      "An unused ingredient can be deleted",
+    );
+
     async function checkPageLayout(title, viewportWidth) {
       await page.text(title, "#main h1");
-      const layout = await page.evaluate(() => ({
-        fits: document.documentElement.scrollWidth <= innerWidth,
-        gap:
-          document.querySelector("#main h1").getBoundingClientRect().top -
-          document.querySelector(".kitchen-header").getBoundingClientRect()
-            .bottom,
-      }));
+      const layout = await page.evaluate(() => {
+        const page = document
+          .querySelector("#main > .cookbook")
+          .getBoundingClientRect();
+        const body = document.body.getBoundingClientRect();
+        return {
+          fits: document.documentElement.scrollWidth <= innerWidth,
+          centered:
+            Math.abs(page.left + page.right - body.left - body.right) < 1,
+          gap:
+            document.querySelector("#main h1").getBoundingClientRect().top -
+            document.querySelector(".kitchen-header").getBoundingClientRect()
+              .bottom,
+        };
+      });
       assert.equal(
         layout.fits,
         true,
@@ -755,8 +841,9 @@ test(
       assert.equal(
         layout.gap,
         viewportWidth === 1280 ? 32 : 24,
-        `${title} should use the shared top spacing at ${viewportWidth}px`,
+        `${title} should use the page’s top spacing at ${viewportWidth}px`,
       );
+      assert.equal(layout.centered, true, `${title} should be centered`);
     }
 
     for (const width of [1280, 375, 320]) {
@@ -1086,6 +1173,20 @@ test(
     );
     assert.equal(linked.unit, "cup");
     assert.equal(linked.amount, 0.5);
+    await phone.click("0,5 tasse", milkRow + " .cookbook-quantity");
+    await phone.click("emballage", ".cookbook-unit-options button");
+    await phone.fill(quantity, "2");
+    await phone.fill(
+      ".cookbook-quantity-dialog .conversion-input input",
+      "500",
+    );
+    await phone.click("×", ".cookbook-quantity-dialog .dialog-head button");
+    await phone.text("0,5 tasse", milkRow + " .cookbook-quantity");
+    assert.deepEqual(
+      (await phone.api("ingredients")).find(({ id }) => id === milk.id)
+        .conversionRates,
+      [],
+    );
 
     await phone.fill(name, "Basilic frais");
     await phone.click("+ Créer « Basilic frais »", options);
@@ -1796,11 +1897,19 @@ for (const [device, width] of [
       const onSwitch = await pantrySwitch();
       assert.equal(onSwitch.thumbAtEnd, true);
       assert.notEqual(onSwitch.backgroundColor, offSwitch.backgroundColor);
-      await page.text("700 ml à acheter", milkPurchase);
+      await page.text("700 ml", milkPurchase + " strong");
       await page.text(fullMilk, milkPurchase + " s");
+      assert.equal(
+        await page.evaluate(
+          (selector) =>
+            document.querySelector(selector).innerText.includes("à acheter"),
+          milkPurchase,
+        ),
+        false,
+      );
       assert.match(
         await page.accessibleName(milkPurchase + " input"),
-        /Quantité requise\s+1\s?000 ml\s+700 ml à acheter/,
+        /Quantité requise\s+1\s?000 ml\s+700 ml/,
       );
       assert.equal(await milkChecked(), false);
       await page.text(`1 article coché sur ${purchaseCount}`, footerProgress);
@@ -2041,7 +2150,7 @@ for (const [device, width] of [
       assert.deepEqual(await checked(page), retained);
 
       await page.open("/?view=shopping");
-      await page.text("950 ml à acheter", milkPurchase);
+      await page.text("950 ml", milkPurchase);
       assert.equal((await pantrySwitch()).pressed, "true");
       await expandTaste(page);
       assert.deepEqual(await checked(page), retained);
@@ -2104,7 +2213,7 @@ for (const [device, width] of [
       const returnToShopping = (browser) =>
         browser.evaluate(() => window.dispatchEvent(new Event("focus")));
       await returnToShopping(page);
-      await page.text("850 ml à acheter", milkPurchase);
+      await page.text("850 ml", milkPurchase);
       assert.deepEqual(await checked(page), retained);
 
       await page.click("Modifier la liste", modeButton);

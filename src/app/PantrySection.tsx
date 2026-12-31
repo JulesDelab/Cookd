@@ -1,236 +1,122 @@
-import { useEffect, useRef, useState } from "react";
-import { emptyKitchen, unitLabel } from "../domain/model";
+import { useEffect, useState } from "react";
 import { errorMessage } from "../messages";
-import type { Update } from "../storage/changes";
-import { IngredientEditor } from "../ui/IngredientPicker";
 import { Pantry, PantryHeading } from "../ui/Pantry";
-import { Loader, Modal } from "../ui/common";
+import { ErrorNotice, Loader } from "../ui/common";
 import type { apiClient } from "./client";
-import type { StoredPantryItem } from "./planning";
+import type { PantryQuantityResult, StoredPantryItem } from "./planning";
 import { editorIngredient, type Ingredient, type Preferences } from "./schema";
 
 export function PantrySection({
   request,
-  preferences,
   manage,
   acceptIngredients,
-  saveIngredient,
+  acceptIngredient,
+  preferences,
 }: {
   request: ReturnType<typeof apiClient>;
-  preferences: Preferences;
   manage: () => void;
   acceptIngredients: (ingredients: Ingredient[]) => void;
-  saveIngredient: (
-    next: ReturnType<typeof editorIngredient>,
-    expected: Ingredient,
-  ) => Promise<Ingredient>;
+  acceptIngredient: (ingredient: Ingredient) => void;
+  preferences: Preferences;
 }) {
-  const [data, setData] = useState<{
-    stock: StoredPantryItem[];
-    ingredients: Ingredient[];
-  }>();
+  const [stock, setStock] = useState<StoredPantryItem[]>();
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
   const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const loadVersion = useRef(0);
+  const [attempt, setAttempt] = useState(0);
 
-  async function load() {
-    const version = ++loadVersion.current;
-    setLoading(true);
-    setError("");
-    try {
-      const [stock, ingredients] = await Promise.all([
-        request<StoredPantryItem[]>("pantry"),
-        request<Ingredient[]>("ingredients"),
-      ]);
-      if (loadVersion.current === version) {
-        setData({ stock, ingredients });
-        acceptIngredients(ingredients);
-      }
-    } catch (error) {
-      if (loadVersion.current === version) setError(errorMessage(error));
-    } finally {
-      if (loadVersion.current === version) setLoading(false);
-    }
-  }
   useEffect(() => {
-    void load();
-    return () => {
-      loadVersion.current++;
-    };
-  }, [request]);
-
-  if (!data)
-    return (
-      <>
-        <PantryHeading manage={manage} busy={loading} />
-        {loading ? (
-          <Loader label="Chargement des provisions" />
-        ) : (
-          <div className="notice warning" role="alert">
-            {error}
-            <button className="ghost-button" onClick={() => void load()}>
-              Réessayer
-            </button>
-          </div>
-        )}
-      </>
-    );
-
-  const kitchen = {
-    ...emptyKitchen(),
-    preferences,
-    pantry: data.stock,
-    ingredients: data.ingredients.map(editorIngredient),
-  };
-  const update: Update = async (change) => {
-    const changes = change(kitchen);
-    const ingredient = changes.ingredients?.put?.[0];
-    const expected = data.ingredients.find(
-      (item) => item.id === ingredient?.id,
-    );
-    if (ingredient && expected) {
-      const saved = await saveIngredient(ingredient, expected);
-      setData(
-        (current) =>
-          current && {
-            ...current,
-            ingredients: current.ingredients.map((item) =>
-              item.id === saved.id ? saved : item,
-            ),
-          },
-      );
-    }
-    const item = changes.pantry?.put?.[0];
-    if (item) {
-      const { ingredientId, ...stock } = item;
-      const version =
-        data.stock.find((entry) => entry.ingredientId === ingredientId)
-          ?.version ?? null;
-      const saved = await request<StoredPantryItem>(
-        `pantry/${ingredientId}`,
-        "PUT",
-        { version, stock },
-      );
-      setData(
-        (current) =>
-          current && {
-            ...current,
-            stock: [
-              ...current.stock.filter(
-                (entry) => entry.ingredientId !== ingredientId,
-              ),
-              saved,
-            ],
-          },
-      );
-    }
-    const removed = changes.pantry?.remove?.[0];
-    const existing = data.stock.find((entry) => entry.ingredientId === removed);
-    if (existing) {
-      await request(`pantry/${removed}`, "DELETE", {
-        version: existing.version,
+    let current = true;
+    void Promise.all([
+      request<StoredPantryItem[]>("pantry"),
+      request<Ingredient[]>("ingredients"),
+    ])
+      .then(([stock, ingredients]) => {
+        if (!current) return;
+        setStock(stock);
+        setIngredients(ingredients);
+        acceptIngredients(ingredients);
+      })
+      .catch((error: unknown) => {
+        if (current) setError(errorMessage(error));
       });
-      setData(
-        (current) =>
-          current && {
-            ...current,
-            stock: current.stock.filter(
-              (entry) => entry.ingredientId !== removed,
-            ),
-          },
-      );
-    }
-  };
+    return () => {
+      current = false;
+    };
+  }, [request, attempt, acceptIngredients]);
 
   return (
-    <Pantry
-      kitchen={kitchen}
-      update={update}
-      onManage={manage}
-      refreshing={loading}
-      refreshError={error}
-    />
-  );
-}
-
-export function IngredientManagement({
-  ingredients,
-  busy,
-  back,
-  refresh,
-  saveIngredient,
-}: {
-  ingredients: Ingredient[];
-  busy: boolean;
-  back: () => void;
-  refresh: () => Promise<void>;
-  saveIngredient: (
-    next: ReturnType<typeof editorIngredient>,
-    expected?: Ingredient,
-  ) => Promise<Ingredient>;
-}) {
-  const [selected, setSelected] = useState<Ingredient | null>();
-  return (
-    <>
-      <button className="text-button back" onClick={back} disabled={busy}>
-        ← Retour au garde-manger
-      </button>
-      <div className="page-heading">
-        <h1>Gérer les ingrédients</h1>
-        <div className="actions">
-          <button
-            className="filled-button"
-            disabled={busy}
-            onClick={() => setSelected(null)}
-          >
-            Ajouter un ingrédient
-          </button>
-          <button
-            className="ghost-button"
-            disabled={busy}
-            onClick={() => void refresh()}
-          >
-            Actualiser les ingrédients
-          </button>
-        </div>
-      </div>
-      <section className="paper form-stack">
-        {ingredients.length ? (
-          ingredients.map((ingredient) => (
-            <button
-              className="match"
-              key={ingredient.id}
-              disabled={busy}
-              onClick={() => setSelected(ingredient)}
-            >
-              <strong>{ingredient.name}</strong>
-              <small>
-                Unité par défaut · {unitLabel(ingredient.defaultUnit)}
-              </small>
-            </button>
-          ))
-        ) : (
-          <p>
-            Aucun ingrédient enregistré. Ajoutez-en un pour l’utiliser dans vos
-            recettes.
-          </p>
-        )}
-      </section>
-      {selected !== undefined && (
-        <Modal
-          title={selected ? "Modifier l’ingrédient" : "Ajouter un ingrédient"}
-          onClose={() => setSelected(undefined)}
-        >
-          <IngredientEditor
-            initial={selected ? editorIngredient(selected) : undefined}
-            onCancel={() => setSelected(undefined)}
-            onSave={async (value) => {
-              await saveIngredient(value, selected ?? undefined);
-              setSelected(undefined);
-            }}
-          />
-        </Modal>
+    <section className="cookbook provisions-page pantry-page">
+      <PantryHeading manage={manage} busy={!stock && !error} />
+      {stock ? (
+        <Pantry
+          ingredients={ingredients.map(editorIngredient)}
+          stock={stock.map(({ version: _version, ...item }) => item)}
+          preferences={preferences}
+          save={async ({ ingredientId, ...item }, ingredient) => {
+            const version =
+              stock.find((entry) => entry.ingredientId === ingredientId)
+                ?.version ?? null;
+            const path = `pantry/${ingredientId}`;
+            let saved: StoredPantryItem;
+            if (ingredient) {
+              const expected = ingredients.find(
+                ({ id }) => id === ingredientId,
+              );
+              const result = await request<PantryQuantityResult>(path, "PUT", {
+                version,
+                stock: item,
+                ingredient: expected
+                  ? {
+                      version: expected.version,
+                      conversionRates: ingredient.conversionRates,
+                    }
+                  : { create: ingredient },
+              });
+              const fresh = result.ingredient;
+              setIngredients((list) => [
+                ...list.filter(({ id }) => id !== fresh.id),
+                fresh,
+              ]);
+              acceptIngredient(fresh);
+              saved = result.stock;
+            } else {
+              saved = await request<StoredPantryItem>(path, "PUT", {
+                version,
+                stock: item,
+              });
+            }
+            setStock((current) =>
+              version === null
+                ? [...(current ?? []), saved]
+                : current?.map((entry) =>
+                    entry.ingredientId === ingredientId ? saved : entry,
+                  ),
+            );
+          }}
+          remove={async (ingredientId) => {
+            const existing = stock.find(
+              (entry) => entry.ingredientId === ingredientId,
+            );
+            if (!existing) return;
+            await request(`pantry/${ingredientId}`, "DELETE", {
+              version: existing.version,
+            });
+            setStock((list) =>
+              list?.filter((entry) => entry.ingredientId !== ingredientId),
+            );
+          }}
+        />
+      ) : error ? (
+        <ErrorNotice
+          message={error}
+          onRetry={() => {
+            setError("");
+            setAttempt((value) => value + 1);
+          }}
+        />
+      ) : (
+        <Loader label="Chargement des provisions" />
       )}
-    </>
+    </section>
   );
 }

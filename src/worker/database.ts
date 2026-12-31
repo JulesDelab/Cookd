@@ -70,6 +70,13 @@ export class Store {
         422,
         "Les conversions de cet ingrédient se contredisent.",
       );
+    if (error.code === "PT422" && error.message === "ingredient_alias_taken")
+      throw new HttpError(422, "Ce nom est déjà reconnu pour un ingrédient.");
+    if (error.code === "PT422" && error.message === "ingredient_in_use")
+      throw new HttpError(
+        422,
+        "Cet ingrédient est encore utilisé dans une recette, un brouillon, une session, le garde-manger ou la liste d’épicerie.",
+      );
     if (
       error.code === "PT422" &&
       error.message === "grocery_ingredient_unavailable"

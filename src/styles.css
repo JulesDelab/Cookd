@@ -1337,61 +1337,6 @@ dialog > p {
     font-size: 12px;
   }
 }
-.pantry-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  gap: 32px clamp(24px, 5vw, 64px);
-  align-items: start;
-}
-.stock-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.stock-list:empty {
-  display: none;
-}
-.stock-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, min(34%, 150px)) auto;
-  align-items: center;
-  column-gap: clamp(8px, 2vw, 16px);
-  min-height: 56px;
-  border-bottom: 1px solid var(--line);
-}
-.stock-quantity {
-  align-self: stretch;
-  padding: 6px 0 6px clamp(8px, 2vw, 16px);
-  border-inline-start: 1px solid var(--line);
-  text-align: start;
-  text-decoration: underline dotted;
-  text-underline-offset: 4px;
-}
-.stock-quantity:hover:not(:disabled) {
-  color: var(--orange);
-  text-decoration-style: solid;
-}
-.stock-unavailable {
-  color: var(--orange);
-  font-style: italic;
-}
-.stock-details {
-  grid-column: 1 / -1;
-  padding-block: 8px;
-}
-.stock-details:not(:has(.quantity-definition > *)) {
-  display: none;
-}
-.pantry-section .pantry-hint {
-  font-size: 15px;
-  font-style: italic;
-}
-@media (max-width: 850px) {
-  .pantry-grid {
-    grid-template-columns: 1fr;
-    gap: 20px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .loader-ring {
     animation: none;
@@ -1493,13 +1438,7 @@ select,
 textarea {
   scroll-margin-block: 120px 220px;
 }
-.pantry-grid > * {
-  min-width: 0;
-}
 @media (max-width: 600px) {
-  .pantry-grid .two-fields {
-    grid-template-columns: 1fr;
-  }
   .instruction-composer .actions button {
     flex: 1 1 100%;
   }
@@ -1732,7 +1671,7 @@ main:has(> .cookbook) {
   padding: 16px clamp(16px, 4vw, 40px) 24px;
 }
 main:has(
-  > :is(.cookbook-index, .grocery-page, .pantry-page, .kitchen-settings)
+  > :is(.cookbook-index, .grocery-page, .kitchen-settings, .provisions-page)
 ) {
   padding-block-start: clamp(24px, 16px + 1.5vw, 32px);
 }
@@ -2041,14 +1980,12 @@ main:has(
 .kitchen-header > nav button:hover:not(:disabled) {
   color: var(--green);
 }
-.kitchen-settings > .cookbook-page-heading,
-.pantry-page > .cookbook-page-heading {
+.kitchen-settings > .cookbook-page-heading {
   margin-bottom: clamp(24px, 4vw, 32px);
 }
 .kitchen-settings > .form-stack {
   gap: 32px;
 }
-.pantry-section > h2,
 .settings-section > h2 {
   margin: 0;
   padding-top: 12px;
@@ -2058,13 +1995,11 @@ main:has(
   margin: 0;
   font-size: 21px;
 }
-.settings-section label,
-.pantry-section label {
+.settings-section label {
   font-size: 15px;
   font-weight: 400;
 }
-:is(.settings-controls, .pantry-section)
-  :is(input[type="text"], select, .dropdown-trigger) {
+.settings-controls :is(input[type="text"], select, .dropdown-trigger) {
   font-size: 18px;
 }
 .settings-section > .filled-button {
@@ -2755,6 +2690,14 @@ html:has(.cooking-timer-tray) {
 .cookbook-quantity-dialog {
   max-width: 500px;
 }
+.cookbook-quantity-dialog form > .actions {
+  margin-top: 24px;
+}
+
+.cookbook-quantity-dialog .conversion-input {
+  margin-top: 12px;
+}
+
 .cookbook-stepper {
   display: grid;
   grid-template-columns: 44px minmax(0, 1fr) 44px;
@@ -2867,5 +2810,258 @@ html:has(.cooking-timer-tray) {
   }
   .cookbook-leader {
     gap: 5px;
+  }
+}
+
+/* Pantry and ingredient catalog */
+.provisions-page {
+  --orange: #a8411f;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.provisions-page > .cookbook-page-heading {
+  margin-bottom: 0;
+}
+
+.provisions-hint {
+  margin: 0;
+  font-size: 16px;
+  font-style: italic;
+}
+
+.provisions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.provisions-list:empty {
+  display: none;
+}
+
+.provisions-list > li {
+  border-bottom: 1px solid var(--line);
+}
+
+.provisions-page :is(.provisions-pill, input, select) {
+  font: inherit;
+}
+
+.provisions-page :is(input:not([type="checkbox"]), select) {
+  padding: 4px 0;
+  border-bottom-color: #9ea999;
+}
+
+.provisions-page :is(input, select):focus {
+  border-color: var(--orange);
+}
+
+.provisions-pill {
+  min-height: 44px;
+  padding: 0 20px;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: transparent;
+  color: inherit;
+}
+
+.provisions-page .provisions-outline {
+  font-size: 16px;
+}
+
+.provisions-page .provisions-primary {
+  min-height: 48px;
+  padding-inline: 24px;
+  border-color: var(--green);
+  background: #3e604c;
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.provisions-page .provisions-add-button {
+  border-style: dashed;
+  border-color: var(--orange);
+  color: var(--orange);
+  font-weight: 600;
+}
+
+.provisions-stock {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) minmax(0, auto) 44px;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+}
+
+.provisions-name {
+  padding-left: 8px;
+}
+
+.provisions-quantities {
+  display: grid;
+  justify-items: end;
+}
+
+.provisions-stock .cookbook-remove-row {
+  width: 44px;
+  color: var(--green);
+}
+
+.provisions-stock .cookbook-remove-row:is(:hover, :focus-visible) {
+  color: var(--orange);
+}
+
+.provisions-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+
+.provisions-add > .cookbook-ingredient-input {
+  flex: 3 1 200px;
+}
+
+.provisions-page .provisions-back,
+.provisions-page .ingredient-management-toggle {
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--orange);
+  font-size: 16px;
+  font-style: italic;
+}
+
+.provisions-back {
+  align-self: flex-start;
+  text-align: left;
+}
+
+.provisions-search {
+  max-width: 420px;
+  font-style: italic;
+}
+
+.ingredient-management-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--catalog-unit, 130px) var(
+      --catalog-action,
+      90px
+    );
+  gap: var(--catalog-gap, 16px);
+}
+
+.ingredient-management-labels {
+  padding-bottom: 6px;
+  border-bottom: 2px solid currentColor;
+  font-size: 14px;
+  font-style: italic;
+}
+
+.ingredient-management-row {
+  align-items: center;
+  min-height: 54px;
+}
+
+.ingredient-management-name {
+  padding-block: 4px;
+}
+
+.ingredient-management-name small {
+  display: block;
+  font-size: 15px;
+  font-style: italic;
+  opacity: 0.8;
+}
+
+.ingredient-management-unit {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding-left: var(--catalog-gap, 16px);
+  border-left: 1px solid var(--line);
+}
+
+.ingredient-management-toggle {
+  justify-self: end;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.ingredient-management-aliases,
+.ingredient-management-package {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+}
+
+.ingredient-management-aliases {
+  padding: 4px 0 14px;
+}
+
+.ingredient-management-package {
+  flex-wrap: nowrap;
+  padding-bottom: 16px;
+}
+
+.ingredient-management-package > span {
+  white-space: nowrap;
+}
+
+.ingredient-management-delete {
+  margin-bottom: 8px;
+}
+
+.ingredient-management-aliases > span,
+.ingredient-management-package > span:first-child {
+  font-size: 15px;
+}
+
+.ingredient-management-aliases .provisions-outline {
+  padding-inline: 14px;
+}
+
+.ingredient-management-aliases .provisions-add-button {
+  padding-inline: 18px;
+}
+
+.ingredient-management-aliases input {
+  width: auto;
+  flex: 1 1 160px;
+}
+
+.ingredient-management-aliases .field-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ingredient-management-package input {
+  flex: 0 1 100px;
+  text-align: right;
+}
+
+@media (max-width: 480px) {
+  .provisions-name {
+    padding-left: 0;
+  }
+
+  .ingredient-management {
+    --catalog-unit: 76px;
+    --catalog-action: 62px;
+    --catalog-gap: 8px;
+  }
+
+  .ingredient-management-package {
+    gap: 4px;
+  }
+
+  .ingredient-management-package,
+  .ingredient-management-package > span:first-child {
+    font-size: clamp(12.5px, 3.75vw, 14px);
   }
 }

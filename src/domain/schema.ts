@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ingredientNameKey } from "./ingredients";
 import { DATA_VERSION } from "../version";
 import {
   units,
@@ -51,6 +52,10 @@ const ingredient = z
   .object({
     id: identifier,
     name: short.min(1),
+    aliases: z
+      .array(short.trim().refine(ingredientNameKey))
+      .max(100)
+      .optional(),
     defaultUnit: baseUnit,
     packageAmount: z.number().finite().positive().max(1e12).nullable(),
     conversionRates: z
@@ -141,6 +146,7 @@ export const kitchenSchema = z
               ingredientId: identifier,
               mode: z.literal("measured"),
               quantities: z.array(pantryQuantity).min(1).max(500),
+              inStock: z.boolean().optional(),
             })
             .strict(),
           z

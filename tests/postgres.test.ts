@@ -112,6 +112,7 @@ function parameter(key: string, value: unknown): string {
     return String(value);
   const uuid = [
     "p_id",
+    "p_ingredient_id",
     "p_recipe_id",
     "p_line_id",
     "p_shopping_run_id",
@@ -571,6 +572,228 @@ test("pasted ingredient creation rolls back as a batch and resolves retries by n
   assert.deepEqual(first, retry);
   assert.equal(first[0].id, item.id);
   assert.deepEqual(await api("ingredients", b), []);
+});
+
+test("ingredient aliases resolve pasted recipe lines and stay within their account", async (t) => {
+  const { api } = await fixture(t);
+  const potato = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Pomme de terre"),
+    201,
+  );
+  const carrot = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Carotte"),
+    201,
+  );
+  const saved = await api<Ingredient>("ingredients/" + potato.id, a, "PATCH", {
+    version: potato.version,
+    changes: { aliases: ["patate"], packageAmount: 2270 },
+  });
+  assert.deepEqual(saved.aliases, ["patate"]);
+  const form = ready(potato.id, "Gratin");
+  const draft = { form, base: null };
+  const started = await api<DraftState>("draft", a, "PUT", {
+    revision: 0,
+    draft,
+  });
+  await api("recipes", a, "POST", { revision: started.revision, draft }, 201);
+  const search = "recipes?q=" + encodeURIComponent("Pâtates");
+  assert.deepEqual(
+    (await api<{ items: StoredRecipe[] }>(search, a)).items.map(({ id }) => id),
+    [form.id],
+  );
+  const pasted = custom("Pâtates");
+  assert.deepEqual(await api("ingredients/paste", a, "POST", [pasted]), [
+    saved,
+  ]);
+  assert.equal(
+    (await api<Ingredient[]>("ingredients/paste", b, "POST", [pasted]))[0].id,
+    pasted.id,
+  );
+  await api(
+    "ingredients/" + carrot.id,
+    a,
+    "PATCH",
+    {
+      version: carrot.version,
+      changes: { aliases: ["Patates"] },
+    },
+    422,
+  );
+  await api(
+    "ingredients/" + potato.id,
+    a,
+    "PATCH",
+    {
+      version: saved.version,
+      changes: { aliases: ["Carottes"] },
+    },
+    422,
+  );
+  const removed = await api<Ingredient>(
+    "ingredients/" + potato.id,
+    a,
+    "PATCH",
+    {
+      version: saved.version,
+      changes: { aliases: [] },
+    },
+  );
+  assert.deepEqual(removed.aliases ?? [], []);
+  assert.equal(removed.packageAmount, 2270);
+  assert.deepEqual((await api<{ items: StoredRecipe[] }>(search, a)).items, []);
+  assert.equal(
+    (await api<Ingredient[]>("ingredients/paste", a, "POST", [pasted]))[0].id,
+    pasted.id,
+  );
+});
+
+test("quantity commits save conversion and stock or grocery changes together", async (t) => {
+  const { api } = await fixture(t);
+  const item = custom("Bière");
+  const pantryPath = "pantry/" + item.id;
+  const first = await api<{ stock: StoredPantryItem; ingredient: Ingredient }>(
+    pantryPath,
+    a,
+    "PUT",
+    {
+      version: null,
+      stock: { mode: "measured", quantities: [{ amount: 0, unit: "ml" }] },
+      ingredient: { create: item },
+    },
+  );
+  const conversionRates = [{ from: "cup", to: "g", factor: 120 }];
+  const pantryChanges = {
+    stock: { mode: "measured", quantities: [{ amount: 0.5, unit: "cup" }] },
+    ingredient: { version: first.ingredient.version, conversionRates },
+  };
+  await api(pantryPath, a, "PUT", { version: null, ...pantryChanges }, 409);
+  assert.deepEqual(await api("ingredients", a), [first.ingredient]);
+  assert.deepEqual(await api("pantry", a), [first.stock]);
+  const updated = await api<{
+    stock: StoredPantryItem;
+    ingredient: Ingredient;
+  }>(pantryPath, a, "PUT", { version: first.stock.version, ...pantryChanges });
+  assert.deepEqual(updated.ingredient.conversionRates, conversionRates);
+  assert.deepEqual(await api("pantry", a), [updated.stock]);
+
+  const groceryPath = "grocery-list/" + crypto.randomUUID();
+  const article = {
+    ingredientId: item.id,
+    label: item.name,
+    amount: 200,
+    unit: "g",
+  };
+  const list = await api<GroceryList>(groceryPath, a, "PUT", {
+    version: 0,
+    item: article,
+  });
+  const result = await api<GroceryList & { savedIngredient: Ingredient }>(
+    groceryPath,
+    a,
+    "PUT",
+    {
+      version: list.version,
+      item: { ...article, amount: 2, unit: "package" },
+      conversion: {
+        id: item.id,
+        version: updated.ingredient.version,
+        conversionRates: [
+          ...conversionRates,
+          { from: "package", to: "g", factor: 250 },
+        ],
+      },
+    },
+  );
+  const saved = result.items[0];
+  assert.ok("amount" in saved);
+  assert.equal(saved.amount, 2);
+  assert.equal(result.version, list.version + 2);
+  assert.deepEqual(await api("ingredients", a), [result.savedIngredient]);
+});
+
+test("deleting ingredients preserves pantry, grocery, draft and recipe references", async (t) => {
+  const { api } = await fixture(t);
+  const ingredient = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    custom("Farine"),
+    201,
+  );
+  const unused = await api<Ingredient>(
+    "ingredients",
+    a,
+    "POST",
+    {
+      ...custom("Origan"),
+      conversionRates: [{ from: "tsp", to: "g", factor: 10 }],
+    },
+    201,
+  );
+  const path = "ingredients/" + ingredient.id;
+  const unusedPath = "ingredients/" + unused.id;
+  await api(unusedPath, b, "DELETE", { version: unused.version }, 404);
+  assert.deepEqual(
+    await api(unusedPath, a, "DELETE", { version: unused.version }),
+    { deleted: true },
+  );
+  const refuse = async () => {
+    const result = await api<{ error: string }>(
+      path,
+      a,
+      "DELETE",
+      { version: ingredient.version },
+      422,
+    );
+    assert.match(result.error, /encore utilisé/);
+  };
+
+  const pantryPath = "pantry/" + ingredient.id;
+  const stock = await api<StoredPantryItem>(pantryPath, a, "PUT", {
+    version: null,
+    stock: { mode: "measured", quantities: [{ amount: 0, unit: "g" }] },
+  });
+  await refuse();
+  assert.deepEqual(await api("pantry", a), [stock]);
+  await api(pantryPath, a, "DELETE", { version: stock.version });
+
+  const groceryPath = "grocery-list/" + crypto.randomUUID();
+  const groceries = await api<GroceryList>(groceryPath, a, "PUT", {
+    version: 0,
+    item: {
+      ingredientId: ingredient.id,
+      label: ingredient.name,
+      amount: null,
+      unit: "g",
+    },
+  });
+  await refuse();
+  assert.deepEqual(await api("grocery-list", a), groceries);
+  await api(groceryPath, a, "DELETE", { version: groceries.version });
+
+  const draft = { form: ready(ingredient.id), base: null };
+  const started = await api<DraftState>("draft", a, "PUT", {
+    revision: 0,
+    draft,
+  });
+  await refuse();
+  assert.deepEqual(await api("draft", a), started);
+  const { recipe } = await api<{ recipe: StoredRecipe }>(
+    "recipes",
+    a,
+    "POST",
+    { revision: started.revision, draft },
+    201,
+  );
+  await refuse();
+  assert.deepEqual(await api("recipes/" + recipe.id, a), recipe);
+  assert.deepEqual(await api("ingredients", a), [ingredient]);
 });
 
 test("upgrading a grocery list keeps previous shopping details in its note", async (t) => {
@@ -1357,8 +1580,19 @@ test("pantry state and cooking sessions survive across devices and stay account 
     ...measured(0),
   });
   await api(pantry, anotherDevice, "DELETE", { version: unknown.version }, 409);
-  const qualitative = await api<StoredPantryItem>(pantry, a, "PUT", {
+  const unchecked = await api<StoredPantryItem>(pantry, a, "PUT", {
     version: zero.version,
+    stock: { ...measured(150), inStock: false },
+  });
+  assert.deepEqual(await api("pantry", anotherDevice), [unchecked]);
+  assert.deepEqual(unchecked, {
+    ingredientId: flour.id,
+    version: unchecked.version,
+    ...measured(150),
+    inStock: false,
+  });
+  const qualitative = await api<StoredPantryItem>(pantry, a, "PUT", {
+    version: unchecked.version,
     stock: { mode: "availability", availability: "low" },
   });
   assert.deepEqual(await api("pantry", a), [qualitative]);

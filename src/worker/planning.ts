@@ -2,6 +2,7 @@ import { z } from "zod";
 import {
   pantryWrite,
   sessionWrite,
+  type PantryQuantityResult,
   type StoredPantryItem,
   type StoredSession,
 } from "../app/planning";
@@ -13,7 +14,18 @@ export function getPantry(store: Store) {
 }
 
 export function putPantry(store: Store, id: string, payload: unknown) {
-  const { version, stock } = pantryWrite.parse(payload);
+  const { version, stock, ingredient } = pantryWrite.parse(payload);
+  if (ingredient)
+    return store.call<PantryQuantityResult>("save_pantry_quantity", {
+      p_id: id,
+      p_version: version,
+      p_stock: stock,
+      p_ingredient_version: "create" in ingredient ? null : ingredient.version,
+      p_fields:
+        "create" in ingredient
+          ? ingredient.create
+          : { conversionRates: ingredient.conversionRates },
+    });
   return store.call<StoredPantryItem>("put_pantry", {
     p_id: id,
     p_version: version,

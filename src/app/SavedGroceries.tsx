@@ -5,23 +5,20 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import {
   displayNumber,
   id,
-  parseAmount,
   unitLabel,
   type Ingredient,
   type Quantity,
   type Scaling,
 } from "../domain/model";
 import { resolveSession } from "../domain/sessions";
-import type { Measures } from "../domain/units";
 import { calculationMessage, errorMessage } from "../messages";
 import { ErrorNotice, ErrorText, Loader, Modal, move } from "../ui/common";
 import { IngredientSearchInput } from "../ui/RecipeIngredientInput";
-import { QuantityControls } from "../ui/RecipeQuantity";
+import { QuantityDialog, type QuantityCommit } from "../ui/RecipeQuantity";
 import { QuantityDetails } from "../ui/QuantityDetails";
 import { RecipeActions } from "../ui/RecipeActions";
 import { RecipeReorderHandle } from "../ui/RecipeReorderHandle";
@@ -43,6 +40,7 @@ import type { PreferenceState } from "./planning";
 import {
   editorIngredient,
   type Ingredient as StoredIngredient,
+  type Preferences,
   type RecipeSummary,
 } from "./schema";
 import type { RecipePage } from "./useCookbook";
@@ -75,7 +73,9 @@ type QuantityEdit = {
   title: string;
   amount: number | null;
   unit?: Quantity["unit"];
-  save: (value: Quantity) => GroceryItemInput | string;
+  ingredientId?: string | null;
+  sourceUnit?: Quantity["unit"];
+  save: (value: Quantity, ingredient?: Ingredient) => GroceryItemInput | string;
   optional?: boolean;
 };
 
@@ -88,25 +88,32 @@ type WriteFailure = {
 export function SavedGroceries({
   accountId,
   request,
-  ingredients,
-  measures,
+  ingredients: storedIngredients,
+  preferences,
   saveIngredient,
+  acceptIngredient,
   refreshIngredients,
   acceptPreferences,
   onFooterHeightChange,
 }: {
   accountId: string;
   request: ReturnType<typeof apiClient>;
-  ingredients: Ingredient[];
-  measures: Measures;
+  ingredients: StoredIngredient[];
+  preferences: Preferences;
   saveIngredient: (
     ingredient: Ingredient,
     expected?: StoredIngredient,
   ) => Promise<Ingredient>;
+  acceptIngredient: (ingredient: StoredIngredient) => void;
   refreshIngredients: () => Promise<void>;
   acceptPreferences: (settings: PreferenceState) => void;
   onFooterHeightChange: (height: number) => void;
 }) {
+  const ingredients = useMemo(
+    () => storedIngredients.map(editorIngredient),
+    [storedIngredients],
+  );
+  const { measures } = preferences;
   const [list, setList] = useState<GroceryList>();
   const [localShopping, setLocalShopping] = useState<{
     subtractPantry: boolean;
@@ -304,6 +311,7 @@ export function SavedGroceries({
       fresh: GroceryList,
       plan: ReturnType<typeof groceryPurchases> | undefined,
     ) => void,
+    propagate = false,
   ) {
     if (!list || pending.current) return;
     pending.current = true;
@@ -316,6 +324,7 @@ export function SavedGroceries({
       setAnnouncement(message);
       onSaved?.(fresh, plan);
     } catch (error) {
+      if (propagate) throw error;
       setFailure({
         message: errorMessage(error),
         conflict: error instanceof ApiError && error.status === 409,
@@ -415,6 +424,54 @@ export function SavedGroceries({
     );
   }
 
+  async function saveQuantity(
+    edit: QuantityEdit,
+    { quantity, ingredient }: QuantityCommit,
+  ) {
+    if (
+      !ingredient &&
+      quantity.amount === edit.amount &&
+      quantity.unit === (edit.unit ?? "piece")
+    ) {
+      closeQuantity();
+      return;
+    }
+    const result = edit.save(quantity, ingredient);
+    if (typeof result === "string") throw new Error(result);
+    const { id, ...item } = result;
+    const expected =
+      ingredient && storedIngredients.find(({ id }) => id === ingredient.id);
+    if (ingredient && !expected)
+      throw new Error("Cet ingrédient est introuvable.");
+    await finish(
+      async (version) => {
+        const fresh = await request<
+          GroceryList & { savedIngredient?: StoredIngredient }
+        >("grocery-list/" + id, "PUT", {
+          version,
+          item,
+          ...(ingredient && expected
+            ? {
+                conversion: {
+                  id: ingredient.id,
+                  version: expected.version,
+                  conversionRates: ingredient.conversionRates,
+                },
+              }
+            : {}),
+        });
+        if (fresh.savedIngredient) acceptIngredient(fresh.savedIngredient);
+        return fresh;
+      },
+      "Quantité enregistrée.",
+      () => {
+        setQuantityItem(undefined);
+        focusControl(edit.control);
+      },
+      true,
+    );
+  }
+
   function resetEntry() {
     const next = id();
     setEntryId(next);
@@ -501,13 +558,9 @@ export function SavedGroceries({
                   <span className="sr-only">Quantité requise </span>
                   <s>{amount}</s>{" "}
                   <strong>
-                    {toBuy === 0 ? (
-                      <>
-                        Déjà en stock
-                        <span className="sr-only">. Rien à acheter.</span>
-                      </>
-                    ) : (
-                      `${displayNumber(toBuy)} ${unitLabel(unit, toBuy)} à acheter`
+                    {displayNumber(toBuy)} {unitLabel(unit, toBuy)}
+                    {toBuy === 0 && (
+                      <span className="sr-only">. Déjà en stock.</span>
                     )}
                   </strong>
                 </>
@@ -724,6 +777,7 @@ export function SavedGroceries({
                   title: "Quantité · " + item.label,
                   amount: item.amount,
                   unit: item.unit,
+                  ingredientId: item.ingredientId,
                   optional: true,
                   save: (value) => ({ ...item, ...value }),
                 })
@@ -750,7 +804,10 @@ export function SavedGroceries({
     const portionLabel =
       displayNumber(portions) + (portions > 1 ? " portions" : " portion");
     const ingredientsId = "grocery-ingredients-" + id;
-    function scaledItem(scaling: Scaling): GroceryItemInput | string {
+    function scaledItem(
+      scaling: Scaling,
+      ingredient?: Ingredient,
+    ): GroceryItemInput | string {
       const result = resolveSession(
         {
           ...recipe,
@@ -763,7 +820,11 @@ export function SavedGroceries({
         },
         { recipeId, inputDraft: null, scaling },
         measures,
-        ingredients,
+        ingredient
+          ? ingredients.map((item) =>
+              item.id === ingredient.id ? ingredient : item,
+            )
+          : ingredients,
       );
       if ("factor" in result) return { id, recipeId, scale: result.factor };
       return calculationMessage(result.error);
@@ -853,12 +914,17 @@ export function SavedGroceries({
                           control,
                           title: "Quantité · " + line.name,
                           ...quantity,
-                          save: (target) =>
-                            scaledItem({
-                              method: "ingredient",
-                              ingredientId: line.ingredientId,
-                              target,
-                            }),
+                          ingredientId: line.ingredientId,
+                          sourceUnit: quantity.unit,
+                          save: (target, ingredient) =>
+                            scaledItem(
+                              {
+                                method: "ingredient",
+                                ingredientId: line.ingredientId,
+                                target,
+                              },
+                              ingredient,
+                            ),
                         })
                       }
                     >
@@ -1165,113 +1231,28 @@ export function SavedGroceries({
         </Modal>
       )}
       {quantityItem && (
-        <GroceryQuantity
-          edit={quantityItem}
-          busy={busy}
-          failed={!!failure}
-          onClose={closeQuantity}
-          onSave={(item) =>
-            void writeItem(item, "Quantité enregistrée.", () => {
-              setQuantityItem(undefined);
-              focusControl(quantityItem.control);
-            })
+        <QuantityDialog
+          title={quantityItem.title}
+          initial={{
+            value: quantityItem.amount?.toString() ?? "",
+            unit: quantityItem.unit ?? "piece",
+          }}
+          ingredient={ingredients.find(
+            ({ id }) => id === quantityItem.ingredientId,
+          )}
+          sourceUnit={quantityItem.sourceUnit}
+          preferences={preferences}
+          mode={
+            !quantityItem.unit
+              ? "portions"
+              : quantityItem.optional
+                ? "optional"
+                : "required"
           }
-        >
-          {feedback}
-        </GroceryQuantity>
+          onClose={closeQuantity}
+          onSave={(result) => saveQuantity(quantityItem, result)}
+        />
       )}
     </section>
-  );
-}
-
-function GroceryQuantity({
-  edit,
-  busy,
-  failed,
-  onClose,
-  onSave,
-  children,
-}: {
-  edit: QuantityEdit;
-  busy: boolean;
-  failed: boolean;
-  onClose: () => void;
-  onSave: (item: GroceryItemInput) => void;
-  children: ReactNode;
-}) {
-  const [value, setValue] = useState(
-    edit.amount === null ? "" : String(edit.amount).replace(".", ","),
-  );
-  const [unit, setUnit] = useState(edit.unit ?? "piece");
-  const amount = parseAmount(value);
-  const unchanged = amount === edit.amount && unit === (edit.unit ?? "piece");
-  const invalid = amount === null && (!edit.optional || !!value.trim());
-  const result =
-    !invalid && !unchanged ? edit.save({ amount, unit }) : undefined;
-  const blocked = busy || failed || invalid || typeof result === "string";
-  function save() {
-    if (blocked) return;
-    if (unchanged) onClose();
-    else if (result && typeof result !== "string") onSave(result);
-  }
-  return (
-    <Modal
-      title={edit.title}
-      className="cookbook-dialog cookbook-quantity-dialog"
-      onClose={onClose}
-      dismissBackdrop
-    >
-      {edit.unit ? (
-        <QuantityControls
-          value={value}
-          unit={unit}
-          onAmount={setValue}
-          onUnit={setUnit}
-          onClear={() => setValue("")}
-          onEnter={save}
-          clearLabel={edit.optional ? "Effacer la quantité" : undefined}
-          cleared={!value.trim()}
-          disabled={busy || failed}
-        />
-      ) : (
-        <label>
-          Nombre de portions
-          <input
-            data-autofocus
-            inputMode="decimal"
-            aria-invalid={invalid}
-            value={value}
-            disabled={busy || failed}
-            onChange={(event) => setValue(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") save();
-            }}
-          />
-          {invalid && (
-            <ErrorText>Entrez un nombre de portions positif.</ErrorText>
-          )}
-        </label>
-      )}
-      {typeof result === "string" && <ErrorText>{result}</ErrorText>}
-      {children}
-      <div className="actions">
-        <button
-          type="button"
-          className="ghost-button"
-          disabled={busy}
-          onClick={onClose}
-        >
-          Annuler
-        </button>
-        <button
-          type="button"
-          className="filled-button"
-          disabled={blocked}
-          onClick={save}
-        >
-          Terminé
-        </button>
-      </div>
-    </Modal>
   );
 }

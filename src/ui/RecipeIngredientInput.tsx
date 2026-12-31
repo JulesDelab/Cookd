@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorMessage } from "../messages";
 import type { RecipeSummary } from "../app/schema";
 import { ingredientSuggestions } from "../app/suggestions";
-import { foldName } from "../domain/ingredients";
+import { foldName, matchesIngredientName } from "../domain/ingredients";
 import type { Ingredient } from "../domain/model";
 import { IngredientEditor } from "./IngredientPicker";
 import {
@@ -98,7 +98,9 @@ export function IngredientSearchInput({
   const name = query.trim();
   const term = foldName(query);
   const exactMatches = term
-    ? ingredients.filter(({ name }) => foldName(name) === term)
+    ? ingredients.filter((ingredient) =>
+        matchesIngredientName(query, ingredient),
+      )
     : [];
   const exact =
     onFreeText && exactMatches.length !== 1 ? undefined : exactMatches[0];
@@ -106,8 +108,8 @@ export function IngredientSearchInput({
   const templates = ingredientSuggestions.filter(
     ({ name }) =>
       foldName(name).includes(term) &&
-      !ingredients.some(
-        (ingredient) => foldName(ingredient.name) === foldName(name),
+      !ingredients.some((ingredient) =>
+        matchesIngredientName(name, ingredient),
       ),
   );
   const options = suggestions.map((ingredient) => ({

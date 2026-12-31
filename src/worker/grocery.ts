@@ -10,6 +10,7 @@ import {
   type GroceryPurchaseInputs,
 } from "../app/grocery";
 import type { Store } from "./database";
+import type { Ingredient } from "../app/schema";
 
 type GrocerySnapshot = Pick<
   GroceryList,
@@ -76,8 +77,26 @@ export function saveGroceryOrder(store: Store, payload: unknown) {
   });
 }
 
-export function saveGroceryItem(store: Store, id: string, payload: unknown) {
-  const { version, item } = groceryItemWrite.parse(payload);
+export async function saveGroceryItem(
+  store: Store,
+  id: string,
+  payload: unknown,
+) {
+  const { version, item, conversion } = groceryItemWrite.parse(payload);
+  if (conversion) {
+    const result = await store.call<{
+      list: GrocerySnapshot;
+      ingredient: Ingredient;
+    }>("save_grocery_quantity", {
+      p_version: version,
+      p_id: id,
+      p_item: item,
+      p_ingredient_id: conversion.id,
+      p_ingredient_version: conversion.version,
+      p_rates: conversion.conversionRates,
+    });
+    return { ...groceryView(result.list), savedIngredient: result.ingredient };
+  }
   return writeList(store, "change_grocery_item", {
     p_version: version,
     p_id: id,

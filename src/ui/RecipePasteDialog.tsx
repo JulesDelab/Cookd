@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { foldName } from "../domain/ingredients";
+import { matchesIngredientName } from "../domain/ingredients";
 import {
   MAX_PREPARATION_TEXT_LENGTH,
   unitLabel,
@@ -43,9 +43,6 @@ export function RecipePasteDialog({
         ...parseRecipeIngredient(line),
       }))
     : [];
-  const names = new Set(
-    importingIngredients ? ingredients.map(({ name }) => foldName(name)) : [],
-  );
   const invalidIngredient = recognized.some(({ problem }) => problem);
   const limitError =
     "Collez un texte de 20 000 caractères ou moins. Le texte n’a pas été raccourci.";
@@ -134,9 +131,9 @@ export function RecipePasteDialog({
                     {ingredient.kind === "taste"
                       ? "Au goût"
                       : ingredient.amount + " " + unitLabel(ingredient.unit)}
-                    {!names.has(foldName(ingredient.name)) && (
-                      <em> · Nouveau</em>
-                    )}
+                    {!ingredients.some((entry) =>
+                      matchesIngredientName(ingredient.name, entry),
+                    ) && <em> · Nouveau</em>}
                   </>
                 )}
               </li>

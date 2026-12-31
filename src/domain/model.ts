@@ -23,6 +23,7 @@ export interface IngredientRate {
 export interface Ingredient {
   id: string;
   name: string;
+  aliases?: string[];
   defaultUnit: BaseUnit;
   packageAmount: number | null;
   conversionRates: IngredientRate[];
@@ -86,7 +87,12 @@ export interface Draft {
 }
 export type Availability = "available" | "low" | "unavailable" | "unknown";
 export type PantryItem =
-  | { ingredientId: string; mode: "measured"; quantities: Quantity[] }
+  | {
+      ingredientId: string;
+      mode: "measured";
+      quantities: Quantity[];
+      inStock?: boolean;
+    }
   | { ingredientId: string; mode: "availability"; availability: Availability };
 export type Scaling =
   | { method: "portions"; portions: number }

@@ -1,5 +1,10 @@
 import { useEffect, useState, type ComponentProps } from "react";
-import { foldName, matches } from "../domain/ingredients";
+import {
+  foldName,
+  ingredientNames,
+  matches,
+  matchesIngredientName,
+} from "../domain/ingredients";
 import type { Ingredient } from "../domain/model";
 
 const suggestionLimit = 6;
@@ -15,9 +20,13 @@ export function ingredientNameMatches(
   const prefixes: Ingredient[] = [];
   const remaining: Ingredient[] = [];
   for (const ingredient of ingredients) {
-    const name = foldName(ingredient.name);
-    if (name === term) exact.push(ingredient);
-    else if (name.startsWith(term)) prefixes.push(ingredient);
+    if (matchesIngredientName(query, ingredient)) exact.push(ingredient);
+    else if (
+      ingredientNames(ingredient).some((name) =>
+        foldName(name).startsWith(term),
+      )
+    )
+      prefixes.push(ingredient);
     else remaining.push(ingredient);
   }
 

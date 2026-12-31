@@ -33,6 +33,14 @@ export function saveIngredient(store: Store, payload: unknown, id?: string) {
   });
 }
 
+export function deleteIngredient(store: Store, id: string, payload: unknown) {
+  const expected = z.strictObject({ version }).parse(payload);
+  return store.call<{ deleted: true }>("delete_ingredient", {
+    p_id: id,
+    p_version: expected.version,
+  });
+}
+
 export function getPreferences(store: Store) {
   return store.call<PreferenceState>("get_preferences");
 }

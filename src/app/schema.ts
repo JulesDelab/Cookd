@@ -29,6 +29,10 @@ export const ingredientSchema = kitchenSchema.shape.ingredients.element.extend({
 });
 const storedIngredientSchema = ingredientSchema.extend({ version });
 export type Ingredient = z.infer<typeof storedIngredientSchema>;
+export const conversionWrite = z.strictObject({
+  version,
+  conversionRates: ingredientSchema.shape.conversionRates,
+});
 
 const recipeFields = {
   id: recipeId,

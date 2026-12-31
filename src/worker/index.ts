@@ -23,6 +23,7 @@ import { avatarRequest, getProfile, renameProfile } from "./profile";
 import {
   getPreferences,
   listIngredients,
+  deleteIngredient,
   putPreferences,
   resolvePastedIngredients,
   saveIngredient,
@@ -199,6 +200,14 @@ export async function handle(request: Request, env: Env) {
             store,
             await readBody(request),
             ingredientId.parse(id),
+          ),
+        );
+      if (id && id !== "paste" && method === "DELETE")
+        return json(
+          await deleteIngredient(
+            store,
+            ingredientId.parse(id),
+            await readBody(request),
           ),
         );
     }

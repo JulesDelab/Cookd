@@ -37,7 +37,8 @@ import {
   type KitchenRoute,
   type KitchenView,
 } from "./kitchenNavigation";
-import { IngredientManagement, PantrySection } from "./PantrySection";
+import { PantrySection } from "./PantrySection";
+import { IngredientManagement } from "./IngredientManagement";
 import { SavedGroceries } from "./SavedGroceries";
 import { saveCookingSession, type PreferenceState } from "./planning";
 import { PublicHome } from "./PublicHome";
@@ -733,12 +734,23 @@ function Kitchen({
           changes,
         })
       : await request<Ingredient>("ingredients", "POST", next);
+    acceptIngredient(saved);
+    return saved;
+  }
+
+  function acceptIngredient(saved: Ingredient) {
     setIngredients((list) =>
       [...list.filter((item) => item.id !== saved.id), saved].sort((a, b) =>
         a.name.localeCompare(b.name, "fr-CA"),
       ),
     );
-    return saved;
+  }
+
+  async function deleteIngredient(ingredient: Ingredient) {
+    await request("ingredients/" + ingredient.id, "DELETE", {
+      version: ingredient.version,
+    });
+    setIngredients((list) => list.filter(({ id }) => id !== ingredient.id));
   }
 
   const update: Update = async (change) => {
@@ -1087,32 +1099,27 @@ function Kitchen({
               ingredients={ingredients}
               busy={busy}
               back={() => showIngredients(false)}
-              refresh={() =>
-                action(async () =>
-                  setIngredients(await request<Ingredient[]>("ingredients")),
-                )
-              }
               saveIngredient={saveIngredient}
+              deleteIngredient={deleteIngredient}
             />
           ) : (
-            <div className="cookbook pantry-page">
-              <PantrySection
-                request={request}
-                preferences={kitchen.preferences}
-                manage={() => showIngredients(true)}
-                acceptIngredients={setIngredients}
-                saveIngredient={saveIngredient}
-              />
-            </div>
+            <PantrySection
+              request={request}
+              manage={() => showIngredients(true)}
+              acceptIngredients={setIngredients}
+              acceptIngredient={acceptIngredient}
+              preferences={kitchen.preferences}
+            />
           )
         ) : view === "shopping" ? (
           <div className="cookbook grocery-page">
             <SavedGroceries
               accountId={account.id}
               request={request}
-              ingredients={kitchen.ingredients}
-              measures={kitchen.preferences.measures}
+              ingredients={ingredients}
+              preferences={kitchen.preferences}
               saveIngredient={saveIngredient}
+              acceptIngredient={acceptIngredient}
               refreshIngredients={refreshGroceryIngredients}
               acceptPreferences={acceptPreferences}
               onFooterHeightChange={setGroceryFooterHeight}

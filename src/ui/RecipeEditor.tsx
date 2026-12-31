@@ -17,12 +17,12 @@ import {
   unitLabel,
 } from "../domain/model";
 import { RecipeIngredientInput } from "./RecipeIngredientInput";
-import { RecipeQuantity, recipeQuantityLabel } from "./RecipeQuantity";
+import { QuantityDialog, recipeQuantityLabel } from "./RecipeQuantity";
 import { RecipeReorderHandle } from "./RecipeReorderHandle";
 import { RecipeActions } from "./RecipeActions";
 import { RecipeFavouriteButton } from "./RecipeFavouriteButton";
 import { RecipePasteDialog } from "./RecipePasteDialog";
-import { foldName } from "../domain/ingredients";
+import { foldName, matchesIngredientName } from "../domain/ingredients";
 import {
   parseRecipeIngredient,
   pastedIngredientLines,
@@ -264,6 +264,9 @@ export function RecipeEditor({
     }
   }
   const quantityLine = form.ingredients.find(({ id }) => id === quantityId);
+  const quantityIngredient = kitchen.ingredients.find(
+    ({ id }) => id === quantityLine?.ingredientId,
+  );
   function closeQuantity() {
     setQuantityId(undefined);
     requestAnimationFrame(() =>
@@ -317,12 +320,14 @@ export function RecipeEditor({
     const existing = replace || starter ? [] : current.ingredients;
     if (existing.length + parsed.length > 500)
       throw new Error("Une recette peut contenir au maximum 500 ingrédients.");
-    const catalog = new Map(
-      kitchen.ingredients.map((item) => [foldName(item.name), item]),
-    );
+    const catalog = new Map<string, Ingredient>();
     const proposed = new Map<string, Ingredient>();
     for (const item of parsed) {
       const key = foldName(item.name);
+      const known = kitchen.ingredients.find((ingredient) =>
+        matchesIngredientName(item.name, ingredient),
+      );
+      if (known) catalog.set(key, known);
       if (!catalog.has(key) && !proposed.has(key))
         proposed.set(key, {
           id: id(),
@@ -333,8 +338,10 @@ export function RecipeEditor({
         });
     }
     if (proposed.size) {
-      for (const item of await resolvePasteIngredients([...proposed.values()]))
-        catalog.set(foldName(item.name), item);
+      const resolved = await resolvePasteIngredients([...proposed.values()]);
+      [...proposed.keys()].forEach((key, index) =>
+        catalog.set(key, resolved[index]),
+      );
     }
     const added = parsed.map((item): FormLine => ({
       id: id(),
@@ -783,14 +790,31 @@ export function RecipeEditor({
         </Modal>
       )}
       {quantityLine && (
-        <RecipeQuantity
-          line={quantityLine}
-          kitchen={kitchen}
-          update={update}
-          onChange={(changes) => row(quantityLine.id, changes)}
+        <QuantityDialog
+          title={
+            quantityIngredient
+              ? "Quantité · " + quantityIngredient.name
+              : "Quantité"
+          }
+          initial={{
+            value: quantityLine.amount,
+            unit: quantityLine.unit,
+            toTaste: quantityLine.kind === "taste",
+          }}
+          ingredient={quantityIngredient}
+          preferences={kitchen.preferences}
+          mode="recipe"
           onClose={closeQuantity}
-          onNext={() => {
-            if (form.ingredients.length >= recipeRowLimit) closeQuantity();
+          onSave={async ({ value, quantity, toTaste, ingredient }, advance) => {
+            if (ingredient)
+              await update(() => ({ ingredients: { put: [ingredient] } }));
+            row(quantityLine.id, {
+              amount: value,
+              unit: quantity.unit,
+              kind: toTaste ? "taste" : "amount",
+            });
+            if (!advance || form.ingredients.length >= recipeRowLimit)
+              closeQuantity();
             else {
               setQuantityId(undefined);
               requestAnimationFrame(() =>

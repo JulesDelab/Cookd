@@ -63,6 +63,20 @@ test("full names win over shorter overlaps and punctuation does not join sentenc
   assert.equal(mentions[0].text, "Sucre vanillé");
 });
 
+test("saved aliases use the recipe ingredient quantity and preserve the phrase", () => {
+  const kitchen = fixture();
+  kitchen.ingredients[0].name = "Pomme de terre";
+  kitchen.ingredients[0].aliases = ["patate"];
+  const refs = recipeIngredientReferences(kitchen.recipes[0], kitchen);
+  const text = "Ajoutez les PÂTATES et mélangez.";
+  const parts = splitIngredientMentions(text, refs);
+  assert.equal(parts.map((part) => part.text).join(""), text);
+  assert.deepEqual(
+    parts.filter((part) => part.ingredients.length),
+    [{ text: "PÂTATES", ingredients: [refs[0]] }],
+  );
+});
+
 test("recognition uses whole words, never fuzzy matches, and keeps ambiguous equal names separate", () => {
   const ingredients = [
     reference("Sel"),

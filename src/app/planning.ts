@@ -2,13 +2,21 @@ import { z } from "zod";
 import { pantryQuantity, scalingForm } from "../domain/schema";
 import { units, type CookingSession } from "../domain/model";
 import type { apiClient } from "./client";
-import { ingredientId, version, type Preferences } from "./schema";
+import {
+  conversionWrite,
+  ingredientId,
+  ingredientSchema,
+  version,
+  type Ingredient,
+  type Preferences,
+} from "./schema";
 
 const unit = z.enum(units);
 const pantryStock = z.discriminatedUnion("mode", [
   z.strictObject({
     mode: z.literal("measured"),
     quantities: z.array(pantryQuantity).min(1).max(500),
+    inStock: z.boolean().optional(),
   }),
   z.strictObject({
     mode: z.literal("availability"),
@@ -18,10 +26,17 @@ const pantryStock = z.discriminatedUnion("mode", [
 export const pantryWrite = z.strictObject({
   version: version.nullable(),
   stock: pantryStock,
+  ingredient: z
+    .union([z.strictObject({ create: ingredientSchema }), conversionWrite])
+    .optional(),
 });
 export type StoredPantryItem = z.infer<typeof pantryStock> & {
   ingredientId: string;
   version: number;
+};
+export type PantryQuantityResult = {
+  stock: StoredPantryItem;
+  ingredient: Ingredient;
 };
 
 const sessionFields = z.strictObject({

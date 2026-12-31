@@ -1,4 +1,5 @@
 import { type Kitchen, type Recipe, type ScalingForm } from "./model";
+import { ingredientNameKey } from "./ingredients";
 import { quantityText } from "./display";
 import { newSession, resolveSession, updateSessionInput } from "./sessions";
 
@@ -6,6 +7,7 @@ export interface IngredientReference {
   lineId: string;
   name: string;
   quantity: string;
+  aliases?: string[];
 }
 interface IngredientMention {
   text: string;
@@ -58,7 +60,14 @@ export function recipeIngredientReferences(
                 { amount, unit: line.unit },
                 kitchen.preferences.rounding,
               );
-    return [{ lineId: line.id, name: ingredient.name, quantity }];
+    return [
+      {
+        lineId: line.id,
+        name: ingredient.name,
+        quantity,
+        ...(ingredient.aliases?.length ? { aliases: ingredient.aliases } : {}),
+      },
+    ];
   });
 }
 
@@ -86,14 +95,20 @@ function sameWord(a: string, b: string) {
   return plural(a, b) || plural(b, a);
 }
 
-/** Whole names only: no fuzzy matches, synonyms or changes to the source text. */
+/** Match whole ingredient names and saved aliases while preserving the text. */
 export function splitIngredientMentions(
   text: string,
   ingredients: IngredientReference[],
 ): IngredientMention[] {
   const tokens = words(text);
   const candidates = ingredients
-    .map((ingredient) => ({ ingredient, words: words(ingredient.name) }))
+    .flatMap((ingredient) =>
+      [ingredient.name, ...(ingredient.aliases ?? [])].map((name, index) => ({
+        ingredient,
+        words: words(name),
+        alias: index > 0,
+      })),
+    )
     .filter((candidate) => candidate.words.length > 0)
     .sort((a, b) => b.words.length - a.words.length);
   const parts: IngredientMention[] = [];
@@ -104,7 +119,10 @@ export function splitIngredientMentions(
         const token = tokens[index + n];
         return (
           token &&
-          sameWord(word.value, token.value) &&
+          (sameWord(word.value, token.value) ||
+            (candidate.alias &&
+              ingredientNameKey(word.value) ===
+                ingredientNameKey(token.value))) &&
           (n === 0 ||
             /^[\s'’\p{Pd}]*$/u.test(
               text.slice(tokens[index + n - 1].end, token.start),
@@ -120,9 +138,13 @@ export function splitIngredientMentions(
       parts.push({ text: text.slice(offset, start), ingredients: [] });
     parts.push({
       text: text.slice(start, end),
-      ingredients: matches
-        .filter((candidate) => candidate.words.length === length)
-        .map((candidate) => candidate.ingredient),
+      ingredients: [
+        ...new Set(
+          matches
+            .filter((candidate) => candidate.words.length === length)
+            .map((candidate) => candidate.ingredient),
+        ),
+      ],
     });
     offset = end;
     index += length - 1;

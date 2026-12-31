@@ -194,7 +194,7 @@ test("the rescue export retains its version and validates its fields", () => {
     "unit",
   ]);
   for (const [field, value] of Object.entries({
-    aliases: [],
+    aliases: [""],
     form: "raw",
     pieceWeightG: null,
     purchasePackage: null,
@@ -206,6 +206,10 @@ test("the rescue export retains its version and validates its fields", () => {
     assert.deepEqual(raw, before);
   }
   const raw = structuredClone(backup) as any;
+  raw.data.ingredients[0].aliases = ["farine blanche"];
+  assert.deepEqual(validateKitchen(raw.data).ingredients[0].aliases, [
+    "farine blanche",
+  ]);
   raw.data.recipes[0].ingredients[0].conversionSnapshot = null;
   assert.throws(() => validateKitchen(raw.data), /invalides/);
   assert.deepEqual(k, fixture());

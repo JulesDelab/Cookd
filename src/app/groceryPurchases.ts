@@ -102,7 +102,7 @@ export function groceryPurchases(
   const stock = new Map<string, Quantity[]>();
   if (subtractPantry) {
     for (const item of pantry) {
-      if (item.mode !== "measured") continue;
+      if (item.mode !== "measured" || item.inStock === false) continue;
       stock.set(
         item.ingredientId,
         item.quantities

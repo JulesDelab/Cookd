@@ -1,4 +1,4 @@
-import { foldName } from "../domain/ingredients";
+import { matchesIngredientName } from "../domain/ingredients";
 import { id, parseAmount, type Ingredient } from "../domain/model";
 import {
   parseRecipeIngredient,
@@ -25,18 +25,12 @@ export function parseGroceryPaste(
       "Le texte collé est trop long. Collez la liste en plusieurs fois.",
     );
 
-  const names = new Map<string, Ingredient[]>();
-  for (const ingredient of ingredients) {
-    const key = foldName(ingredient.name);
-    const group = names.get(key) ?? [];
-    group.push(ingredient);
-    names.set(key, group);
-  }
-
   return lines.map((source) => {
     const parsed = parseRecipeIngredient(source, true);
     const title = pastedIngredientText(source);
-    const matches = names.get(foldName(parsed.name)) ?? [];
+    const matches = ingredients.filter((entry) =>
+      matchesIngredientName(parsed.name, entry),
+    );
     const unreadable = !!parsed.problem || parsed.tasteOnly;
     const ingredient =
       !unreadable && matches.length === 1 ? matches[0] : undefined;

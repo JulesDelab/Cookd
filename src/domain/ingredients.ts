@@ -9,7 +9,24 @@ export const normalizeName = (s: string) =>
     .replace(/\s+/g, " ");
 export const foldName = (name: string) =>
   normalizeName(name).replace(/œ/g, "oe").replace(/æ/g, "ae");
-const names = (i: Ingredient) => [normalizeName(i.name)];
+export const ingredientNameKey = (name: string) =>
+  foldName(name).replace(/([\p{L}]{2})[sx](?= |$)/gu, "$1");
+
+export const ingredientNames = ({ name, aliases = [] }: Ingredient) => [
+  name,
+  ...aliases,
+];
+
+export function matchesIngredientName(query: string, ingredient: Ingredient) {
+  const key = ingredientNameKey(query);
+  return (
+    foldName(ingredient.name) === foldName(query) ||
+    !!(
+      key &&
+      ingredient.aliases?.some((alias) => ingredientNameKey(alias) === key)
+    )
+  );
+}
 function similarity(a: string, b: string): number {
   if (a === b) return 1;
   if (a.includes(b) || b.includes(a))
@@ -29,14 +46,23 @@ function similarity(a: string, b: string): number {
     : 0;
 }
 export function matches(query: string, ingredients: Ingredient[]) {
-  const q = normalizeName(query);
+  const q = foldName(query);
   if (!q) return [];
   return ingredients
-    .map((i) => ({
-      ingredient: i,
-      score: Math.max(...names(i).map((n) => similarity(q, n))),
-      exact: names(i).includes(q),
-    }))
+    .map((ingredient) => {
+      const exact = matchesIngredientName(query, ingredient);
+      return {
+        ingredient,
+        score: exact
+          ? 1
+          : Math.max(
+              ...ingredientNames(ingredient).map((name) =>
+                similarity(q, foldName(name)),
+              ),
+            ),
+        exact,
+      };
+    })
     .filter((m) => m.score >= 0.35)
     .sort((a, b) => b.score - a.score)
     .slice(0, 6);

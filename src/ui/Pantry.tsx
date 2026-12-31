@@ -1,321 +1,32 @@
-import type { Update } from "../storage/changes";
-import { useRef, useState } from "react";
-import { errorMessage } from "../messages";
+import { useState, type FormEvent } from "react";
+import { foldName, matchesIngredientName } from "../domain/ingredients";
 import {
+  id,
+  unitLabel,
+  type Ingredient,
   type Kitchen,
-  type Unit,
-  type Availability,
   type PantryItem,
-  type RoundingPreferences,
-  label,
-  parseNumber,
-  availabilityLabel,
+  type Quantity,
 } from "../domain/model";
-import { UnitSelect, ErrorText } from "./common";
-import { QuantityDetails } from "./QuantityDetails";
-import { Dropdown } from "./Dropdown";
-import { quantityText } from "../domain/display";
-function stockText(p: PantryItem, rounding: RoundingPreferences): string {
-  return p.mode === "availability"
-    ? availabilityLabel[p.availability]
-    : p.quantities
-        .map((quantity) => quantityText(quantity, rounding))
-        .join(" + ");
-}
-export function Pantry({
-  kitchen,
-  update,
-  onManage,
-  refreshing,
-  refreshError,
-}: {
-  kitchen: Kitchen;
-  update: Update;
-  onManage: () => void;
-  refreshing: boolean;
-  refreshError: string;
-}) {
-  const [selected, setSelected] = useState(""),
-    [amount, setAmount] = useState(""),
-    [unit, setUnit] = useState<Unit>("g"),
-    [mode, setMode] = useState<"measured" | "availability">("measured"),
-    [availability, setAvailability] = useState<Availability>("unknown"),
-    [reviewed, setReviewed] = useState(false),
-    [error, setError] = useState(""),
-    [message, setMessage] = useState(""),
-    [writing, setWriting] = useState(false);
-  const ingredientSelect = useRef<HTMLDivElement>(null);
-  const busy = refreshing || writing;
-  const existing = kitchen.pantry.find((p) => p.ingredientId === selected);
-  const rounding = kitchen.preferences.rounding;
-  const replacing =
-    !!existing &&
-    (existing.mode !== mode ||
-      (existing.mode === "measured" && existing.quantities.length > 1));
-  function choose(ingredientId: string) {
-    const p = kitchen.pantry.find((p) => p.ingredientId === ingredientId);
-    const q = p?.mode === "measured" ? p.quantities[0] : undefined;
-    setSelected(ingredientId);
-    setMode(p?.mode || "measured");
-    setAvailability(p?.mode === "availability" ? p.availability : "unknown");
-    setAmount(q?.amount == null ? "" : String(q.amount));
-    setUnit(
-      q?.unit ||
-        kitchen.ingredients.find((i) => i.id === ingredientId)?.defaultUnit ||
-        "g",
-    );
-    setReviewed(false);
-    setError("");
-    setMessage("");
-  }
-  async function save() {
-    if (!kitchen.ingredients.some((i) => i.id === selected)) {
-      setError("Choisissez d’abord un ingrédient.");
-      return;
-    }
-    const n = parseNumber(amount);
-    if (
-      mode === "measured" &&
-      amount.trim() &&
-      (n === null || n < 0 || n > 1e9)
-    ) {
-      setError(
-        "Entrez une quantité positive ou zéro, ou laissez le champ vide si elle est inconnue.",
-      );
-      return;
-    }
-    if (replacing && !reviewed) {
-      setError("Vérifiez les renseignements remplacés avant d’enregistrer.");
-      return;
-    }
-    setWriting(true);
-    try {
-      await update(() => {
-        const next: PantryItem =
-          mode === "availability"
-            ? { ingredientId: selected, mode, availability }
-            : {
-                ingredientId: selected,
-                mode,
-                quantities: [{ amount: n, unit }],
-              };
-        return { pantry: { put: [next] } };
-      });
-      setError("");
-      setMessage("Provisions enregistrées.");
-      setReviewed(false);
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setWriting(false);
-    }
-  }
-  async function remove(ingredientId: string) {
-    setWriting(true);
-    setError("");
-    setMessage("");
-    try {
-      await update(() => ({ pantry: { remove: [ingredientId] } }));
-      if (selected === ingredientId) choose("");
-      setMessage("Suivi retiré.");
-    } catch (error) {
-      setError(errorMessage(error));
-    } finally {
-      setWriting(false);
-    }
-  }
-  return (
-    <>
-      <PantryHeading manage={onManage} busy={busy} />
-      {refreshError && (
-        <div className="notice warning" role="alert">
-          {refreshError}
-        </div>
-      )}
-      <div className="pantry-grid">
-        <section className="pantry-section form-stack">
-          <h2>Vos provisions</h2>
-          {!kitchen.pantry.length && <p>Aucun ingrédient suivi.</p>}
-          <ul className="stock-list">
-            {kitchen.pantry.map((p) => {
-              const ingredient = kitchen.ingredients.find(
-                ({ id }) => id === p.ingredientId,
-              );
-              if (!ingredient) return null;
-              const name = label(ingredient);
-              const stock = stockText(p, rounding);
-              const unavailable =
-                p.mode === "availability" && p.availability === "unavailable";
-              return (
-                <li className="stock-row" key={p.ingredientId}>
-                  <span>{name}</span>
-                  <button
-                    type="button"
-                    className={`stock-quantity${unavailable ? " stock-unavailable" : ""}`}
-                    disabled={busy}
-                    aria-label={`Modifier les provisions de ${name} (${stock})`}
-                    onClick={() => {
-                      choose(ingredient.id);
-                      ingredientSelect.current
-                        ?.querySelector<HTMLElement>("[role=combobox], select")
-                        ?.focus();
-                    }}
-                  >
-                    {stock}
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    disabled={busy}
-                    aria-label={`Retirer le suivi de ${name}`}
-                    onClick={() => void remove(ingredient.id)}
-                  >
-                    Retirer
-                  </button>
-                  {p.mode === "measured" && (
-                    <div className="stock-details">
-                      {p.quantities.map((quantity, index) => (
-                        <QuantityDetails
-                          key={index}
-                          update={update}
-                          kitchen={kitchen}
-                          ingredientId={ingredient.id}
-                          quantity={quantity}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-          {kitchen.pantry.length > 0 && (
-            <p className="pantry-hint">
-              Retirer un suivi rend le stock inconnu.
-            </p>
-          )}
-        </section>
-        <section className="pantry-section form-stack">
-          <h2>Suivre un ingrédient</h2>
-          {kitchen.ingredients.length ? (
-            <>
-              <div ref={ingredientSelect}>
-                <Dropdown
-                  label="Ingrédient"
-                  value={selected}
-                  disabled={busy}
-                  onChange={choose}
-                  options={[
-                    { value: "", label: "Choisir un ingrédient" },
-                    ...kitchen.ingredients.map((i) => ({
-                      value: i.id,
-                      label: label(i),
-                    })),
-                  ]}
-                />
-              </div>
-              <Dropdown<typeof mode>
-                label="Suivi"
-                value={mode}
-                disabled={busy}
-                onChange={(value) => {
-                  setMode(value);
-                  setReviewed(false);
-                }}
-                options={[
-                  { value: "measured", label: "Suivre une quantité" },
-                  { value: "availability", label: "Suivre la disponibilité" },
-                ]}
-              />
-              {mode === "measured" ? (
-                <>
-                  <div className="two-fields">
-                    <label>
-                      Quantité disponible
-                      <input
-                        type="text"
-                        value={amount}
-                        maxLength={250}
-                        placeholder="Inconnue"
-                        aria-describedby="pantry-error"
-                        aria-invalid={!!error}
-                        onChange={(e) => setAmount(e.target.value)}
-                      />
-                    </label>
-                    <UnitSelect value={unit} onChange={setUnit} />
-                  </div>
-                  <p className="pantry-hint">
-                    Une quantité vide reste inconnue. Entrez 0 si vous n’en avez
-                    plus.
-                  </p>
-                  <QuantityDetails
-                    update={update}
-                    kitchen={kitchen}
-                    ingredientId={selected}
-                    quantity={{
-                      amount: parseNumber(amount),
-                      unit,
-                    }}
-                  />
-                </>
-              ) : (
-                <div>
-                  <Dropdown<Availability>
-                    label="Disponibilité"
-                    value={availability}
-                    disabled={busy}
-                    onChange={setAvailability}
-                    options={(
-                      Object.keys(availabilityLabel) as Availability[]
-                    ).map((value) => ({
-                      value,
-                      label: availabilityLabel[value],
-                    }))}
-                  />
-                  <span className="small muted">
-                    La disponibilité seule ne confirme pas qu’une quantité
-                    mesurée est suffisante.
-                  </span>
-                </div>
-              )}
-              {existing && (
-                <p className="small">
-                  Actuellement enregistré : {stockText(existing, rounding)}.
-                </p>
-              )}
-              {replacing && (
-                <label className="check-label notice">
-                  <input
-                    type="checkbox"
-                    checked={reviewed}
-                    onChange={(e) => setReviewed(e.target.checked)}
-                  />
-                  Remplacer ces renseignements par le nouveau suivi indiqué
-                  ci-dessus.
-                </label>
-              )}
-              <div id="pantry-error">
-                <ErrorText>{error}</ErrorText>
-              </div>
-              <button
-                className="filled-button"
-                disabled={busy}
-                onClick={() => void save()}
-              >
-                {busy ? "Enregistrement…" : "Enregistrer les provisions"}
-              </button>
-              <p role="status" className="success">
-                {message}
-              </p>
-            </>
-          ) : (
-            <p>Ajoutez un ingrédient pour commencer le suivi.</p>
-          )}
-        </section>
-      </div>
-    </>
-  );
-}
+import { errorMessage } from "../messages";
+import { ErrorText } from "./common";
+import {
+  IngredientNameInput,
+  ingredientNameMatches,
+} from "./IngredientNameInput";
+import { QuantityDialog } from "./RecipeQuantity";
+
+const nameId = "pantry-add-name";
+const quantityLabel = ({ amount, unit }: Quantity) =>
+  amount === null
+    ? "Quantité"
+    : amount.toLocaleString("fr-CA", { maximumSignificantDigits: 12 }) +
+      " " +
+      unitLabel(unit, amount);
+const amountId = (ingredientId: string, index: number) =>
+  `pantry-amount-${ingredientId}-${index}`;
+const focus = (id: string) =>
+  requestAnimationFrame(() => document.getElementById(id)?.focus());
 
 export function PantryHeading({
   manage,
@@ -336,5 +47,232 @@ export function PantryHeading({
         Gérer les ingrédients
       </button>
     </div>
+  );
+}
+
+type PantryEdit = {
+  ingredient: Ingredient;
+  creating?: boolean;
+  target?: { quantities: Quantity[]; index: number };
+};
+
+function stockQuantities(item: PantryItem, ingredient: Ingredient): Quantity[] {
+  if (item.mode === "availability")
+    return [
+      {
+        amount: item.availability === "unavailable" ? 0 : null,
+        unit: ingredient.defaultUnit,
+      },
+    ];
+  return item.inStock === false
+    ? item.quantities.map((quantity) => ({ ...quantity, amount: 0 }))
+    : item.quantities;
+}
+
+export function Pantry({
+  ingredients,
+  stock,
+  preferences,
+  save,
+  remove,
+}: {
+  ingredients: Ingredient[];
+  stock: PantryItem[];
+  preferences: Kitchen["preferences"];
+  save: (item: PantryItem, ingredient?: Ingredient) => Promise<void>;
+  remove: (ingredientId: string) => Promise<void>;
+}) {
+  const [name, setName] = useState("");
+  const [chosenId, setChosenId] = useState<string>();
+  const [open, setOpen] = useState(false);
+  const [edit, setEdit] = useState<PantryEdit>();
+  const [removing, setRemoving] = useState<string>();
+  const [error, setError] = useState("");
+  const byId = new Map(
+    ingredients.map((ingredient) => [ingredient.id, ingredient]),
+  );
+  const options = name.trim() ? ingredientNameMatches(name, ingredients) : [];
+  const rows = stock
+    .flatMap((item) => {
+      const ingredient = byId.get(item.ingredientId);
+      return ingredient ? [{ item, ingredient }] : [];
+    })
+    .sort((a, b) =>
+      a.ingredient.name.localeCompare(b.ingredient.name, "fr-CA"),
+    );
+
+  function add(event?: FormEvent) {
+    event?.preventDefault();
+    if (edit || !name.trim()) return;
+    if (!foldName(name)) {
+      setError("Entrez le nom de l’ingrédient.");
+      return;
+    }
+    const chosen = chosenId && byId.get(chosenId);
+    const matches = chosen
+      ? [chosen]
+      : ingredients.filter((ingredient) =>
+          matchesIngredientName(name, ingredient),
+        );
+    if (matches.length > 1) {
+      setError("Choisissez un ingrédient dans les suggestions.");
+      return;
+    }
+    const existing = matches[0];
+    if (existing && stock.some((item) => item.ingredientId === existing.id)) {
+      setError("Cet ingrédient est déjà dans le garde-manger.");
+      return;
+    }
+    setError("");
+    setOpen(false);
+    setEdit({
+      ingredient: existing ?? {
+        id: id(),
+        name: name.trim(),
+        defaultUnit: "g",
+        packageAmount: null,
+        conversionRates: [],
+      },
+      creating: !existing,
+    });
+  }
+
+  async function removeStock(ingredientId: string) {
+    if (removing) return;
+    setRemoving(ingredientId);
+    setError("");
+    try {
+      await remove(ingredientId);
+    } catch (failure) {
+      setError(errorMessage(failure));
+    } finally {
+      setRemoving(undefined);
+    }
+  }
+
+  const initial = edit?.target?.quantities[edit.target.index];
+
+  function closeQuantity() {
+    if (!edit) return;
+    setEdit(undefined);
+    focus(
+      edit.target ? amountId(edit.ingredient.id, edit.target.index) : nameId,
+    );
+  }
+
+  return (
+    <>
+      <ol className="provisions-list">
+        {rows.map(({ item, ingredient }, index) => {
+          const quantities = stockQuantities(item, ingredient);
+          return (
+            <li className="provisions-stock" key={ingredient.id}>
+              <span className="cookbook-row-number" aria-hidden="true">
+                {index + 1}
+              </span>
+              <span className="provisions-name">{ingredient.name}</span>
+              <div className="provisions-quantities">
+                {quantities.map((quantity, position) => (
+                  <button
+                    key={position}
+                    id={amountId(ingredient.id, position)}
+                    type="button"
+                    className="cookbook-quantity"
+                    aria-label={`Quantité · ${ingredient.name} · ${quantityLabel(quantity)}${quantities.length > 1 ? ` (${position + 1})` : ""}`}
+                    aria-haspopup="dialog"
+                    disabled={removing === ingredient.id}
+                    onClick={() => {
+                      setError("");
+                      setEdit({
+                        ingredient,
+                        target: { quantities, index: position },
+                      });
+                    }}
+                  >
+                    {quantityLabel(quantity)}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                className="cookbook-remove-row"
+                aria-label={`Retirer : ${ingredient.name}`}
+                disabled={!!removing}
+                onClick={() => void removeStock(ingredient.id)}
+              >
+                ×
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+      <form className="provisions-add" onSubmit={(event) => add(event)}>
+        <IngredientNameInput
+          id={nameId}
+          aria-label="Nom de l’ingrédient"
+          placeholder="Ingrédient"
+          value={name}
+          maxLength={250}
+          open={open}
+          openOnFocus={false}
+          setOpen={setOpen}
+          onChange={(value) => {
+            setName(value);
+            setChosenId(undefined);
+            setError("");
+          }}
+          onEnter={() => add()}
+          options={options.map((ingredient) => ({
+            key: ingredient.id,
+            label: ingredient.name,
+            select: () => {
+              setName(ingredient.name);
+              setChosenId(ingredient.id);
+            },
+          }))}
+        />
+        <button
+          className="provisions-pill provisions-add-button"
+          aria-haspopup="dialog"
+        >
+          + Ajouter
+        </button>
+      </form>
+      <ErrorText>{error}</ErrorText>
+      {edit && (
+        <QuantityDialog
+          title={"Quantité · " + edit.ingredient.name}
+          initial={{
+            value: initial?.amount?.toString() ?? "",
+            unit: initial?.unit ?? edit.ingredient.defaultUnit,
+          }}
+          ingredient={edit.ingredient}
+          creatingIngredient={edit.creating}
+          preferences={preferences}
+          mode="pantry"
+          onClose={closeQuantity}
+          onSave={async ({ quantity, ingredient }) => {
+            const quantities = edit.target
+              ? edit.target.quantities.map((current, index) =>
+                  index === edit.target!.index ? quantity : current,
+                )
+              : [quantity];
+            await save(
+              {
+                ingredientId: edit.ingredient.id,
+                mode: "measured",
+                quantities,
+              },
+              ingredient,
+            );
+            if (!edit.target) {
+              setName("");
+              setChosenId(undefined);
+            }
+            closeQuantity();
+          }}
+        />
+      )}
+    </>
   );
 }

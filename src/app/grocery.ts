@@ -2,6 +2,7 @@ import { z } from "zod";
 import { units, type Unit } from "../domain/model";
 import type { PreferenceState, StoredPantryItem } from "./planning";
 import {
+  conversionWrite,
   ingredientId,
   recipeId,
   revision,
@@ -39,7 +40,10 @@ const itemFields = z.union([articleFields, recipeFields]);
 const groceryState = z.enum(["EDIT", "READY"]);
 
 export const groceryVersion = z.strictObject({ version: revision });
-export const groceryItemWrite = groceryVersion.extend({ item: itemFields });
+export const groceryItemWrite = groceryVersion.extend({
+  item: itemFields,
+  conversion: conversionWrite.extend({ id: ingredientId }).optional(),
+});
 export const groceryPasteWrite = groceryVersion.extend({
   items: z.array(pasteArticle).min(1).max(groceryPasteLimit),
 });
